@@ -90,16 +90,16 @@ class MainActivity : AudioServiceActivity() {
             }
         }
 
-        handleWidgetIntent(intent, coldStart = true)
+        handleWidgetIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleWidgetIntent(intent, coldStart = false)
+        handleWidgetIntent(intent)
     }
 
-    private fun handleWidgetIntent(intent: Intent?, coldStart: Boolean) {
+    private fun handleWidgetIntent(intent: Intent?) {
         val safeIntent = intent ?: return
         val rawAction = safeIntent.getStringExtra(SoneaWidgetBase.EXTRA_WIDGET_ACTION)
             ?: safeIntent.action
@@ -111,9 +111,7 @@ class MainActivity : AudioServiceActivity() {
         safeIntent.removeExtra(SoneaWidgetBase.EXTRA_PLAYLIST_ID)
         if (payload == null) return
 
-        if (coldStart) {
-            SoneaWidgetBridgePlugin.queuePendingAction(payload)
-        } else if (!SoneaWidgetBridgePlugin.tryDispatchLive(payload)) {
+        if (!SoneaWidgetBridgePlugin.tryDispatchLive(payload)) {
             SoneaWidgetBridgePlugin.queuePendingAction(payload)
         }
     }

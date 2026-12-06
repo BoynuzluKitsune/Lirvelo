@@ -39,6 +39,7 @@ class JustAudioBackend implements PlaybackBackend {
     bool playImmediately = true,
     bool? shuffle,
     bool pickRandomStart = false,
+    bool preserveOrderWhenShuffled = false,
   }) async {
     await _handler.setQueue(
       tracks,
@@ -47,6 +48,7 @@ class JustAudioBackend implements PlaybackBackend {
       playImmediately: playImmediately,
       shuffle: shuffle,
       pickRandomStart: pickRandomStart,
+      preserveOrderWhenShuffled: preserveOrderWhenShuffled,
     );
   }
 
@@ -108,11 +110,22 @@ class JustAudioBackend implements PlaybackBackend {
       _handler.setPlaybackSpeed(speed);
 
   @override
-  void setAudioBehavior({bool? pauseOnNoisy, bool? duckOnInterruption}) =>
+  void setAudioBehavior({
+    bool? pauseOnNoisy,
+    bool? duckOnInterruption,
+    bool? autoContinue,
+  }) =>
       _handler.setAudioBehavior(
         pauseOnNoisy: pauseOnNoisy,
         duckOnInterruption: duckOnInterruption,
+        autoContinue: autoContinue,
       );
+
+  @override
+  void setAutoContinueTrackFetcher(
+    Future<List<rust.Track>> Function(Set<int> excludeIds)? fetcher,
+  ) =>
+      _handler.setAutoContinueTrackFetcher(fetcher);
 
   @override
   void clearError() => _handler.clearError();

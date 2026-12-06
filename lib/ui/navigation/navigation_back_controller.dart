@@ -9,6 +9,8 @@ class NavigationBackState {
     this.librarySearchOpen = false,
     this.libraryMultiSelectActive = false,
     this.libraryFolderDetailOpen = false,
+    this.libraryAlbumDetailOpen = false,
+    this.libraryArtistDetailOpen = false,
     this.playlistDetailOpen = false,
     this.settingsSearchActive = false,
     this.backActionNonce = 0,
@@ -22,6 +24,8 @@ class NavigationBackState {
   final bool librarySearchOpen;
   final bool libraryMultiSelectActive;
   final bool libraryFolderDetailOpen;
+  final bool libraryAlbumDetailOpen;
+  final bool libraryArtistDetailOpen;
   final bool playlistDetailOpen;
   final bool settingsSearchActive;
   final int backActionNonce;
@@ -34,6 +38,8 @@ class NavigationBackState {
       if (libraryMultiSelectActive ||
           librarySearchOpen ||
           libraryFolderDetailOpen ||
+          libraryAlbumDetailOpen ||
+          libraryArtistDetailOpen ||
           librarySubTabHistory.isNotEmpty) {
         return false;
       }
@@ -54,6 +60,8 @@ class NavigationBackState {
     bool? librarySearchOpen,
     bool? libraryMultiSelectActive,
     bool? libraryFolderDetailOpen,
+    bool? libraryAlbumDetailOpen,
+    bool? libraryArtistDetailOpen,
     bool? playlistDetailOpen,
     bool? settingsSearchActive,
     int? backActionNonce,
@@ -69,6 +77,10 @@ class NavigationBackState {
           libraryMultiSelectActive ?? this.libraryMultiSelectActive,
       libraryFolderDetailOpen:
           libraryFolderDetailOpen ?? this.libraryFolderDetailOpen,
+      libraryAlbumDetailOpen:
+          libraryAlbumDetailOpen ?? this.libraryAlbumDetailOpen,
+      libraryArtistDetailOpen:
+          libraryArtistDetailOpen ?? this.libraryArtistDetailOpen,
       playlistDetailOpen: playlistDetailOpen ?? this.playlistDetailOpen,
       settingsSearchActive: settingsSearchActive ?? this.settingsSearchActive,
       backActionNonce: backActionNonce ?? this.backActionNonce,
@@ -126,11 +138,15 @@ class NavigationBackController extends Notifier<NavigationBackState> {
     bool? searchOpen,
     bool? multiSelectActive,
     bool? folderDetailOpen,
+    bool? albumDetailOpen,
+    bool? artistDetailOpen,
   }) {
     state = state.copyWith(
       librarySearchOpen: searchOpen,
       libraryMultiSelectActive: multiSelectActive,
       libraryFolderDetailOpen: folderDetailOpen,
+      libraryAlbumDetailOpen: albumDetailOpen,
+      libraryArtistDetailOpen: artistDetailOpen,
     );
   }
 
@@ -174,6 +190,22 @@ class NavigationBackController extends Notifier<NavigationBackState> {
           libraryFolderDetailOpen: false,
           backActionNonce: state.backActionNonce + 1,
           lastBackAction: 'close_library_folder',
+        );
+        return null;
+      }
+      if (state.libraryAlbumDetailOpen) {
+        state = state.copyWith(
+          libraryAlbumDetailOpen: false,
+          backActionNonce: state.backActionNonce + 1,
+          lastBackAction: 'close_library_album',
+        );
+        return null;
+      }
+      if (state.libraryArtistDetailOpen) {
+        state = state.copyWith(
+          libraryArtistDetailOpen: false,
+          backActionNonce: state.backActionNonce + 1,
+          lastBackAction: 'close_library_artist',
         );
         return null;
       }

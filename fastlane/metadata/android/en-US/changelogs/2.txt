@@ -1,0 +1,7 @@
+Sonea v1.1.0:
+- Fixed Android notification seekbar and cover art sync
+- Add songs to playlists from anywhere, make new ones on the spot, and avoid duplicates
+- Drag to reorder playlists, or sort by title, artist, album, duration, or date
+- Shuffle now starts on a random song, and playback can continue after a queue ends
+- Resume your last session on launch, swipe to skip, and jump to album or artist
+- Fixed widget equalizer on pause and reduced memory use

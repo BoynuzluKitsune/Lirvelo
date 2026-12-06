@@ -203,16 +203,19 @@ abstract class SoneaWidgetBase : AppWidgetProvider() {
         pausedTint: Int = snapshot.subtextColor
     ) {
         if (!snapshot.isPlaying) {
+            views.setProgressBar(R.id.sw_eq_avd, 100, 0, false)
             views.setViewVisibility(R.id.sw_eq_avd, View.GONE)
             views.setViewVisibility(R.id.sw_eq_flipper, View.GONE)
-            views.setViewVisibility(R.id.sw_eq_static, View.VISIBLE)
+            views.setImageViewResource(R.id.sw_eq_static, R.drawable.sonea_w_eq_static)
             views.setInt(R.id.sw_eq_static, "setColorFilter", pausedTint)
+            views.setViewVisibility(R.id.sw_eq_static, View.VISIBLE)
             return
         }
 
         views.setViewVisibility(R.id.sw_eq_static, View.GONE)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             try {
+                views.setProgressBar(R.id.sw_eq_avd, 100, 0, true)
                 views.setColorStateList(
                     R.id.sw_eq_avd,
                     "setIndeterminateTintList",
@@ -226,6 +229,7 @@ abstract class SoneaWidgetBase : AppWidgetProvider() {
             }
         }
 
+        views.setProgressBar(R.id.sw_eq_avd, 100, 0, false)
         views.setViewVisibility(R.id.sw_eq_avd, View.GONE)
         views.setInt(R.id.sw_eq_f0, "setColorFilter", activeTint)
         views.setInt(R.id.sw_eq_f1, "setColorFilter", activeTint)

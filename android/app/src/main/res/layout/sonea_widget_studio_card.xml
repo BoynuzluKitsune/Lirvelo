@@ -88,7 +88,7 @@
                         android:id="@+id/sw_eq_avd"
                         android:layout_width="match_parent"
                         android:layout_height="match_parent"
-                        android:indeterminate="true"
+                        android:indeterminate="false"
                         android:indeterminateDrawable="@drawable/sonea_w_eq_avd"
                         android:visibility="gone" />
 

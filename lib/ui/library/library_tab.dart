@@ -1,18 +1,20 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sonea/core/app_paths.dart';
 import 'package:sonea/l10n/app_strings.dart';
-import 'package:sonea/library/library_controller.dart' show libraryProvider;
+import 'package:sonea/library/library_controller.dart'
+    show LibraryJumpTarget, libraryJumpTargetProvider, libraryProvider;
 import 'package:sonea/library/library_filter_controller.dart';
 import 'package:sonea/playback/playback_controller.dart';
 import 'package:sonea/settings/app_settings_controller.dart';
 import 'package:sonea/src/rust/api/library.dart' as rust;
-import 'package:sonea/src/rust/api/playlists.dart' as rust_playlists;
 import 'package:sonea/theme/sonea_theme_tokens.dart';
+import 'package:sonea/ui/components/add_to_playlist_sheet.dart';
 import 'package:sonea/ui/components/artwork_thumbnail.dart';
 import 'package:sonea/ui/components/playlist_artwork_collage.dart';
 import 'package:sonea/ui/components/sonea_logo_mark.dart';
@@ -51,10 +53,13 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
   bool _initialScanRequested = false;
   Timer? _searchDebounce;
   String? _selectedFolderPath;
+  String? _selectedAlbumName;
+  String? _selectedArtistName;
   String? _draggedLetter;
   final Set<int> _selectedTrackIds = {};
   int _lastSubTabIndex = 0;
   bool _suppressSubTabHistory = false;
+  int _lastHandledJumpNonce = 0;
 
   static final List<String> _alphabet = [
     '#',
@@ -67,6 +72,63 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
     WidgetsBinding.instance.addObserver(this);
     _tabController = TabController(length: 4, vsync: this);
     _tabController.addListener(_handleTabChange);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final pending = ref.read(libraryJumpTargetProvider);
+      if (pending.nonce != _lastHandledJumpNonce) {
+        _applyJumpTarget(pending);
+      }
+    });
+  }
+
+  void _applyJumpTarget(LibraryJumpTarget target) {
+    if (!mounted || target.nonce == _lastHandledJumpNonce) return;
+    _lastHandledJumpNonce = target.nonce;
+    if (target.album == null && target.artist == null) return;
+
+    if (_searchExpanded || _searchController.text.isNotEmpty) {
+      _searchExpanded = false;
+      _searchController.clear();
+      unawaited(ref.read(libraryProvider.notifier).search(''));
+    }
+    _selectedTrackIds.clear();
+
+    if (target.album != null) {
+      setState(() {
+        _selectedAlbumName = target.album;
+        _selectedArtistName = null;
+        _selectedFolderPath = null;
+      });
+      _suppressSubTabHistory = true;
+      _lastSubTabIndex = 1;
+      _tabController.animateTo(1);
+      unawaited(ref.read(libraryProvider.notifier).setTab(1));
+      ref.read(navigationBackProvider.notifier).setLibraryUiState(
+            searchOpen: false,
+            multiSelectActive: false,
+            folderDetailOpen: false,
+            albumDetailOpen: true,
+            artistDetailOpen: false,
+          );
+    } else if (target.artist != null) {
+      setState(() {
+        _selectedArtistName = target.artist;
+        _selectedAlbumName = null;
+        _selectedFolderPath = null;
+      });
+      _suppressSubTabHistory = true;
+      _lastSubTabIndex = 2;
+      _tabController.animateTo(2);
+      unawaited(ref.read(libraryProvider.notifier).setTab(2));
+      ref.read(navigationBackProvider.notifier).setLibraryUiState(
+            searchOpen: false,
+            multiSelectActive: false,
+            folderDetailOpen: false,
+            albumDetailOpen: false,
+            artistDetailOpen: true,
+          );
+    }
+    ref.read(libraryJumpTargetProvider.notifier).clear();
   }
 
   @override
@@ -90,6 +152,18 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
     _lastSubTabIndex = newTab;
     _suppressSubTabHistory = false;
     ref.read(libraryProvider.notifier).setTab(newTab);
+    if (newTab != 1 && _selectedAlbumName != null) {
+      setState(() => _selectedAlbumName = null);
+      ref
+          .read(navigationBackProvider.notifier)
+          .setLibraryUiState(albumDetailOpen: false);
+    }
+    if (newTab != 2 && _selectedArtistName != null) {
+      setState(() => _selectedArtistName = null);
+      ref
+          .read(navigationBackProvider.notifier)
+          .setLibraryUiState(artistDetailOpen: false);
+    }
     if (newTab != 3 && _selectedFolderPath != null) {
       setState(() => _selectedFolderPath = null);
       ref
@@ -245,153 +319,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
-        );
-      }
-    }
-  }
-
-  Future<void> _createPlaylistFromTracks(
-    List<rust.Track> tracks,
-    String defaultName,
-    AppStrings strings,
-  ) async {
-    final playlistName = await showDialog<String>(
-      context: context,
-      builder: (_) => _CreatePlaylistNameDialog(
-        defaultName: defaultName,
-        strings: strings,
-      ),
-    );
-    if (!mounted) return;
-
-    if (playlistName != null && playlistName.isNotEmpty) {
-      try {
-        final dbPath = await AppPaths.databasePath();
-        final playlist = await rust_playlists.createPlaylist(
-          dbPath: dbPath,
-          name: playlistName,
-        );
-
-        final trackIds = tracks.map((t) => t.id).toList();
-        await rust_playlists.addTracksToPlaylist(
-          dbPath: dbPath,
-          playlistId: playlist.id,
-          trackIds: Int64List.fromList(trackIds),
-        );
-
-        ref.read(playlistsRefreshProvider.notifier).bump();
-
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                strings.addedFolderToPlaylist(trackIds.length, playlist.name),
-              ),
-            ),
-          );
-        }
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Error: $e')),
-          );
-        }
-      }
-    }
-  }
-
-  Future<void> _addTracksToExistingPlaylist(
-    List<rust.Track> tracks,
-    AppStrings strings,
-  ) async {
-    try {
-      final dbPath = await AppPaths.databasePath();
-      final playlists = await rust_playlists.listPlaylists(dbPath: dbPath);
-
-      if (!mounted) return;
-
-      if (playlists.isEmpty) {
-        await _createPlaylistFromTracks(tracks, 'Playlist 1', strings);
-        return;
-      }
-
-      final selected = await showModalBottomSheet<rust_playlists.Playlist>(
-        context: context,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-        ),
-        builder: (sheetContext) {
-          final tokens = SoneaThemeTokens.of(sheetContext);
-
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Text(
-                      strings.addToExistingPlaylist,
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: tokens.textColor,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    height: 240,
-                    child: ListView.builder(
-                      itemCount: playlists.length,
-                      itemBuilder: (itemContext, index) {
-                        final p = playlists[index];
-                        return ListTile(
-                          leading: Icon(Icons.queue_music, color: tokens.accentColor),
-                          title: Text(p.name, style: TextStyle(color: tokens.textColor)),
-                          subtitle: Text(
-                            strings.folderTrackCount(p.trackCount.toInt()),
-                            style: TextStyle(color: tokens.subtextColor, fontSize: 12),
-                          ),
-                          onTap: () => Navigator.pop(sheetContext, p),
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      );
-
-      if (selected != null) {
-        final trackIds = tracks.map((t) => t.id).toList();
-        final addedCount = await rust_playlists.addTracksToPlaylist(
-          dbPath: dbPath,
-          playlistId: selected.id,
-          trackIds: Int64List.fromList(trackIds),
-        );
-
-        ref.read(playlistsRefreshProvider.notifier).bump();
-
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                strings.addedFolderToPlaylist(addedCount.toInt(), selected.name),
-              ),
-            ),
-          );
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
+          SnackBar(content: Text(strings.errorMessageLabel(e))),
         );
       }
     }
@@ -399,6 +327,10 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(libraryJumpTargetProvider, (_, next) {
+      _applyJumpTarget(next);
+    });
+
     ref.listen(
       navigationBackProvider.select((s) => s.backActionNonce),
       (_, _) {
@@ -414,6 +346,10 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
           ref.read(libraryProvider.notifier).search('');
         } else if (action == 'close_library_folder') {
           setState(() => _selectedFolderPath = null);
+        } else if (action == 'close_library_album') {
+          setState(() => _selectedAlbumName = null);
+        } else if (action == 'close_library_artist') {
+          setState(() => _selectedArtistName = null);
         } else if (action.startsWith('pop_library_subtab:')) {
           final idx = int.tryParse(action.split(':').last);
           if (idx != null && idx >= 0 && idx < 4 && _tabController.index != idx) {
@@ -454,15 +390,14 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
               ),
               const SizedBox(height: 12),
               Text(
-                strings.isTurkish
-                    ? 'Kütüphane hazırlanıyor...'
-                    : 'Preparing library...',
+                strings.preparingLibrary,
                 style: TextStyle(fontSize: 13, color: tokens.subtextColor),
               ),
             ],
           ),
         ),
-        error: (err, _) => Center(child: Text('Error: $err')),
+        error: (err, _) =>
+            Center(child: Text(strings.errorMessageLabel(err))),
         data: (library) {
           if (library.permission != 'granted') {
             final permanent = library.permission == 'permanentlyDenied';
@@ -627,28 +562,33 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                                 .toList();
                             _addTracksToFavorites(selectedTracks, strings);
                             setState(() => _selectedTrackIds.clear());
+                            ref
+                                .read(navigationBackProvider.notifier)
+                                .setLibraryUiState(multiSelectActive: false);
                           },
                           tooltip: strings.addToFavorites,
                         ),
                         IconButton(
+                          key: const Key('library_multiselect_add_playlist_btn'),
                           visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.playlist_add),
+                          icon: Icon(
+                            Icons.playlist_add_rounded,
+                            color: tokens.accentColor,
+                          ),
                           onPressed: () {
                             final selectedTracks = filteredTracks
                                 .where((t) => _selectedTrackIds.contains(t.id.toInt()))
                                 .toList();
-                            _createPlaylistFromTracks(selectedTracks, strings.newPlaylist, strings);
-                          },
-                          tooltip: strings.create,
-                        ),
-                        IconButton(
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.queue_music),
-                          onPressed: () {
-                            final selectedTracks = filteredTracks
-                                .where((t) => _selectedTrackIds.contains(t.id.toInt()))
-                                .toList();
-                            _addTracksToExistingPlaylist(selectedTracks, strings);
+                            setState(() => _selectedTrackIds.clear());
+                            ref
+                                .read(navigationBackProvider.notifier)
+                                .setLibraryUiState(multiSelectActive: false);
+                            unawaited(
+                              showAddToPlaylistSheet(
+                                context,
+                                tracks: selectedTracks,
+                              ),
+                            );
                           },
                           tooltip: strings.addToPlaylist,
                         ),
@@ -715,9 +655,12 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                             color: tokens.accentColor,
                             tokens: tokens,
                             tooltip: strings.shuffleAll,
-                            onPressed: () => ref
-                                .read(playbackControllerProvider.notifier)
-                                .playShuffled(filteredTracks),
+                            onPressed: () {
+                              HapticFeedback.lightImpact();
+                              ref
+                                  .read(playbackControllerProvider.notifier)
+                                  .playShuffled(filteredTracks);
+                            },
                           ),
                           const SizedBox(width: 6),
                         ],
@@ -1021,6 +964,10 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                 .read(navigationBackProvider.notifier)
                 .setLibraryUiState(folderDetailOpen: true);
           },
+          onLongPress: () {
+            HapticFeedback.selectionClick();
+            unawaited(showAddToPlaylistSheet(context, tracks: folder.tracks));
+          },
           leading: Icon(
             Icons.folder_rounded,
             size: 36,
@@ -1049,10 +996,15 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                 ref
                     .read(playbackControllerProvider.notifier)
                     .playTrackList(folder.tracks, 0);
-              } else if (val == 'create_playlist') {
-                _createPlaylistFromTracks(folder.tracks, folder.name, strings);
+              } else if (val == 'shuffle') {
+                HapticFeedback.lightImpact();
+                ref
+                    .read(playbackControllerProvider.notifier)
+                    .playShuffled(folder.tracks);
               } else if (val == 'add_to_playlist') {
-                _addTracksToExistingPlaylist(folder.tracks, strings);
+                unawaited(
+                  showAddToPlaylistSheet(context, tracks: folder.tracks),
+                );
               } else if (val == 'add_favorites') {
                 _addTracksToFavorites(folder.tracks, strings);
               } else if (val == 'hide_folder') {
@@ -1064,19 +1016,19 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                 value: 'play_all',
                 child: Row(
                   children: [
-                    const Icon(Icons.play_arrow, size: 20),
+                    const Icon(Icons.play_arrow_rounded, size: 20),
                     const SizedBox(width: 8),
                     Text(strings.playAll),
                   ],
                 ),
               ),
               PopupMenuItem(
-                value: 'create_playlist',
+                value: 'shuffle',
                 child: Row(
                   children: [
-                    const Icon(Icons.playlist_add, size: 20),
+                    const Icon(Icons.shuffle_rounded, size: 20),
                     const SizedBox(width: 8),
-                    Text(strings.createPlaylistFromFolder),
+                    Text(strings.shuffleAll),
                   ],
                 ),
               ),
@@ -1084,9 +1036,9 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                 value: 'add_to_playlist',
                 child: Row(
                   children: [
-                    const Icon(Icons.queue_music, size: 20),
+                    const Icon(Icons.playlist_add_rounded, size: 20),
                     const SizedBox(width: 8),
-                    Text(strings.addToExistingPlaylist),
+                    Text(strings.addToPlaylist),
                   ],
                 ),
               ),
@@ -1174,7 +1126,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
               ),
               const SizedBox(height: 8),
 
-              // Action Buttons Row (Play All, Create Playlist, Add to Playlist)
+              // Action Buttons Row (Play All, Shuffle, Add to Playlist)
               Row(
                 children: [
                   Expanded(
@@ -1183,23 +1135,24 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                         backgroundColor: tokens.accentColor,
                         foregroundColor: tokens.onAccentColor,
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 8,
+                          horizontal: 8,
+                          vertical: 9,
                         ),
                       ),
                       onPressed: () {
+                        HapticFeedback.lightImpact();
                         ref
                             .read(playbackControllerProvider.notifier)
                             .playTrackList(folder.tracks, 0);
                       },
-                      icon: const Icon(Icons.play_arrow, size: 16),
+                      icon: const Icon(Icons.play_arrow_rounded, size: 17),
                       label: Text(
                         strings.playAll,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                     ),
@@ -1209,18 +1162,34 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                     child: OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 8,
+                          horizontal: 8,
+                          vertical: 9,
                         ),
-                        side: BorderSide(color: tokens.subtextColor.withValues(alpha: 0.3)),
+                        side: BorderSide(
+                          color: tokens.borderColor.withValues(alpha: 0.75),
+                          width: 0.75,
+                        ),
                       ),
-                      onPressed: () => _createPlaylistFromTracks(folder.tracks, folder.name, strings),
-                      icon: const Icon(Icons.playlist_add, size: 16),
+                      onPressed: () {
+                        HapticFeedback.lightImpact();
+                        ref
+                            .read(playbackControllerProvider.notifier)
+                            .playShuffled(folder.tracks);
+                      },
+                      icon: Icon(
+                        Icons.shuffle_rounded,
+                        size: 16,
+                        color: tokens.accentColor,
+                      ),
                       label: Text(
-                        strings.create,
+                        strings.shuffleAll,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11, color: tokens.textColor),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.textColor,
+                        ),
                       ),
                     ),
                   ),
@@ -1229,18 +1198,31 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                     child: OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 8,
+                          horizontal: 8,
+                          vertical: 9,
                         ),
-                        side: BorderSide(color: tokens.subtextColor.withValues(alpha: 0.3)),
+                        side: BorderSide(
+                          color: tokens.borderColor.withValues(alpha: 0.75),
+                          width: 0.75,
+                        ),
                       ),
-                      onPressed: () => _addTracksToExistingPlaylist(folder.tracks, strings),
-                      icon: const Icon(Icons.queue_music, size: 16),
+                      onPressed: () => unawaited(
+                        showAddToPlaylistSheet(context, tracks: folder.tracks),
+                      ),
+                      icon: Icon(
+                        Icons.playlist_add_rounded,
+                        size: 17,
+                        color: tokens.accentColor,
+                      ),
                       label: Text(
                         strings.addToPlaylist,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11, color: tokens.textColor),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.textColor,
+                        ),
                       ),
                     ),
                   ),
@@ -1252,7 +1234,13 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
 
         // Folder Track List
         Expanded(
-          child: _buildTracksList(folder.tracks, tokens, strings, ref),
+          child: _buildTracksList(
+            folder.tracks,
+            tokens,
+            strings,
+            ref,
+            attachPrimaryScroller: false,
+          ),
         ),
       ],
     );
@@ -1273,6 +1261,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
         borderRadius: BorderRadius.circular(tokens.radiusSm),
         border: Border.all(
           color: tokens.borderColor.withValues(alpha: 0.72),
+          width: 0.75,
         ),
       ),
       child: IconButton(
@@ -1294,6 +1283,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
     int processedCount = 0,
     int totalCount = 0,
     VoidCallback? onRescan,
+    bool attachPrimaryScroller = true,
   }) {
     if (tracks.isEmpty) {
       return Center(
@@ -1343,9 +1333,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                   ),
                   onPressed: onRescan,
                   icon: const Icon(Icons.refresh_rounded, size: 18),
-                  label: Text(
-                    strings.isTurkish ? 'Müzikleri Tara' : 'Scan Music',
-                  ),
+                  label: Text(strings.scanMusicAction),
                 ),
               ],
             ],
@@ -1359,7 +1347,9 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
     final artworkSize = appSettings.trackArtworkSize;
     final coverRadius = tokens.radiusSm;
     final isMultiSelecting = _selectedTrackIds.isNotEmpty;
-    final showScroller = !isMultiSelecting && tokens.showAlphabetScroller;
+    final showScroller = attachPrimaryScroller &&
+        !isMultiSelecting &&
+        tokens.showAlphabetScroller;
     final currentPlayingId = ref.watch(
       playbackControllerProvider.select((s) => s.value?.currentTrack?.id.toInt()),
     );
@@ -1378,8 +1368,11 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
           children: [
             Expanded(
               child: ListView.builder(
-                key: const Key('library_tracks_listview'),
-                controller: _tracksScrollController,
+                key: attachPrimaryScroller
+                    ? const Key('library_tracks_listview')
+                    : null,
+                controller:
+                    attachPrimaryScroller ? _tracksScrollController : null,
                 padding: const EdgeInsets.only(bottom: 180),
                 itemExtent: itemHeight,
                 itemCount: tracks.length,
@@ -1576,45 +1569,65 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                                         content: Text(strings.addedToQueue),
                                       ),
                                     );
-                                  } else if (val == 'add_favorites') {
-                                    _addTracksToFavorites([track], strings);
-                                  } else if (val == 'edit_metadata') {
-                                    showDialog<void>(
-                                      context: context,
-                                      builder: (_) =>
-                                          MetadataEditorDialog(track: track),
-                                    );
-                                  }
-                                },
-                                itemBuilder: (_) => [
-                                  PopupMenuItem(
-                                    value: 'play_next',
-                                    child: Row(
-                                      children: [
-                                        const Icon(
-                                          Icons.playlist_play_rounded,
-                                          size: 18,
+                                    } else if (val == 'add_to_playlist') {
+                                      unawaited(
+                                        showAddToPlaylistSheet(
+                                          context,
+                                          tracks: [track],
                                         ),
-                                        const SizedBox(width: 8),
-                                        Text(strings.playNext),
-                                      ],
+                                      );
+                                    } else if (val == 'add_favorites') {
+                                      _addTracksToFavorites([track], strings);
+                                    } else if (val == 'edit_metadata') {
+                                      showDialog<void>(
+                                        context: context,
+                                        builder: (_) =>
+                                            MetadataEditorDialog(track: track),
+                                      );
+                                    }
+                                  },
+                                  itemBuilder: (_) => [
+                                    PopupMenuItem(
+                                      value: 'play_next',
+                                      child: Row(
+                                        children: [
+                                          const Icon(
+                                            Icons.playlist_play_rounded,
+                                            size: 18,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Text(strings.playNext),
+                                        ],
+                                      ),
                                     ),
-                                  ),
-                                  PopupMenuItem(
-                                    value: 'add_queue',
-                                    child: Row(
-                                      children: [
-                                        const Icon(
-                                          Icons.queue_rounded,
-                                          size: 18,
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Text(strings.addToQueue),
-                                      ],
+                                    PopupMenuItem(
+                                      value: 'add_queue',
+                                      child: Row(
+                                        children: [
+                                          const Icon(
+                                            Icons.queue_rounded,
+                                            size: 18,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Text(strings.addToQueue),
+                                        ],
+                                      ),
                                     ),
-                                  ),
-                                  PopupMenuItem(
-                                    value: 'add_favorites',
+                                    PopupMenuItem(
+                                      value: 'add_to_playlist',
+                                      child: Row(
+                                        children: [
+                                          const Icon(
+                                            Icons.playlist_add_rounded,
+                                            size: 18,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Text(strings.addToPlaylist),
+                                        ],
+                                      ),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'add_favorites',
                                     child: Row(
                                       children: [
                                         const Icon(
@@ -1775,6 +1788,58 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
       );
     }
 
+    if (_selectedAlbumName != null) {
+      final selectedTracks = byAlbum[_selectedAlbumName];
+      if (selectedTracks != null && selectedTracks.isNotEmpty) {
+        String? coverPath;
+        for (final t in selectedTracks) {
+          if (ArtworkThumbnail.isValidCoverFile(t.coverPath)) {
+            coverPath = t.coverPath;
+            break;
+          }
+        }
+        final artistName = selectedTracks
+            .map((t) => t.albumArtist ?? t.artist)
+            .firstWhere(
+              (a) => a != null && a.trim().isNotEmpty,
+              orElse: () => strings.unknownArtist,
+            )!;
+        final totalMs = selectedTracks.fold<int>(
+          0,
+          (sum, t) => sum + (t.durationMs ?? 0),
+        );
+        final durationPart = strings.formatTotalDuration(totalMs);
+        final subtitle = [
+          artistName,
+          strings.trackCountLabel(selectedTracks.length),
+          if (durationPart.isNotEmpty) durationPart,
+        ].join(' • ');
+
+        return _buildCollectionDetailView(
+          key: const Key('library_album_detail_view'),
+          title: _selectedAlbumName!,
+          subtitle: subtitle,
+          leadingArtwork: ArtworkThumbnail(
+            coverPath: coverPath,
+            size: 56,
+            tokens: tokens,
+            radius: tokens.radiusSm,
+            cacheWidth: 220,
+          ),
+          backTooltip: strings.backToAlbums,
+          onBack: () {
+            setState(() => _selectedAlbumName = null);
+            ref
+                .read(navigationBackProvider.notifier)
+                .setLibraryUiState(albumDetailOpen: false);
+          },
+          tracks: selectedTracks,
+          tokens: tokens,
+          strings: strings,
+        );
+      }
+    }
+
     final albumEntries = byAlbum.entries.toList()
       ..sort((a, b) => a.key.toLowerCase().compareTo(b.key.toLowerCase()));
 
@@ -1814,8 +1879,16 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
               child: InkWell(
                 borderRadius: BorderRadius.circular(tokens.radiusMd),
                 onTap: () {
-                  ref.read(libraryProvider.notifier).search(entry.key);
-                  _tabController.animateTo(0);
+                  setState(() => _selectedAlbumName = entry.key);
+                  ref
+                      .read(navigationBackProvider.notifier)
+                      .setLibraryUiState(albumDetailOpen: true);
+                },
+                onLongPress: () {
+                  HapticFeedback.selectionClick();
+                  unawaited(
+                    showAddToPlaylistSheet(context, tracks: albumTracks),
+                  );
                 },
                 child: Container(
                   padding: const EdgeInsets.all(10),
@@ -1824,6 +1897,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                     borderRadius: BorderRadius.circular(tokens.radiusMd),
                     border: Border.all(
                       color: tokens.borderColor.withValues(alpha: 0.65),
+                      width: 0.75,
                     ),
                   ),
                   child: Column(
@@ -1900,6 +1974,80 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
       );
     }
 
+    if (_selectedArtistName != null) {
+      final selectedTracks = byArtist[_selectedArtistName];
+      if (selectedTracks != null && selectedTracks.isNotEmpty) {
+        final covers = extractUniqueCovers(
+          selectedTracks
+              .map((t) => t.coverPath)
+              .where(ArtworkThumbnail.isValidCoverFile),
+          maxCount: 4,
+        );
+        final albumsCount = selectedTracks
+            .map((t) => (t.album ?? '').trim())
+            .where((a) => a.isNotEmpty)
+            .toSet()
+            .length;
+        final totalMs = selectedTracks.fold<int>(
+          0,
+          (sum, t) => sum + (t.durationMs ?? 0),
+        );
+        final durationPart = strings.formatTotalDuration(totalMs);
+        final subtitle = [
+          if (albumsCount > 0) strings.albumCountLabel(albumsCount),
+          strings.trackCountLabel(selectedTracks.length),
+          if (durationPart.isNotEmpty) durationPart,
+        ].join(' • ');
+        final initial = _selectedArtistName!.trim().isNotEmpty
+            ? _selectedArtistName!.trim()[0].toUpperCase()
+            : '?';
+
+        return _buildCollectionDetailView(
+          key: const Key('library_artist_detail_view'),
+          title: _selectedArtistName!,
+          subtitle: subtitle,
+          leadingArtwork: covers.isNotEmpty
+              ? PlaylistArtworkCollage(
+                  coverPaths: covers,
+                  size: 56,
+                  tokens: tokens,
+                  radius: tokens.radiusSm,
+                )
+              : Container(
+                  width: 56,
+                  height: 56,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: tokens.accentColor.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(tokens.radiusSm),
+                    border: Border.all(
+                      color: tokens.accentColor.withValues(alpha: 0.35),
+                      width: 0.75,
+                    ),
+                  ),
+                  child: Text(
+                    initial,
+                    style: tokens.displayStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w700,
+                      color: tokens.accentColor,
+                    ),
+                  ),
+                ),
+          backTooltip: strings.backToArtists,
+          onBack: () {
+            setState(() => _selectedArtistName = null);
+            ref
+                .read(navigationBackProvider.notifier)
+                .setLibraryUiState(artistDetailOpen: false);
+          },
+          tracks: selectedTracks,
+          tokens: tokens,
+          strings: strings,
+        );
+      }
+    }
+
     final artistEntries = byArtist.entries.toList()
       ..sort((a, b) => a.key.toLowerCase().compareTo(b.key.toLowerCase()));
 
@@ -1933,8 +2081,16 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
             child: InkWell(
               borderRadius: BorderRadius.circular(tokens.radiusMd),
               onTap: () {
-                ref.read(libraryProvider.notifier).search(entry.key);
-                _tabController.animateTo(0);
+                setState(() => _selectedArtistName = entry.key);
+                ref
+                    .read(navigationBackProvider.notifier)
+                    .setLibraryUiState(artistDetailOpen: true);
+              },
+              onLongPress: () {
+                HapticFeedback.selectionClick();
+                unawaited(
+                  showAddToPlaylistSheet(context, tracks: artistTracks),
+                );
               },
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -1943,6 +2099,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                   borderRadius: BorderRadius.circular(tokens.radiusMd),
                   border: Border.all(
                     color: tokens.borderColor.withValues(alpha: 0.6),
+                    width: 0.75,
                   ),
                 ),
                 child: Row(
@@ -2014,62 +2171,202 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
       },
     );
   }
-}
 
-class _CreatePlaylistNameDialog extends StatefulWidget {
-  const _CreatePlaylistNameDialog({
-    required this.defaultName,
-    required this.strings,
-  });
-
-  final String defaultName;
-  final AppStrings strings;
-
-  @override
-  State<_CreatePlaylistNameDialog> createState() =>
-      _CreatePlaylistNameDialogState();
-}
-
-class _CreatePlaylistNameDialogState extends State<_CreatePlaylistNameDialog> {
-  late final TextEditingController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController(text: widget.defaultName);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final name = _controller.text.trim();
-    if (name.isEmpty) return;
-    Navigator.pop(context, name);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.strings.newPlaylist),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        textInputAction: TextInputAction.done,
-        onSubmitted: (_) => _submit(),
-        decoration: InputDecoration(hintText: widget.strings.playlistName),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(widget.strings.close),
+  Widget _buildCollectionDetailView({
+    required Key key,
+    required String title,
+    required String subtitle,
+    required Widget leadingArtwork,
+    required String backTooltip,
+    required VoidCallback onBack,
+    required List<rust.Track> tracks,
+    required SoneaThemeTokens tokens,
+    required AppStrings strings,
+  }) {
+    return Column(
+      key: key,
+      children: [
+        Container(
+          margin: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: tokens.surfaceColor,
+            borderRadius: BorderRadius.circular(tokens.radiusMd),
+            border: Border.all(
+              color: tokens.borderColor.withValues(alpha: 0.7),
+              width: 0.75,
+            ),
+          ),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(
+                      Icons.arrow_back_rounded,
+                      color: tokens.textColor,
+                    ),
+                    tooltip: backTooltip,
+                    onPressed: onBack,
+                  ),
+                  const SizedBox(width: 4),
+                  leadingArtwork,
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: tokens.displayStyle(
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.3,
+                            color: tokens.textColor,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontFeatures: kTabularFigures,
+                            color: tokens.subtextColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(
+                      Icons.favorite_rounded,
+                      color: Colors.redAccent,
+                      size: 20,
+                    ),
+                    tooltip: strings.addToFavorites,
+                    onPressed: () => _addTracksToFavorites(tracks, strings),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: tokens.accentColor,
+                        foregroundColor: tokens.onAccentColor,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 9,
+                        ),
+                      ),
+                      onPressed: () {
+                        HapticFeedback.lightImpact();
+                        ref
+                            .read(playbackControllerProvider.notifier)
+                            .playTrackList(tracks, 0);
+                      },
+                      icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                      label: Text(
+                        strings.playAll,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 9,
+                        ),
+                        side: BorderSide(
+                          color: tokens.borderColor.withValues(alpha: 0.75),
+                          width: 0.75,
+                        ),
+                      ),
+                      onPressed: () {
+                        HapticFeedback.lightImpact();
+                        ref
+                            .read(playbackControllerProvider.notifier)
+                            .playShuffled(tracks);
+                      },
+                      icon: Icon(
+                        Icons.shuffle_rounded,
+                        size: 16,
+                        color: tokens.accentColor,
+                      ),
+                      label: Text(
+                        strings.shuffleAll,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.textColor,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 9,
+                        ),
+                        side: BorderSide(
+                          color: tokens.borderColor.withValues(alpha: 0.75),
+                          width: 0.75,
+                        ),
+                      ),
+                      onPressed: () => unawaited(
+                        showAddToPlaylistSheet(context, tracks: tracks),
+                      ),
+                      icon: Icon(
+                        Icons.playlist_add_rounded,
+                        size: 17,
+                        color: tokens.accentColor,
+                      ),
+                      label: Text(
+                        strings.addToPlaylist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.textColor,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
-        FilledButton(
-          onPressed: _submit,
-          child: Text(widget.strings.create),
+        Expanded(
+          child: _buildTracksList(
+            tracks,
+            tokens,
+            strings,
+            ref,
+            attachPrimaryScroller: false,
+          ),
         ),
       ],
     );

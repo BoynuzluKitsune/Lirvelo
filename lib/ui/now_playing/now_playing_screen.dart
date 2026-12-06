@@ -2,22 +2,28 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import 'package:sonea/core/app_logger.dart';
 import 'package:sonea/core/app_paths.dart';
 import 'package:sonea/l10n/app_strings.dart';
-import 'package:sonea/library/library_controller.dart' show libraryProvider;
+import 'package:sonea/library/library_controller.dart'
+    show libraryJumpTargetProvider, libraryProvider;
 import 'package:sonea/playback/playback_controller.dart';
 import 'package:sonea/playback/queue_manager.dart';
 import 'package:sonea/playback/sleep_timer_controller.dart';
 import 'package:sonea/src/rust/api/library.dart' as rust_lib;
 import 'package:sonea/theme/sonea_theme_tokens.dart';
+import 'package:sonea/ui/components/add_to_playlist_sheet.dart';
 import 'package:sonea/ui/components/artwork_thumbnail.dart';
 import 'package:sonea/ui/components/equalizer_dialog.dart';
 import 'package:sonea/ui/components/waveform_seekbar.dart';
 import 'package:sonea/ui/library/metadata_editor_dialog.dart';
+import 'package:sonea/ui/navigation/navigation_back_controller.dart';
 import 'package:sonea/ui/now_playing/synced_lyrics_view.dart';
+import 'package:sonea/ui/playlists/playlists_tab.dart'
+    show playlistsRefreshProvider;
 
 class NowPlayingScreen extends ConsumerStatefulWidget {
   const NowPlayingScreen({super.key});
@@ -26,12 +32,14 @@ class NowPlayingScreen extends ConsumerStatefulWidget {
   ConsumerState<NowPlayingScreen> createState() => _NowPlayingScreenState();
 }
 
-const int _kMaxGlowCacheEntries = 32;
+const int _kMaxGlowCacheEntries = 64;
 final Map<String, Color> _glowColorCache = {};
 
 Future<Color?> _extractDominantColor(String path) async {
-  if (_glowColorCache.containsKey(path)) {
-    return _glowColorCache[path];
+  final cached = _glowColorCache.remove(path);
+  if (cached != null) {
+    _glowColorCache[path] = cached;
+    return cached;
   }
   ui.Codec? codec;
   ui.Image? image;
@@ -92,6 +100,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
   int? _lastCheckedTrackId;
   String? _lastCoverPath;
   Color? _dynamicGlowColor;
+  double _artworkDragDx = 0.0;
 
   Future<void> _checkFavorite(int trackId) async {
     if (_lastCheckedTrackId == trackId) return;
@@ -108,10 +117,12 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
   }
 
   Future<void> _toggleFavorite(int trackId) async {
+    unawaited(HapticFeedback.lightImpact());
     try {
       final dbPath = await AppPaths.databasePath();
       final isFav =
           await rust_lib.toggleFavorite(dbPath: dbPath, trackId: trackId);
+      ref.read(playlistsRefreshProvider.notifier).bump();
       if (mounted) setState(() => _isFavorite = isFav);
     } catch (e) {
       appLog('NowPlaying', '_toggleFavorite failed', e);
@@ -317,10 +328,10 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                         child: ReorderableListView.builder(
                           buildDefaultDragHandles: false,
                           itemCount: queue.length,
+                          onReorderStart: (_) =>
+                              HapticFeedback.selectionClick(),
                           onReorderItem: (oldIndex, newIndex) {
-                            final target =
-                                newIndex > oldIndex ? newIndex - 1 : newIndex;
-                            controller.reorderQueue(oldIndex, target);
+                            controller.reorderQueue(oldIndex, newIndex);
                           },
                           itemBuilder: (context, index) {
                             final item = queue[index];
@@ -420,9 +431,11 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
   ) {
     if (!parentContext.mounted) return;
     final timerState = ref.read(sleepTimerControllerProvider);
+    final activeTrack = ref.read(playbackControllerProvider).value?.currentTrack;
 
     showModalBottomSheet<void>(
       context: parentContext,
+      isScrollControlled: true,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(
           top: Radius.circular(tokens.radiusLg),
@@ -430,11 +443,71 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
       ),
       builder: (sheetContext) {
         return SafeArea(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.symmetric(vertical: 12),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (activeTrack != null) ...[
+                  ListTile(
+                    key: const Key('now_playing_menu_add_playlist'),
+                    leading: const Icon(Icons.playlist_add_rounded),
+                    title: Text(strings.addToPlaylist),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      if (mounted) {
+                        unawaited(
+                          showAddToPlaylistSheet(
+                            context,
+                            tracks: [activeTrack],
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                  ListTile(
+                    key: const Key('now_playing_menu_go_album'),
+                    leading: const Icon(Icons.album_rounded),
+                    title: Text(strings.goToAlbum),
+                    onTap: () {
+                      final albumName = (activeTrack.album != null &&
+                              activeTrack.album!.trim().isNotEmpty)
+                          ? activeTrack.album!.trim()
+                          : strings.unknownAlbum;
+                      Navigator.pop(sheetContext);
+                      if (!mounted) return;
+                      HapticFeedback.selectionClick();
+                      ref.read(navigationBackProvider.notifier).selectTab(0);
+                      ref
+                          .read(libraryJumpTargetProvider.notifier)
+                          .jumpToAlbum(albumName);
+                      if (Navigator.of(context).canPop()) {
+                        Navigator.of(context).pop();
+                      }
+                    },
+                  ),
+                  ListTile(
+                    key: const Key('now_playing_menu_go_artist'),
+                    leading: const Icon(Icons.person_rounded),
+                    title: Text(strings.goToArtist),
+                    onTap: () {
+                      final artistName = (activeTrack.artist != null &&
+                              activeTrack.artist!.trim().isNotEmpty)
+                          ? activeTrack.artist!.trim()
+                          : strings.unknownArtist;
+                      Navigator.pop(sheetContext);
+                      if (!mounted) return;
+                      HapticFeedback.selectionClick();
+                      ref.read(navigationBackProvider.notifier).selectTab(0);
+                      ref
+                          .read(libraryJumpTargetProvider.notifier)
+                          .jumpToArtist(artistName);
+                      if (Navigator.of(context).canPop()) {
+                        Navigator.of(context).pop();
+                      }
+                    },
+                  ),
+                ],
                 ListTile(
                   leading: const Icon(Icons.queue_music_rounded),
                   title: Text(strings.menuQueue),
@@ -722,6 +795,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                   borderRadius: BorderRadius.circular(tokens.radiusPill),
                   border: Border.all(
                     color: tokens.borderColor.withValues(alpha: 0.6),
+                    width: 0.75,
                   ),
                 ),
                 padding: const EdgeInsets.all(3),
@@ -828,22 +902,54 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
     required double artworkSize,
     required String? coverPath,
     required bool isPlaying,
+    required PlaybackController controller,
     required SoneaThemeTokens tokens,
   }) {
     if (_topTab == 1) {
       return const SyncedLyricsView();
     }
     return Center(
-      child: AnimatedScale(
-        scale: isPlaying ? 1.0 : 0.95,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-        child: ArtworkThumbnail(
-          coverPath: coverPath,
-          size: artworkSize,
-          tokens: tokens,
-          radius: tokens.radiusLg,
-          cacheWidth: 720,
+      child: GestureDetector(
+        key: const Key('now_playing_cover_swipe_area'),
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragUpdate: (details) {
+          setState(() {
+            _artworkDragDx += details.delta.dx;
+          });
+        },
+        onHorizontalDragCancel: () {
+          if (_artworkDragDx != 0.0) {
+            setState(() => _artworkDragDx = 0.0);
+          }
+        },
+        onHorizontalDragEnd: (details) {
+          final dx = _artworkDragDx;
+          final velocity = details.primaryVelocity ?? 0.0;
+          if (_artworkDragDx != 0.0) {
+            setState(() => _artworkDragDx = 0.0);
+          }
+          if (dx < -48 || velocity < -180) {
+            HapticFeedback.selectionClick();
+            controller.next();
+          } else if (dx > 48 || velocity > 180) {
+            HapticFeedback.selectionClick();
+            controller.previous();
+          }
+        },
+        child: Transform.translate(
+          offset: Offset((_artworkDragDx * 0.28).clamp(-36.0, 36.0), 0),
+          child: AnimatedScale(
+            scale: isPlaying ? 1.0 : 0.95,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            child: ArtworkThumbnail(
+              coverPath: coverPath,
+              size: artworkSize,
+              tokens: tokens,
+              radius: tokens.radiusLg,
+              cacheWidth: 720,
+            ),
+          ),
         ),
       ),
     );
@@ -880,6 +986,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
               artworkSize: artworkSize,
               coverPath: coverPath,
               isPlaying: isPlaying,
+              controller: controller,
               tokens: tokens,
             ),
           ),
@@ -951,6 +1058,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
               artworkSize: artworkSize,
               coverPath: coverPath,
               isPlaying: isPlaying,
+              controller: controller,
               tokens: tokens,
             ),
           ),
@@ -1081,7 +1189,10 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                   ? tokens.accentColor
                   : tokens.subtextColor.withValues(alpha: 0.55),
             ),
-            onPressed: controller.toggleShuffle,
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              controller.toggleShuffle();
+            },
             tooltip: strings.tooltipShuffle,
           ),
           IconButton(
@@ -1090,7 +1201,10 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
               size: 34,
               color: tokens.textColor,
             ),
-            onPressed: controller.previous,
+            onPressed: () {
+              HapticFeedback.lightImpact();
+              controller.previous();
+            },
             tooltip: strings.tooltipPrevious,
           ),
           Container(
@@ -1116,7 +1230,10 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                           : Icons.play_arrow_rounded,
                       color: tokens.onAccentColor,
                     ),
-                    onPressed: controller.togglePlayPause,
+                    onPressed: () {
+                      HapticFeedback.lightImpact();
+                      controller.togglePlayPause();
+                    },
                     tooltip:
                         isPlaying ? strings.tooltipPause : strings.tooltipPlay,
                   ),
@@ -1127,7 +1244,10 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
               size: 34,
               color: tokens.textColor,
             ),
-            onPressed: controller.next,
+            onPressed: () {
+              HapticFeedback.lightImpact();
+              controller.next();
+            },
             tooltip: strings.tooltipNext,
           ),
           IconButton(
@@ -1139,7 +1259,10 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                   ? tokens.accentColor
                   : tokens.subtextColor.withValues(alpha: 0.55),
             ),
-            onPressed: controller.toggleRepeat,
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              controller.toggleRepeat();
+            },
             tooltip: strings.tooltipRepeat,
           ),
         ],
@@ -1208,9 +1331,10 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         decoration: BoxDecoration(
           color: tokens.surfaceColor,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(tokens.radiusSm),
           border: Border.all(
             color: tokens.borderColor.withValues(alpha: 0.6),
+            width: 0.75,
           ),
         ),
         child: Text(
@@ -1274,22 +1398,28 @@ class _MarqueeTitleTextState extends State<MarqueeTitleText>
       while (mounted && gen == _marqueeGeneration && _scrollController.hasClients) {
         final currentMax = _scrollController.position.maxScrollExtent;
         if (currentMax <= 0) break;
-        await _scrollController.animateTo(
-          currentMax,
-          duration: Duration(
-            milliseconds: (currentMax * 40).toInt().clamp(2000, 10000),
-          ),
-          curve: Curves.linear,
-        );
-        await Future<void>.delayed(const Duration(seconds: 1));
-        if (!mounted || gen != _marqueeGeneration || !_scrollController.hasClients) {
+        try {
+          await _scrollController.animateTo(
+            currentMax,
+            duration: Duration(
+              milliseconds: (currentMax * 40).toInt().clamp(2000, 10000),
+            ),
+            curve: Curves.linear,
+          );
+          await Future<void>.delayed(const Duration(seconds: 1));
+          if (!mounted ||
+              gen != _marqueeGeneration ||
+              !_scrollController.hasClients) {
+            break;
+          }
+          await _scrollController.animateTo(
+            0,
+            duration: const Duration(milliseconds: 900),
+            curve: Curves.easeOut,
+          );
+        } catch (_) {
           break;
         }
-        await _scrollController.animateTo(
-          0,
-          duration: const Duration(milliseconds: 900),
-          curve: Curves.easeOut,
-        );
         await Future<void>.delayed(const Duration(seconds: 2));
       }
     }
@@ -1315,6 +1445,7 @@ class _MarqueeTitleTextState extends State<MarqueeTitleText>
           )..layout();
 
           final overflows = painter.width > constraints.maxWidth;
+          painter.dispose();
           if (!overflows) {
             return Text(
               widget.text,

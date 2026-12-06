@@ -49,7 +49,7 @@ class EqualizerDialog extends ConsumerWidget {
           children: [
             // Preset Dropdown
             Text(
-              strings.isTurkish ? 'Hazır Ayarlar' : 'Presets',
+              strings.eqPresetsLabel,
               style: TextStyle(fontSize: 12, color: tokens.subtextColor),
             ),
             const SizedBox(height: 4),

@@ -101,5 +101,31 @@ void main() {
       expect(p1.computeFingerprint(), p2.computeFingerprint());
       expect(p1.computeFingerprint(), isNot(pLight.computeFingerprint()));
     });
+
+    test('playing -> paused transition immediately changes fingerprint and emits isPlaying false', () {
+      final track = _track(7, format: 'flac', sampleRate: 48000);
+      final playing = WidgetSyncPayload.fromState(
+        playback: PlaybackStateData(
+          currentTrack: track,
+          queue: [track],
+          isPlaying: true,
+        ),
+        theme: SoneaThemePalette.wada255.dark,
+      );
+      final paused = WidgetSyncPayload.fromState(
+        playback: PlaybackStateData(
+          currentTrack: track,
+          queue: [track],
+          isPlaying: false,
+        ),
+        theme: SoneaThemePalette.wada255.dark,
+      );
+
+      expect(playing.computeFingerprint(), isNot(paused.computeFingerprint()));
+      final pausedMap = paused.toMethodChannelMap(force: true);
+      expect(pausedMap['trackId'], 7);
+      expect(pausedMap['isPlaying'], isFalse);
+      expect(pausedMap['force'], isTrue);
+    });
   });
 }

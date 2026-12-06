@@ -2,10 +2,13 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sonea/core/app_logger.dart';
 import 'package:sonea/core/app_paths.dart';
+import 'package:sonea/library/library_filter_controller.dart';
 import 'package:sonea/library/playlist_cover_service.dart';
 import 'package:sonea/playback/just_audio_backend.dart';
 import 'package:sonea/playback/playback_backend.dart';
@@ -21,6 +24,8 @@ import 'package:sonea/ui/playlists/playlists_tab.dart'
 
 const _nativeLibraryChannel = MethodChannel('com.sonea.app/library');
 const _nativeWidgetChannel = MethodChannel('com.sonea.app/widgets');
+
+const _kSessionShuffleKey = 'session_last_shuffle_enabled';
 
 /// Bumped whenever the Cover Tile Android widget requests opening Now Playing.
 final widgetOpenNowPlayingProvider =
@@ -44,35 +49,85 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   PlaybackBackend? _backend;
   String? _dbPath;
   StreamSubscription<PlaybackStateData>? _subscription;
+  AppLifecycleListener? _lifecycleListener;
   DateTime _lastSaveTime = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _trailingSaveTimer;
   Timer? _widgetThemeDebounceTimer;
+  bool _disposed = false;
+  bool _initialized = false;
 
   String? _lastWidgetFingerprint;
   List<WidgetPlaylistShortcut> _cachedWidgetPlaylists = const [];
 
+  @protected
+  Future<PlaybackBackend> createBackend(String dbPath) =>
+      JustAudioBackend.init(dbPath: dbPath);
+
+  @protected
+  Future<String> resolveDatabasePath() => AppPaths.databasePath();
+
+  @protected
+  Future<rust.SavedPlaybackState?> loadSavedSessionFromStore(String dbPath) =>
+      rust.loadPlaybackState(dbPath: dbPath);
+
+  @protected
+  Future<List<rust.Track>> resolveSessionTracks(
+    String dbPath,
+    List<int> ids,
+  ) =>
+      rust.getTracksByIds(dbPath: dbPath, ids: Int64List.fromList(ids));
+
+  @protected
+  Future<void> persistSessionToStore({
+    required String dbPath,
+    required List<int> queueTrackIds,
+    required int currentIndex,
+    required int positionMs,
+  }) =>
+      rust.savePlaybackState(
+        dbPath: dbPath,
+        queueTrackIds: Int64List.fromList(queueTrackIds),
+        currentIndex: currentIndex,
+        positionMs: positionMs,
+      );
+
   @override
   Future<PlaybackStateData> build() async {
-    _dbPath = await AppPaths.databasePath();
+    _disposed = false;
+    _initialized = false;
+    ref.onDispose(() {
+      _disposed = true;
+      _initialized = false;
+      _trailingSaveTimer?.cancel();
+      _widgetThemeDebounceTimer?.cancel();
+      _lifecycleListener?.dispose();
+      _lifecycleListener = null;
+      _subscription?.cancel();
+    });
+
+    _dbPath = await resolveDatabasePath();
 
     if (_backend == null) {
-      _backend = await JustAudioBackend.init(dbPath: _dbPath!);
+      _backend = await createBackend(_dbPath!);
       _subscription = _backend!.playbackStateStream.listen(_onStateChanged);
       _initWidgetChannel();
       _initReplayGainListener();
       _initWidgetSyncListeners();
       _initSettingsListener();
+      _initAutoContinueFetcher();
+      _initLifecycleFlush();
     }
 
+    await _applyInitialPersistedRepeatAndSettings();
     await _refreshWidgetPlaylists();
 
     try {
-      final saved = await rust.loadPlaybackState(dbPath: _dbPath!);
+      final prefs = await SharedPreferences.getInstance();
+      final wasShuffled = prefs.getBool(_kSessionShuffleKey) ?? false;
+      final saved = await loadSavedSessionFromStore(_dbPath!);
       if (saved != null && saved.queueTrackIds.isNotEmpty) {
-        final tracks = await rust.getTracksByIds(
-          dbPath: _dbPath!,
-          ids: saved.queueTrackIds,
-        );
+        final rawIds = saved.queueTrackIds.map((id) => id.toInt()).toList();
+        final tracks = await resolveSessionTracks(_dbPath!, rawIds);
         if (tracks.isNotEmpty) {
           final safeIndex = saved.currentIndex.clamp(0, tracks.length - 1);
           final safePosMs = saved.positionMs.toInt().clamp(0, 86400000);
@@ -81,6 +136,8 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
             initialIndex: safeIndex,
             initialPosition: Duration(milliseconds: safePosMs),
             playImmediately: false,
+            shuffle: wasShuffled,
+            preserveOrderWhenShuffled: wasShuffled,
           );
         }
       }
@@ -88,24 +145,67 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
       appLog('PlaybackController', 'Failed to restore playback state: $e\n$st');
     }
 
-    ref.onDispose(() {
-      _trailingSaveTimer?.cancel();
-      _widgetThemeDebounceTimer?.cancel();
-      _subscription?.cancel();
-    });
-
+    _initialized = true;
     final current = _backend!.currentState;
-    _updateWidgetDataIfNeeded(current);
+    _updateWidgetDataIfNeeded(current, force: true);
     unawaited(_consumePendingWidgetAction());
     return current;
   }
 
+  void _initLifecycleFlush() {
+    _lifecycleListener?.dispose();
+    _lifecycleListener = AppLifecycleListener(
+      onInactive: _flushSessionNow,
+      onPause: _flushSessionNow,
+      onDetach: _flushSessionNow,
+    );
+  }
+
+  void _flushSessionNow() {
+    if (_disposed) return;
+    _trailingSaveTimer?.cancel();
+    final latest = state.value ?? _backend?.currentState;
+    if (latest != null && latest.queue.isNotEmpty) {
+      _lastSaveTime = DateTime.now();
+      unawaited(_saveState(latest));
+    }
+  }
+
+  Future<void> _applyInitialPersistedRepeatAndSettings() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final repeatIdx =
+          (prefs.getInt('settings_repeat_mode') ?? RepeatMode.off.index)
+              .clamp(0, RepeatMode.values.length - 1);
+      final autoContinue = prefs.getBool('settings_auto_continue') ?? true;
+      _backend?.setAudioBehavior(autoContinue: autoContinue);
+      await _backend?.setRepeatMode(RepeatMode.values[repeatIdx]);
+    } catch (e) {
+      appLog('PlaybackController', 'Initial repeat/autoContinue sync failed: $e');
+    }
+  }
+
+  void _initAutoContinueFetcher() {
+    _backend?.setAutoContinueTrackFetcher((excludeIds) async {
+      if (_disposed || _dbPath == null) return const [];
+      try {
+        final all = await rust.searchTracks(dbPath: _dbPath!, query: '');
+        if (_disposed) return all;
+        final filter = ref.read(libraryFilterProvider);
+        return all.where(filter.isTrackAllowed).toList(growable: false);
+      } catch (e) {
+        appLog('PlaybackController', 'autoContinue fetcher failed: $e');
+        return const [];
+      }
+    });
+  }
+
   Future<void> _consumePendingWidgetAction() async {
-    if (!Platform.isAndroid) return;
+    if (_disposed || !Platform.isAndroid) return;
     try {
       final raw = await _nativeWidgetChannel
           .invokeMethod<Object?>('getPendingWidgetAction');
-      if (raw != null) {
+      if (!_disposed && raw != null) {
         await _handleWidgetActionArguments(raw);
       }
     } on MissingPluginException {
@@ -117,12 +217,19 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
 
   void _initSettingsListener() {
     void apply(AppSettings s) {
+      if (_disposed) return;
       _backend?.setAudioBehavior(
         pauseOnNoisy: s.pauseOnNoisy,
         duckOnInterruption:
             s.interruptionBehavior == AudioInterruptionBehavior.duck,
+        autoContinue: s.autoContinue,
       );
       unawaited(_backend?.setPlaybackSpeed(s.playbackSpeed));
+      if (s.isLoaded &&
+          _backend != null &&
+          _backend!.currentState.repeatMode != s.repeatMode) {
+        unawaited(_backend!.setRepeatMode(s.repeatMode));
+      }
     }
 
     apply(ref.read(appSettingsProvider));
@@ -131,10 +238,9 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
 
   void _initWidgetSyncListeners() {
     ref.listen(themeControllerProvider, (_, _) {
-      // Debounce theme-driven widget updates by 300ms so rapid theme switching
-      // stays instant at 60 FPS without spamming MethodChannel or disk I/O.
       _widgetThemeDebounceTimer?.cancel();
       _widgetThemeDebounceTimer = Timer(const Duration(milliseconds: 300), () {
+        if (_disposed || !ref.mounted) return;
         final current = state.value ?? _backend?.currentState;
         if (current != null) {
           _updateWidgetDataIfNeeded(current);
@@ -144,6 +250,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
 
     ref.listen(playlistsRefreshProvider, (_, _) {
       unawaited(_refreshWidgetPlaylists().then((_) {
+        if (_disposed || !ref.mounted) return;
         final current = state.value ?? _backend?.currentState;
         if (current != null) {
           _updateWidgetDataIfNeeded(current);
@@ -153,6 +260,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
 
     ref.listen(playlistCoversProvider, (_, _) {
       unawaited(_refreshWidgetPlaylists().then((_) {
+        if (_disposed) return;
         final current = state.value ?? _backend?.currentState;
         if (current != null) {
           _updateWidgetDataIfNeeded(current);
@@ -162,11 +270,11 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   }
 
   Future<void> _refreshWidgetPlaylists() async {
-    if (_dbPath == null) return;
+    if (_disposed || _dbPath == null) return;
     try {
       final list = await rust_pl.listPlaylists(dbPath: _dbPath!);
+      if (_disposed) return;
       final covers = ref.read(playlistCoversProvider);
-      // Sort most recently updated first for Quick Mix Dock shortcuts.
       final sorted = List<rust_pl.Playlist>.from(list)
         ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
       _cachedWidgetPlaylists = sorted
@@ -186,9 +294,12 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   }
 
   void _onStateChanged(PlaybackStateData data) {
+    if (_disposed || !_initialized || !ref.mounted) return;
     final prev = state.value;
     final trackChanged = data.currentTrack?.id != prev?.currentTrack?.id;
     final playingChanged = data.isPlaying != prev?.isPlaying;
+    final pausedTransition = (prev?.isPlaying ?? false) && !data.isPlaying;
+    final repeatChanged = data.repeatMode != prev?.repeatMode;
     final queueChanged = data.queue.length != prev?.queue.length ||
         data.currentIndex != prev?.currentIndex ||
         data.isShuffleEnabled != prev?.isShuffleEnabled;
@@ -199,23 +310,32 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
       _applyReplayGain();
     }
 
+    if (repeatChanged &&
+        ref.read(appSettingsProvider).repeatMode != data.repeatMode) {
+      unawaited(
+        ref.read(appSettingsProvider.notifier).setRepeatMode(data.repeatMode),
+      );
+    }
+
     if (trackChanged || playingChanged || queueChanged) {
       _scheduleSaveState(data, immediate: true);
     } else {
       _scheduleSaveState(data, immediate: false);
     }
 
-    _updateWidgetDataIfNeeded(data);
+    if (trackChanged || playingChanged || queueChanged) {
+      _updateWidgetDataIfNeeded(data, force: pausedTransition);
+    }
   }
 
   void _initReplayGainListener() {
     ref.listen(replayGainControllerProvider, (prev, next) {
-      _applyReplayGain();
+      if (!_disposed) _applyReplayGain();
     });
   }
 
   void _applyReplayGain() {
-    if (_backend == null) return;
+    if (_disposed || _backend == null) return;
     final track = state.value?.currentTrack;
     if (track == null) return;
 
@@ -231,12 +351,13 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
 
   void _initWidgetChannel() {
     _nativeWidgetChannel.setMethodCallHandler((call) async {
-      if (call.method != 'onWidgetAction') return;
+      if (_disposed || call.method != 'onWidgetAction') return;
       await _handleWidgetActionArguments(call.arguments);
     });
   }
 
   Future<void> _handleWidgetActionArguments(Object? rawArgs) async {
+    if (_disposed) return;
     String? action;
     int? queueIndex;
     int? playlistId;
@@ -283,11 +404,15 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   }
 
   Future<void> _playAllLibraryShuffled() async {
-    if (_dbPath == null) return;
+    if (_disposed || _dbPath == null) return;
     try {
-      final tracks = await rust.searchTracks(dbPath: _dbPath!, query: '');
-      if (tracks.isNotEmpty) {
-        await playShuffled(tracks);
+      final rawTracks = await rust.searchTracks(dbPath: _dbPath!, query: '');
+      if (_disposed) return;
+      final filter = ref.read(libraryFilterProvider);
+      final allowed = rawTracks.where(filter.isTrackAllowed).toList();
+      final target = allowed.isNotEmpty ? allowed : rawTracks;
+      if (target.isNotEmpty) {
+        await playShuffled(target);
       }
     } catch (e, st) {
       appLog('PlaybackController', '_playAllLibraryShuffled failed: $e\n$st');
@@ -295,13 +420,13 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   }
 
   Future<void> _playPlaylistById(int playlistId) async {
-    if (_dbPath == null) return;
+    if (_disposed || _dbPath == null) return;
     try {
       final tracks = await rust_pl.getPlaylistTracks(
         dbPath: _dbPath!,
         playlistId: playlistId,
       );
-      if (tracks.isNotEmpty) {
+      if (!_disposed && tracks.isNotEmpty) {
         await playTrackList(tracks, 0);
       }
     } catch (e, st) {
@@ -309,8 +434,11 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     }
   }
 
-  void _updateWidgetDataIfNeeded(PlaybackStateData data) {
-    if (!Platform.isAndroid) return;
+  void _updateWidgetDataIfNeeded(
+    PlaybackStateData data, {
+    bool force = false,
+  }) {
+    if (_disposed || !Platform.isAndroid) return;
     final platformBrightness =
         PlatformDispatcher.instance.platformBrightness;
     final theme = ref
@@ -322,14 +450,14 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
       playlists: _cachedWidgetPlaylists,
     );
     final fingerprint = payload.computeFingerprint();
-    if (fingerprint == _lastWidgetFingerprint) return;
+    if (!force && fingerprint == _lastWidgetFingerprint) return;
     _lastWidgetFingerprint = fingerprint;
 
     unawaited(
       _nativeWidgetChannel
           .invokeMethod<void>(
             'syncFullWidgetState',
-            payload.toMethodChannelMap(),
+            payload.toMethodChannelMap(force: force),
           )
           .catchError((Object e) {
         appLog('PlaybackController', 'syncFullWidgetState failed: $e');
@@ -338,7 +466,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   }
 
   void _scheduleSaveState(PlaybackStateData data, {required bool immediate}) {
-    if (_dbPath == null || data.queue.isEmpty) return;
+    if (_disposed || _dbPath == null || data.queue.isEmpty) return;
 
     final now = DateTime.now();
     if (immediate ||
@@ -351,6 +479,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
 
     _trailingSaveTimer?.cancel();
     _trailingSaveTimer = Timer(const Duration(seconds: 5), () {
+      if (_disposed) return;
       _lastSaveTime = DateTime.now();
       final latest = state.value;
       if (latest != null) {
@@ -360,15 +489,17 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   }
 
   Future<void> _saveState(PlaybackStateData data) async {
-    if (_dbPath == null || data.queue.isEmpty) return;
+    if (_disposed || _dbPath == null || data.queue.isEmpty) return;
     try {
-      final ids = data.queue.map((t) => t.id).toList(growable: false);
-      await rust.savePlaybackState(
+      final ids = data.queue.map((t) => t.id.toInt()).toList(growable: false);
+      await persistSessionToStore(
         dbPath: _dbPath!,
-        queueTrackIds: Int64List.fromList(ids),
+        queueTrackIds: ids,
         currentIndex: data.currentIndex.clamp(0, ids.length - 1),
         positionMs: data.position.inMilliseconds,
       );
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_kSessionShuffleKey, data.isShuffleEnabled);
     } catch (e) {
       appLog('PlaybackController', '_saveState failed: $e');
     }
@@ -397,6 +528,8 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
       tracks,
       initialIndex: index,
       playImmediately: true,
+      shuffle: false,
+      pickRandomStart: false,
     );
   }
 
@@ -439,6 +572,10 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   Future<void> seek(Duration position) async {
     if (_backend == null) return;
     await _backend!.seek(position);
+    final latest = state.value ?? _backend!.currentState;
+    if (latest.queue.isNotEmpty) {
+      _scheduleSaveState(latest.copyWith(position: position), immediate: true);
+    }
   }
 
   Future<void> next() async {
@@ -480,6 +617,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
       RepeatMode.all => RepeatMode.one,
       RepeatMode.one => RepeatMode.off,
     };
+    await ref.read(appSettingsProvider.notifier).setRepeatMode(nextMode);
     await _backend!.setRepeatMode(nextMode);
   }
 

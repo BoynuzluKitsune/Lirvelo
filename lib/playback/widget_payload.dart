@@ -44,6 +44,7 @@ class WidgetPlaylistShortcut {
 /// strictly on track, queue, playback-state, playlist, cover, or theme changes.
 class WidgetSyncPayload {
   const WidgetSyncPayload({
+    this.trackId = -1,
     required this.title,
     required this.artist,
     required this.album,
@@ -64,6 +65,7 @@ class WidgetSyncPayload {
     required this.isLight,
   });
 
+  final int trackId;
   final String title;
   final String artist;
   final String album;
@@ -121,6 +123,7 @@ class WidgetSyncPayload {
 
     final cleanCover = track?.coverPath?.trim();
     return {
+      'trackId': track?.id.toInt() ?? -1,
       'title': title,
       'artist': artist,
       'album': album,
@@ -136,7 +139,7 @@ class WidgetSyncPayload {
 
   static String computePlaybackFingerprint(PlaybackStateData playback) {
     final map = buildPlaybackOnlyMap(playback);
-    return '${map['title']}|${map['artist']}|${map['format']}|'
+    return '${map['trackId']}|${map['title']}|${map['artist']}|${map['format']}|'
         '${map['coverPath']}|${map['isPlaying']}|${map['isShuffleEnabled']}|'
         '${map['upNext']}';
   }
@@ -182,6 +185,7 @@ class WidgetSyncPayload {
 
     final cleanCover = track?.coverPath?.trim();
     return WidgetSyncPayload(
+      trackId: track?.id.toInt() ?? -1,
       title: title,
       artist: artist,
       album: album,
@@ -213,12 +217,13 @@ class WidgetSyncPayload {
     final playlistKey = playlists
         .map((p) => '${p.id}:${p.name}:${p.trackCount}:${p.coverPath ?? ''}')
         .join(';');
-    return '$title|$artist|$album|$format|$coverPath|$isPlaying|$isShuffleEnabled|'
+    return '$trackId|$title|$artist|$album|$format|$coverPath|$isPlaying|$isShuffleEnabled|'
         '$upNextKey|$playlistKey|$bgColor|$surfaceColor|$elevatedColor|'
         '$accentColor|$onAccentColor|$textColor|$subtextColor|$borderColor|$isLight';
   }
 
-  Map<String, Object?> toMethodChannelMap() => {
+  Map<String, Object?> toMethodChannelMap({bool force = false}) => {
+        'trackId': trackId,
         'title': title,
         'artist': artist,
         'album': album,
@@ -226,6 +231,7 @@ class WidgetSyncPayload {
         'coverPath': coverPath,
         'isPlaying': isPlaying,
         'isShuffleEnabled': isShuffleEnabled,
+        'force': force,
         'upNext': upNext.map((e) => e.toMap()).toList(growable: false),
         'playlists': playlists.map((p) => p.toMap()).toList(growable: false),
         'bgColor': bgColor,

@@ -19,6 +19,7 @@ data class SoneaWidgetPlaylistItem(
 )
 
 data class SoneaWidgetSnapshot(
+    val trackId: Long,
     val title: String,
     val artist: String,
     val album: String,
@@ -37,7 +38,15 @@ data class SoneaWidgetSnapshot(
     val subtextColor: Int,
     val borderColor: Int,
     val isLight: Boolean
-)
+) {
+    fun fingerprint(): String {
+        val upNextSig = upNext.joinToString(";") { "${it.queueIndex}:${it.title}:${it.artist}" }
+        val plSig = playlists.joinToString(";") { "${it.id}:${it.name}:${it.trackCount}:${it.coverPath.orEmpty()}" }
+        return "$trackId|$title|$artist|$album|$format|${coverPath.orEmpty()}|$isPlaying|$isShuffleEnabled|" +
+            "$upNextSig|$plSig|$bgColor|$surfaceColor|$elevatedColor|$accentColor|$onAccentColor|" +
+            "$textColor|$subtextColor|$borderColor|$isLight"
+    }
+}
 
 object SoneaWidgetStore {
     private const val TAG = "SoneaWidgetStore"
@@ -70,6 +79,7 @@ object SoneaWidgetStore {
     }
 
     fun defaultSnapshot(): SoneaWidgetSnapshot = SoneaWidgetSnapshot(
+        trackId = -1L,
         title = "Sonea",
         artist = "Tap to play",
         album = "",
@@ -96,6 +106,7 @@ object SoneaWidgetStore {
         val upNext = parseUpNext(prefs.getString("up_next_json", "[]") ?: "[]")
         val playlists = parsePlaylists(prefs.getString("playlists_json", "[]") ?: "[]")
         return SoneaWidgetSnapshot(
+            trackId = prefs.getLong("track_id", -1L),
             title = cleanText(prefs.getString("title", "Sonea"), "Sonea"),
             artist = cleanText(prefs.getString("artist", "Tap to play"), "Tap to play"),
             album = cleanText(prefs.getString("album", ""), ""),
@@ -120,6 +131,7 @@ object SoneaWidgetStore {
     @Synchronized
     fun writePlayback(
         context: Context,
+        trackId: Long,
         title: String,
         artist: String,
         album: String,
@@ -131,7 +143,7 @@ object SoneaWidgetStore {
     ) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val editor = prefs.edit()
-        putPlaybackFields(editor, title, artist, album, format, coverPath, isPlaying, isShuffleEnabled, upNext)
+        putPlaybackFields(editor, trackId, title, artist, album, format, coverPath, isPlaying, isShuffleEnabled, upNext)
         editor.apply()
     }
 
@@ -170,6 +182,7 @@ object SoneaWidgetStore {
     @Synchronized
     fun writeFullState(
         context: Context,
+        trackId: Long,
         title: String,
         artist: String,
         album: String,
@@ -191,7 +204,7 @@ object SoneaWidgetStore {
     ) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val editor = prefs.edit()
-        putPlaybackFields(editor, title, artist, album, format, coverPath, isPlaying, isShuffleEnabled, upNext)
+        putPlaybackFields(editor, trackId, title, artist, album, format, coverPath, isPlaying, isShuffleEnabled, upNext)
         putThemeAndPlaylistFields(
             editor,
             playlists,
@@ -210,6 +223,7 @@ object SoneaWidgetStore {
 
     private fun putPlaybackFields(
         editor: android.content.SharedPreferences.Editor,
+        trackId: Long,
         title: String,
         artist: String,
         album: String,
@@ -219,6 +233,7 @@ object SoneaWidgetStore {
         isShuffleEnabled: Boolean,
         upNext: List<Map<String, Any?>>
     ) {
+        editor.putLong("track_id", trackId)
         editor.putString("title", cleanText(title, "Sonea"))
         editor.putString("artist", cleanText(artist, "Tap to play"))
         editor.putString("album", cleanText(album, ""))

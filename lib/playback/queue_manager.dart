@@ -33,6 +33,7 @@ class QueueManager {
   int _currentIndex = 0;
   bool _isShuffleEnabled = false;
   RepeatMode _repeatMode = RepeatMode.off;
+  int? _lastRandomStartTrackId;
 
   List<Track> get originalQueue => List.unmodifiable(_originalQueue);
   bool get isShuffleEnabled => _isShuffleEnabled;
@@ -279,8 +280,80 @@ class QueueManager {
   }
 
   void _generateFullShuffledIndices() {
-    final indices = List<int>.generate(_originalQueue.length, (i) => i);
-    indices.shuffle(_random);
+    final len = _originalQueue.length;
+    final indices = List<int>.generate(len, (i) => i);
+    for (int i = len - 1; i > 0; i--) {
+      final j = _random.nextInt(i + 1);
+      final tmp = indices[i];
+      indices[i] = indices[j];
+      indices[j] = tmp;
+    }
+    if (len > 1 &&
+        _lastRandomStartTrackId != null &&
+        _originalQueue[indices[0]].id.toInt() == _lastRandomStartTrackId) {
+      final swapIdx = 1 + _random.nextInt(len - 1);
+      final tmp = indices[0];
+      indices[0] = indices[swapIdx];
+      indices[swapIdx] = tmp;
+    }
+    if (len > 0) {
+      _lastRandomStartTrackId = _originalQueue[indices[0]].id.toInt();
+    }
     _shuffledIndices = indices;
   }
+
+  /// Marks the restored queue as shuffled (preserving the saved track order)
+  /// without re-randomizing or jumping away from the restored index.
+  void restoreShuffledQueueState(bool shuffled) {
+    if (_originalQueue.isEmpty) {
+      _isShuffleEnabled = shuffled;
+      _shuffledIndices = [];
+      return;
+    }
+    _isShuffleEnabled = shuffled;
+    if (shuffled) {
+      _shuffledIndices = List<int>.generate(_originalQueue.length, (i) => i);
+    } else {
+      _shuffledIndices = [];
+    }
+  }
+}
+
+/// Pure helper that selects up to [maxCount] fresh shuffled tracks from
+/// [libraryTracks] when a queue reaches its end under `RepeatMode.off` +
+/// `autoContinue == true`, avoiding [excludeTrackIds] whenever possible.
+List<Track> selectAutoContinueTracks({
+  required List<Track> libraryTracks,
+  required Set<int> excludeTrackIds,
+  int? lastPlayedTrackId,
+  int maxCount = 25,
+  Random? random,
+}) {
+  final valid = libraryTracks
+      .where((t) => t.path.trim().isNotEmpty)
+      .toList(growable: false);
+  if (valid.isEmpty || maxCount <= 0) return const [];
+
+  final rng = random ?? Random();
+  List<Track> pool = valid
+      .where((t) => !excludeTrackIds.contains(t.id.toInt()))
+      .toList();
+
+  if (pool.isEmpty && lastPlayedTrackId != null) {
+    pool = valid
+        .where((t) => t.id.toInt() != lastPlayedTrackId)
+        .toList();
+  }
+  if (pool.isEmpty) {
+    pool = List<Track>.from(valid);
+  }
+
+  for (int i = pool.length - 1; i > 0; i--) {
+    final j = rng.nextInt(i + 1);
+    final tmp = pool[i];
+    pool[i] = pool[j];
+    pool[j] = tmp;
+  }
+
+  return pool.take(maxCount).toList(growable: false);
 }

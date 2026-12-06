@@ -27,6 +27,8 @@ class BackupValidator {
     'lyricsAlignment',
     'lyricsAutoScroll',
     'japaneseTransliteration',
+    'autoContinue',
+    'repeatMode',
   };
 
   static Future<void> _validateRegularFileBounds(

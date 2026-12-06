@@ -81,6 +81,7 @@ final lyricsControllerProvider =
 class LyricsController extends Notifier<LyricsState> {
   String? _dbPath;
   StreamSubscription? _bulkSub;
+  bool _disposed = false;
 
   Future<void> _ensureDb() async {
     if (_dbPath != null) return;
@@ -89,7 +90,9 @@ class LyricsController extends Notifier<LyricsState> {
 
   @override
   LyricsState build() {
+    _disposed = false;
     ref.onDispose(() {
+      _disposed = true;
       _bulkSub?.cancel();
     });
     final initialTranslit = ref.read(appSettingsProvider).japaneseTransliteration;
@@ -134,6 +137,7 @@ class LyricsController extends Notifier<LyricsState> {
     bool forceRefresh = false,
   }) async {
     await _ensureDb();
+    if (_disposed) return;
     final effectiveAllowNetwork =
         allowNetwork ?? ref.read(appSettingsProvider).autoFetchLyrics;
     state = state.copyWith(
@@ -149,7 +153,7 @@ class LyricsController extends Notifier<LyricsState> {
         allowNetwork: effectiveAllowNetwork,
         forceRefresh: forceRefresh,
       );
-      if (state.trackId == trackId) {
+      if (!_disposed && state.trackId == trackId) {
         state = state.copyWith(
           lyrics: res,
           clearLyrics: res == null,
@@ -158,7 +162,7 @@ class LyricsController extends Notifier<LyricsState> {
       }
     } catch (e, st) {
       appLog('LyricsController', 'Error loading lyrics for track #$trackId', e, st);
-      if (state.trackId == trackId) {
+      if (!_disposed && state.trackId == trackId) {
         state = state.copyWith(
           isLoading: false,
           error: e.toString(),
@@ -182,7 +186,7 @@ class LyricsController extends Notifier<LyricsState> {
         dbPath: _dbPath!,
         trackId: currentTrackId,
       );
-      if (state.trackId == currentTrackId) {
+      if (!_disposed && state.trackId == currentTrackId) {
         state = state.copyWith(
           lyrics: res,
           clearLyrics: res == null,
@@ -191,7 +195,7 @@ class LyricsController extends Notifier<LyricsState> {
       }
     } catch (e, st) {
       appLog('LyricsController', 'refetchTrackLyrics failed for #$currentTrackId', e, st);
-      if (state.trackId == currentTrackId) {
+      if (!_disposed && state.trackId == currentTrackId) {
         state = state.copyWith(
           isLoading: false,
           error: e.toString(),
@@ -249,7 +253,7 @@ class LyricsController extends Notifier<LyricsState> {
 
   Future<void> refreshCoverage() async {
     final stats = await getCoverageStats();
-    if (stats != null) {
+    if (!_disposed && stats != null) {
       state = state.copyWith(coverage: stats);
     }
   }

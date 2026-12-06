@@ -110,19 +110,13 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
       await _refreshStorageStats();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              strings.isTurkish
-                  ? 'Kapak önbelleği temizlendi.'
-                  : 'Cover cache cleared.',
-            ),
-          ),
+          SnackBar(content: Text(strings.coverCacheCleared)),
         );
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
+          SnackBar(content: Text(strings.errorMessageLabel(e))),
         );
       }
     }
@@ -190,7 +184,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
       appLog('SettingsTab', '_exportBackup failed', e, st);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
+          SnackBar(content: Text(strings.errorMessageLabel(e))),
         );
       }
     }
@@ -213,13 +207,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
       if (jsonFiles.isEmpty) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                strings.isTurkish
-                    ? 'Yedek dosyası bulunamadı.'
-                    : 'No backup file found.',
-              ),
-            ),
+            SnackBar(content: Text(strings.noBackupFound)),
           );
         }
         return;
@@ -262,7 +250,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
       appLog('SettingsTab', '_importBackup failed', e, st);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
+          SnackBar(content: Text(strings.errorMessageLabel(e))),
         );
       }
     }
@@ -283,7 +271,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
   ) async {
     final path = await showDialog<String>(
       context: context,
-      builder: (_) => _FolderPathDialog(isTurkish: strings.isTurkish),
+      builder: (_) => _FolderPathDialog(strings: strings),
     );
     if (path != null && path.trim().isNotEmpty && mounted) {
       await filterController.addExcludedFolder(path.trim());
@@ -306,7 +294,6 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
     );
 
     final strings = ref.watch(stringsProvider);
-    final isTr = strings.isTurkish;
     final currentLang = ref.watch(appLanguageProvider);
     final langNotifier = ref.read(appLanguageProvider.notifier);
 
@@ -441,6 +428,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                         borderRadius: BorderRadius.circular(tokens.radiusMd),
                         border: Border.all(
                           color: tokens.borderColor.withValues(alpha: 0.78),
+                          width: 0.75,
                         ),
                       ),
                       child: Row(
@@ -559,9 +547,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                   SwitchListTile(
                     key: const Key('settings_alphabet_scroller_switch'),
                     title: Text(
-                      isTr
-                          ? 'A–Z Hızlı Harf Kaydırıcısı'
-                          : 'A–Z Fast Alphabet Scroller',
+                      strings.alphabetScrollerFastTitle,
                       style: TextStyle(
                         color: tokens.textColor,
                         fontSize: 14,
@@ -569,9 +555,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                       ),
                     ),
                     subtitle: Text(
-                      isTr
-                          ? 'Şarkı listesinin sağ kenarında hızlı harf çubuğunu göster'
-                          : 'Show fast A–Z letter jump bar on the right edge of tracks',
+                      strings.alphabetScrollerFastSubtitle,
                       style: TextStyle(
                         color: tokens.subtextColor,
                         fontSize: 12,
@@ -586,13 +570,16 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
 
                   // List Density
                   _buildSegmentedTile<ListDensity>(
-                    title: isTr ? 'Liste Yoğunluğu' : 'List Density',
+                    title: strings.densityTitle,
                     tokens: tokens,
                     value: appSettings.listDensity,
                     options: [
-                      (ListDensity.compact, isTr ? 'Kompakt' : 'Compact'),
-                      (ListDensity.normal, 'Normal'),
-                      (ListDensity.comfortable, isTr ? 'Rahat' : 'Comfortable'),
+                      (ListDensity.compact, strings.densityOptionCompact),
+                      (ListDensity.normal, strings.densityOptionNormal),
+                      (
+                        ListDensity.comfortable,
+                        strings.densityOptionComfortable,
+                      ),
                     ],
                     onChanged: (v) {
                       settingsCtrl.setListDensity(v);
@@ -604,13 +591,13 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
 
                   // Text Scale
                   _buildSegmentedTile<AppTextScale>(
-                    title: isTr ? 'Yazı Boyutu Ölçeği' : 'Text Size Scale',
+                    title: strings.textScaleTitle,
                     tokens: tokens,
                     value: appSettings.textScale,
                     options: [
-                      (AppTextScale.small, isTr ? 'Küçük' : 'Small'),
-                      (AppTextScale.normal, 'Normal'),
-                      (AppTextScale.large, isTr ? 'Büyük' : 'Large'),
+                      (AppTextScale.small, strings.sizeSmall),
+                      (AppTextScale.normal, strings.densityOptionNormal),
+                      (AppTextScale.large, strings.sizeLarge),
                     ],
                     onChanged: settingsCtrl.setTextScale,
                   ),
@@ -618,13 +605,13 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
 
                   // Cover Corner Style (affects cards, covers, mini-player, dialogs, sheets)
                   _buildSegmentedTile<SoneaCornerStyle>(
-                    title: isTr ? 'Köşe Stili' : 'Corner Style',
+                    title: strings.cornerStyleTitle,
                     tokens: tokens,
                     value: tokens.cornerStyle,
                     options: [
-                      (SoneaCornerStyle.sharp, isTr ? 'Keskin' : 'Sharp'),
-                      (SoneaCornerStyle.soft, isTr ? 'Yumuşak' : 'Soft'),
-                      (SoneaCornerStyle.rounded, isTr ? 'Yuvarlak' : 'Rounded'),
+                      (SoneaCornerStyle.sharp, strings.cornerStyleSharp),
+                      (SoneaCornerStyle.soft, strings.cornerStyleSoft),
+                      (SoneaCornerStyle.rounded, strings.cornerStyleRounded),
                     ],
                     onChanged: (v) {
                       themeController.setCornerStyle(v);
@@ -639,18 +626,13 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
 
                   // Now Playing Background Effect
                   _buildSegmentedTile<NowPlayingBgEffect>(
-                    title: isTr
-                        ? 'Now Playing Arka Plan Efekti'
-                        : 'Now Playing Background Effect',
+                    title: strings.nowPlayingBgTitle,
                     tokens: tokens,
                     value: appSettings.nowPlayingBgEffect,
                     options: [
-                      (NowPlayingBgEffect.off, isTr ? 'Kapalı' : 'Off'),
-                      (
-                        NowPlayingBgEffect.subtle,
-                        isTr ? 'Hafif Parlama' : 'Subtle Glow',
-                      ),
-                      (NowPlayingBgEffect.rich, isTr ? 'Zengin' : 'Rich'),
+                      (NowPlayingBgEffect.off, strings.modeOff),
+                      (NowPlayingBgEffect.subtle, strings.nowPlayingBgSubtle),
+                      (NowPlayingBgEffect.rich, strings.nowPlayingBgRich),
                     ],
                     onChanged: (v) {
                       settingsCtrl.setNowPlayingBgEffect(v);
@@ -664,9 +646,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                   // Format Badges
                   SwitchListTile(
                     title: Text(
-                      isTr
-                          ? 'Teknik Ses Formatı Rozeti'
-                          : 'Audio Format Badges',
+                      strings.formatBadgesTitle,
                       style: TextStyle(
                         color: tokens.textColor,
                         fontSize: 14,
@@ -674,9 +654,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                       ),
                     ),
                     subtitle: Text(
-                      isTr
-                          ? 'FLAC, MP3, OPUS gibi format rozetlerini listelerde göster'
-                          : 'Show FLAC, MP3, OPUS format tags on track rows',
+                      strings.formatBadgesSubtitle,
                       style: TextStyle(
                         color: tokens.subtextColor,
                         fontSize: 12,
@@ -690,7 +668,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
 
                   // Startup Tab
                   _buildSegmentedTile<int>(
-                    title: isTr ? 'Başlangıç Sekmesi' : 'Startup Tab',
+                    title: strings.startupTabTitle,
                     tokens: tokens,
                     value: tokens.startupTab == 0 ? 0 : 1,
                     options: [
@@ -704,7 +682,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                   // Language
                   ListTile(
                     title: Text(
-                      isTr ? 'Dil' : 'Language',
+                      strings.languageLabel,
                       style: TextStyle(
                         color: tokens.textColor,
                         fontSize: 14,
@@ -715,14 +693,14 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                       value: currentLang,
                       underline: const SizedBox.shrink(),
                       dropdownColor: tokens.surfaceColor,
-                      items: const [
+                      items: [
                         DropdownMenuItem(
                           value: AppLanguage.tr,
-                          child: Text('Türkçe'),
+                          child: Text(strings.languageTR),
                         ),
                         DropdownMenuItem(
                           value: AppLanguage.en,
-                          child: Text('English'),
+                          child: Text(strings.languageEN),
                         ),
                       ],
                       onChanged: (lang) {
@@ -738,10 +716,11 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
             // ================================================================
             // 2. OYNATMA & SES (Playback & Audio)
             // ================================================================
-            if (_matches(isTr ? 'oynatma ses' : 'playback audio') ||
-                _matches('replaygain bluetooth speed equalizer sleep')) ...[
+            if (_matches(strings.sectionPlaybackAudioHeader) ||
+                _matches(strings.autoContinueTitle) ||
+                _matches('oynatma ses playback audio replaygain bluetooth speed equalizer sleep continue devam')) ...[
               _buildSectionHeader(
-                isTr ? 'Oynatma & Ses' : 'Playback & Audio',
+                strings.sectionPlaybackAudioHeader,
                 Icons.headphones_rounded,
                 tokens,
               ),
@@ -772,17 +751,39 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                   ),
                   _divider(tokens),
 
+                  // Auto-Continue After Queue Ends
+                  SwitchListTile(
+                    key: const Key('settings_auto_continue_switch'),
+                    title: Text(
+                      strings.autoContinueTitle,
+                      style: TextStyle(
+                        color: tokens.textColor,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    subtitle: Text(
+                      strings.autoContinueSubtitle,
+                      style: TextStyle(
+                        color: tokens.subtextColor,
+                        fontSize: 12,
+                      ),
+                    ),
+                    value: appSettings.autoContinue,
+                    activeThumbColor: tokens.accentColor,
+                    onChanged: settingsCtrl.setAutoContinue,
+                  ),
+                  _divider(tokens),
+
                   // ReplayGain Mode
                   _buildSegmentedTile<ReplayGainMode>(
-                    title: isTr
-                        ? 'Ses Normalleştirme (ReplayGain)'
-                        : 'Volume Normalization (ReplayGain)',
+                    title: strings.replayGainTitle,
                     tokens: tokens,
                     value: rgState.mode,
                     options: [
-                      (ReplayGainMode.off, isTr ? 'Kapalı' : 'Off'),
-                      (ReplayGainMode.track, isTr ? 'Parça' : 'Track'),
-                      (ReplayGainMode.album, isTr ? 'Albüm' : 'Album'),
+                      (ReplayGainMode.off, strings.replayGainOff),
+                      (ReplayGainMode.track, strings.replayGainTrack),
+                      (ReplayGainMode.album, strings.replayGainAlbum),
                     ],
                     onChanged: rgController.setMode,
                   ),
@@ -791,13 +792,18 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                   // Pause on headphone / Bluetooth disconnect
                   SwitchListTile(
                     title: Text(
-                      isTr
-                          ? 'Kulaklık / Bluetooth Çıkarılınca Duraklat'
-                          : 'Pause on Headphone / Bluetooth Disconnect',
+                      strings.pauseOnDisconnectTitle,
                       style: TextStyle(
                         color: tokens.textColor,
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    subtitle: Text(
+                      strings.pauseOnDisconnectSubtitle,
+                      style: TextStyle(
+                        color: tokens.subtextColor,
+                        fontSize: 12,
                       ),
                     ),
                     value: appSettings.pauseOnNoisy,
@@ -808,19 +814,17 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
 
                   // Interruption behavior (Duck / Pause)
                   _buildSegmentedTile<AudioInterruptionBehavior>(
-                    title: isTr
-                        ? 'Bildirim / Ses Kesintisi Davranışı'
-                        : 'Audio Interruption Behavior',
+                    title: strings.interruptionBehaviorTitle,
                     tokens: tokens,
                     value: appSettings.interruptionBehavior,
                     options: [
                       (
                         AudioInterruptionBehavior.duck,
-                        isTr ? 'Sesi Kıs (Duck)' : 'Duck Volume',
+                        strings.interruptionDuck,
                       ),
                       (
                         AudioInterruptionBehavior.pause,
-                        isTr ? 'Duraklat' : 'Pause',
+                        strings.interruptionPause,
                       ),
                     ],
                     onChanged: settingsCtrl.setInterruptionBehavior,
@@ -829,16 +833,14 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
 
                   // Skip Forward / Backward Duration
                   _buildSegmentedTile<int>(
-                    title: isTr
-                        ? 'İleri / Geri Atlama Süresi'
-                        : 'Seek Skip Interval',
+                    title: strings.seekSkipIntervalTitle,
                     tokens: tokens,
                     value: appSettings.skipSeconds,
                     options: [
-                      (5, isTr ? '5 sn' : '5s'),
-                      (10, isTr ? '10 sn' : '10s'),
-                      (15, isTr ? '15 sn' : '15s'),
-                      (30, isTr ? '30 sn' : '30s'),
+                      (5, strings.secShort(5)),
+                      (10, strings.secShort(10)),
+                      (15, strings.secShort(15)),
+                      (30, strings.secShort(30)),
                     ],
                     onChanged: settingsCtrl.setSkipSeconds,
                   ),
@@ -855,9 +857,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                           children: [
                             Expanded(
                               child: Text(
-                                isTr
-                                    ? 'Varsayılan Oynatma Hızı'
-                                    : 'Default Playback Speed',
+                                strings.defaultPlaybackSpeedTitle,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -979,7 +979,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                               for (final mins in const [15, 30, 60])
                                 ActionChip(
                                   label: Text(
-                                    isTr ? '$mins dk' : '${mins}m',
+                                    strings.minsChipShort(mins),
                                     style: const TextStyle(
                                       fontSize: 12,
                                       fontFeatures: kTabularFigures,
@@ -1002,10 +1002,10 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
             // ================================================================
             // 3. KÜTÜPHANE & TARAMA (Library & Scanning)
             // ================================================================
-            if (_matches(isTr ? 'kütüphane tarama klasör' : 'library scan folder') ||
-                _matches('duration filter excluded')) ...[
+            if (_matches(strings.sectionLibraryScanHeader) ||
+                _matches('kütüphane tarama klasör library scan folder duration filter excluded')) ...[
               _buildSectionHeader(
-                isTr ? 'Kütüphane & Tarama' : 'Library & Scanning',
+                strings.sectionLibraryScanHeader,
                 Icons.library_music_outlined,
                 tokens,
               ),
@@ -1015,16 +1015,14 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                 children: [
                   // Minimum Track Duration Filter
                   _buildSegmentedTile<int>(
-                    title: isTr
-                        ? 'Minimum Parça Süresi Filtresi'
-                        : 'Minimum Track Duration Filter',
+                    title: strings.minDurationTitle,
                     tokens: tokens,
                     value: filterState.minTrackDurationSec,
                     options: [
-                      (0, isTr ? 'Kapalı' : 'Off'),
-                      (15, isTr ? '15 sn' : '15s'),
-                      (30, isTr ? '30 sn' : '30s'),
-                      (60, isTr ? '60 sn' : '60s'),
+                      (0, strings.minDurationOff),
+                      (15, strings.secShort(15)),
+                      (30, strings.secShort(30)),
+                      (60, strings.secShort(60)),
                     ],
                     onChanged: filterController.setMinDurationSec,
                   ),
@@ -1033,9 +1031,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                   // Auto-scan on startup
                   SwitchListTile(
                     title: Text(
-                      isTr
-                          ? 'Açılışta Otomatik Hızlı Tarama'
-                          : 'Auto Quick Scan on Startup',
+                      strings.autoScanStartupTitle,
                       style: TextStyle(
                         color: tokens.textColor,
                         fontSize: 14,
@@ -1051,9 +1047,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                   // Excluded folders (blacklist)
                   ListTile(
                     title: Text(
-                      isTr
-                          ? 'Hariç Tutulan Klasörler (Kara Liste)'
-                          : 'Excluded Folders (Blacklist)',
+                      strings.excludedFoldersTitle,
                       style: TextStyle(
                         color: tokens.textColor,
                         fontSize: 14,
@@ -1062,9 +1056,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                     ),
                     subtitle: Text(
                       filterState.excludedFolders.isEmpty
-                          ? (isTr
-                              ? 'WhatsApp Audio, Notifications vb. gizlemek için ekle'
-                              : 'Add folders like WhatsApp Audio or Ringtones to hide')
+                          ? strings.excludedFoldersSubtitleHint
                           : strings.foldersHiddenLabel(
                               filterState.excludedFolders.length,
                             ),
@@ -1103,7 +1095,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                   ListTile(
                     leading: Icon(Icons.sync_rounded, color: tokens.accentColor),
                     title: Text(
-                      isTr ? 'Kütüphaneyi Tara' : 'Scan Library',
+                      strings.scanLibraryTitle,
                       style: TextStyle(
                         color: tokens.textColor,
                         fontSize: 14,
@@ -1135,7 +1127,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                           onPressed: libraryState?.scanning == true
                               ? null
                               : () => ref.read(libraryProvider.notifier).scan(),
-                          child: Text(isTr ? 'Hızlı Tara' : 'Quick Scan'),
+                          child: Text(strings.quickScanButton),
                         ),
                       ],
                     ),
@@ -1148,9 +1140,10 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
             // ================================================================
             // 4. ŞARKI SÖZLERİ (Lyrics)
             // ================================================================
-            if (_matches(isTr ? 'şarkı sözleri lyrics kanji' : 'lyrics transliteration scroll')) ...[
+            if (_matches(strings.sectionLyricsHeader) ||
+                _matches('şarkı sözleri lyrics kanji transliteration scroll')) ...[
               _buildSectionHeader(
-                isTr ? 'Şarkı Sözleri' : 'Lyrics',
+                strings.sectionLyricsHeader,
                 Icons.lyrics_outlined,
                 tokens,
               ),
@@ -1159,31 +1152,31 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                 tokens: tokens,
                 children: [
                   _buildSegmentedTile<LyricsFontSize>(
-                    title: isTr ? 'Söz Yazı Boyutu' : 'Lyrics Font Size',
+                    title: strings.lyricsFontSizeTitle,
                     tokens: tokens,
                     value: appSettings.lyricsFontSize,
                     options: [
-                      (LyricsFontSize.small, isTr ? 'Küçük' : 'Small'),
-                      (LyricsFontSize.medium, isTr ? 'Orta' : 'Medium'),
-                      (LyricsFontSize.large, isTr ? 'Büyük' : 'Large'),
+                      (LyricsFontSize.small, strings.sizeSmall),
+                      (LyricsFontSize.medium, strings.sizeMedium),
+                      (LyricsFontSize.large, strings.sizeLarge),
                     ],
                     onChanged: settingsCtrl.setLyricsFontSize,
                   ),
                   _divider(tokens),
                   _buildSegmentedTile<LyricsAlignment>(
-                    title: isTr ? 'Söz Hizalama' : 'Lyrics Alignment',
+                    title: strings.lyricsAlignmentTitle,
                     tokens: tokens,
                     value: appSettings.lyricsAlignment,
                     options: [
-                      (LyricsAlignment.left, isTr ? 'Sol' : 'Left'),
-                      (LyricsAlignment.center, isTr ? 'Orta' : 'Center'),
+                      (LyricsAlignment.left, strings.alignLeft),
+                      (LyricsAlignment.center, strings.alignCenter),
                     ],
                     onChanged: settingsCtrl.setLyricsAlignment,
                   ),
                   _divider(tokens),
                   SwitchListTile(
                     title: Text(
-                      isTr ? 'Otomatik Kaydırma' : 'Auto-Scroll Lyrics',
+                      strings.lyricsAutoScrollTitle,
                       style: TextStyle(
                         color: tokens.textColor,
                         fontSize: 14,
@@ -1261,9 +1254,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                isTr
-                                    ? 'Tüm Şarkı Sözlerini İndir'
-                                    : 'Download All Lyrics',
+                                strings.downloadAllLyricsTitle,
                                 style: TextStyle(
                                   color: tokens.textColor,
                                   fontSize: 14,
@@ -1359,11 +1350,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                                   Icons.download_rounded,
                                   size: 18,
                                 ),
-                                label: Text(
-                                  isTr
-                                      ? 'Tüm Şarkı Sözlerini İndir'
-                                      : 'Download All Lyrics',
-                                ),
+                                label: Text(strings.downloadAllLyricsTitle),
                               ),
                               OutlinedButton.icon(
                                 key: const Key('clear_auto_lyrics_cache_btn'),
@@ -1391,9 +1378,10 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
             // ================================================================
             // 5. DEPOLAMA & YEDEKLEME (Storage & Backup)
             // ================================================================
-            if (_matches(isTr ? 'depolama yedekleme önbellek' : 'storage backup cache')) ...[
+            if (_matches(strings.sectionStorageBackupHeader) ||
+                _matches('depolama yedekleme önbellek storage backup cache')) ...[
               _buildSectionHeader(
-                isTr ? 'Depolama & Yedekleme' : 'Storage & Backup',
+                strings.sectionStorageBackupHeader,
                 Icons.storage_rounded,
                 tokens,
               ),
@@ -1407,7 +1395,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                       color: tokens.accentColor,
                     ),
                     title: Text(
-                      isTr ? 'Kapak Önbelleği & Veritabanı' : 'Cover Cache & Database',
+                      strings.coverCacheDbTitle,
                       style: TextStyle(
                         color: tokens.textColor,
                         fontSize: 14,
@@ -1416,10 +1404,12 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                     ),
                     subtitle: Text(
                       _storageLoading
-                          ? (isTr ? 'Hesaplanıyor...' : 'Calculating...')
-                          : (isTr
-                              ? 'Kapaklar: ${_formatBytes(_coverCacheBytes)} (${strings.fileCountLabel(_coverCacheFiles)}) • DB: ${_formatBytes(_dbBytes)}'
-                              : 'Covers: ${_formatBytes(_coverCacheBytes)} (${strings.fileCountLabel(_coverCacheFiles)}) • DB: ${_formatBytes(_dbBytes)}'),
+                          ? strings.calculatingLabel
+                          : strings.storageSummaryLine(
+                              _formatBytes(_coverCacheBytes),
+                              strings.fileCountLabel(_coverCacheFiles),
+                              _formatBytes(_dbBytes),
+                            ),
                       style: TextStyle(
                         color: tokens.subtextColor,
                         fontSize: 12,
@@ -1445,9 +1435,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                             icon: const Icon(Icons.cleaning_services_outlined,
                                 size: 17),
                             label: Text(
-                              isTr
-                                  ? 'Kapak Önbelleğini Temizle'
-                                  : 'Clear Cover Cache',
+                              strings.clearCoverCacheButton,
                               style: const TextStyle(fontSize: 12.5),
                             ),
                           ),
@@ -1460,7 +1448,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                     leading: Icon(Icons.upload_file_rounded,
                         color: tokens.accentColor),
                     title: Text(
-                      isTr ? 'Yedek Dışa Aktar (JSON)' : 'Export Backup (JSON)',
+                      strings.exportBackup,
                       style: TextStyle(
                         color: tokens.textColor,
                         fontSize: 14,
@@ -1468,9 +1456,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                       ),
                     ),
                     subtitle: Text(
-                      isTr
-                          ? 'Çalma listeleri ve uygulama ayarlarını JSON olarak dışa aktar'
-                          : 'Export playlists and app settings as JSON',
+                      strings.exportBackupSubtitle,
                       style: TextStyle(
                         color: tokens.subtextColor,
                         fontSize: 12,
@@ -1483,7 +1469,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                     leading: Icon(Icons.download_rounded,
                         color: tokens.accentColor),
                     title: Text(
-                      isTr ? 'Yedekten Geri Yükle (JSON)' : 'Import Backup (JSON)',
+                      strings.importBackup,
                       style: TextStyle(
                         color: tokens.textColor,
                         fontSize: 14,
@@ -1491,9 +1477,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                       ),
                     ),
                     subtitle: Text(
-                      isTr
-                          ? 'Son JSON yedeğinden çalma listelerini ve ayarları geri yükle'
-                          : 'Restore playlists and settings from latest JSON backup',
+                      strings.importBackupSubtitle,
                       style: TextStyle(
                         color: tokens.subtextColor,
                         fontSize: 12,
@@ -1685,7 +1669,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
       appLog('SettingsTab', '_confirmAndClearAutoLyricsCache failed', e, st);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
+          SnackBar(content: Text(strings.errorMessageLabel(e))),
         );
       }
     }
@@ -1706,7 +1690,10 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
       color: tokens.surfaceColor,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(tokens.radiusMd),
-        side: BorderSide(color: tokens.borderColor.withValues(alpha: 0.7)),
+        side: BorderSide(
+          color: tokens.borderColor.withValues(alpha: 0.7),
+          width: 0.75,
+        ),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(
@@ -1792,9 +1779,9 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
 }
 
 class _FolderPathDialog extends StatefulWidget {
-  const _FolderPathDialog({required this.isTurkish});
+  const _FolderPathDialog({required this.strings});
 
-  final bool isTurkish;
+  final AppStrings strings;
 
   @override
   State<_FolderPathDialog> createState() => _FolderPathDialogState();
@@ -1814,24 +1801,22 @@ class _FolderPathDialogState extends State<_FolderPathDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text(
-        widget.isTurkish ? 'Klasör Hariç Tut' : 'Exclude Folder',
-      ),
+      title: Text(widget.strings.excludeFolderDialogTitle),
       content: TextField(
         controller: _controller,
         autofocus: true,
-        decoration: InputDecoration(
+        decoration: const InputDecoration(
           hintText: '/storage/emulated/0/WhatsApp/Media/WhatsApp Audio',
         ),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: Text(widget.isTurkish ? 'İptal' : 'Cancel'),
+          child: Text(widget.strings.cancel),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, _controller.text.trim()),
-          child: Text(widget.isTurkish ? 'Ekle' : 'Add'),
+          child: Text(widget.strings.addAction),
         ),
       ],
     );

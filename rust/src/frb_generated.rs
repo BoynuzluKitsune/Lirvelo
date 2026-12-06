@@ -37,7 +37,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.11.1";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1822078826;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1901638538;
 
 // Section: executor
 
@@ -1251,6 +1251,45 @@ fn wire__crate__api__lyrics__refetch_track_lyrics_impl(
         },
     )
 }
+fn wire__crate__api__playlists__remove_playlist_track_by_id_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "remove_playlist_track_by_id",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_db_path = <String>::sse_decode(&mut deserializer);
+            let api_playlist_id = <i64>::sse_decode(&mut deserializer);
+            let api_track_id = <i64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::playlists::remove_playlist_track_by_id(
+                        api_db_path,
+                        api_playlist_id,
+                        api_track_id,
+                    )?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__playlists__remove_track_from_playlist_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1363,6 +1402,45 @@ fn wire__crate__api__playlists__reorder_playlist_track_impl(
                         api_playlist_id,
                         api_old_index,
                         api_new_index,
+                    )?;
+                    Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__playlists__reorder_playlist_tracks_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "reorder_playlist_tracks",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_db_path = <String>::sse_decode(&mut deserializer);
+            let api_playlist_id = <i64>::sse_decode(&mut deserializer);
+            let api_ordered_track_ids = <Vec<i64>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::playlists::reorder_playlist_tracks(
+                        api_db_path,
+                        api_playlist_id,
+                        api_ordered_track_ids,
                     )?;
                     Ok(output_ok)
                 })())
@@ -2348,43 +2426,55 @@ fn pde_ffi_dispatcher_primary_impl(
         34 => {
             wire__crate__api__lyrics__refetch_track_lyrics_impl(port, ptr, rust_vec_len, data_len)
         }
-        35 => wire__crate__api__playlists__remove_track_from_playlist_impl(
+        35 => wire__crate__api__playlists__remove_playlist_track_by_id_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        36 => wire__crate__api__playlists__rename_playlist_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__playlists__reorder_playlist_track_impl(
+        36 => wire__crate__api__playlists__remove_track_from_playlist_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        38 => wire__crate__api__lyrics__save_custom_lyrics_impl(port, ptr, rust_vec_len, data_len),
-        39 => {
+        37 => wire__crate__api__playlists__rename_playlist_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__playlists__reorder_playlist_track_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        39 => wire__crate__api__playlists__reorder_playlist_tracks_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        40 => wire__crate__api__lyrics__save_custom_lyrics_impl(port, ptr, rust_vec_len, data_len),
+        41 => {
             wire__crate__api__library__save_playback_state_impl(port, ptr, rust_vec_len, data_len)
         }
-        40 => wire__crate__api__library__scan_paths_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__lyrics__search_lyrics_candidates_impl(
+        42 => wire__crate__api__library__scan_paths_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__lyrics__search_lyrics_candidates_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        42 => wire__crate__api__metadata__search_track_metadata_impl(
+        44 => wire__crate__api__metadata__search_track_metadata_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        43 => wire__crate__api__library__search_tracks_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__library__should_count_play_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__library__toggle_favorite_impl(port, ptr, rust_vec_len, data_len),
-        46 => {
+        45 => wire__crate__api__library__search_tracks_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__library__should_count_play_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__library__toggle_favorite_impl(port, ptr, rust_vec_len, data_len),
+        48 => {
             wire__crate__api__translit__transliterate_lines_impl(port, ptr, rust_vec_len, data_len)
         }
-        47 => {
+        49 => {
             wire__crate__api__translit__transliterate_text_impl(port, ptr, rust_vec_len, data_len)
         }
         _ => unreachable!(),

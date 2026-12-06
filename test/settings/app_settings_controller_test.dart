@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sonea/playback/queue_manager.dart';
 import 'package:sonea/settings/app_settings_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -26,6 +27,8 @@ void main() {
     await ctrl1.setLyricsAlignment(LyricsAlignment.left);
     await ctrl1.setLyricsAutoScroll(false);
     await ctrl1.setJapaneseTransliteration(false);
+    await ctrl1.setAutoContinue(false);
+    await ctrl1.setRepeatMode(RepeatMode.all);
     c1.dispose();
 
     // Re-create container to verify SharedPreferences reload.
@@ -50,6 +53,8 @@ void main() {
     expect(loaded.lyricsAlignment, LyricsAlignment.left);
     expect(loaded.lyricsAutoScroll, isFalse);
     expect(loaded.japaneseTransliteration, isFalse);
+    expect(loaded.autoContinue, isFalse);
+    expect(loaded.repeatMode, RepeatMode.all);
 
     // Reset to recommended defaults restores smart values.
     await c2.read(appSettingsProvider.notifier).resetToDefaults();
@@ -57,6 +62,8 @@ void main() {
     expect(reset.gaplessPlayback, isTrue);
     expect(reset.autoFetchLyrics, isTrue);
     expect(reset.japaneseTransliteration, isTrue);
+    expect(reset.autoContinue, isTrue);
+    expect(reset.repeatMode, RepeatMode.off);
     expect(reset.listDensity, ListDensity.normal);
   });
 }

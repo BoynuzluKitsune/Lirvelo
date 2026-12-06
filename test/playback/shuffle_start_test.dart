@@ -54,5 +54,31 @@ void main() {
       expect(qm.currentTrack?.id, 5);
       expect(qm.effectiveQueue.length, 10);
     });
+
+    test('consecutive pickRandomStart calls avoid repeating the same opening track', () {
+      final tracks = _buildTracks(6);
+      final qm = QueueManager(random: Random(7));
+
+      int? previousStartId;
+      for (int i = 0; i < 20; i++) {
+        qm.setQueue(tracks, shuffle: true, pickRandomStart: true);
+        final startId = qm.currentTrack!.id.toInt();
+        if (previousStartId != null) {
+          expect(startId, isNot(previousStartId));
+        }
+        previousStartId = startId;
+      }
+    });
+
+    test('restoreShuffledQueueState marks queue shuffled while preserving saved order', () {
+      final tracks = _buildTracks(5);
+      final qm = QueueManager(tracks: tracks, initialIndex: 2);
+      qm.restoreShuffledQueueState(true);
+
+      expect(qm.isShuffleEnabled, isTrue);
+      expect(qm.currentIndex, 2);
+      expect(qm.currentTrack?.id, 3);
+      expect(qm.effectiveQueue.map((t) => t.id.toInt()).toList(), [1, 2, 3, 4, 5]);
+    });
   });
 }

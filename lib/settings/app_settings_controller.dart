@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sonea/playback/queue_manager.dart' show RepeatMode;
 
 enum ListDensity { compact, normal, comfortable }
 
@@ -26,6 +27,8 @@ class AppSettings {
     this.skipSeconds = 10,
     this.playbackSpeed = 1.0,
     this.gaplessPlayback = true,
+    this.autoContinue = true,
+    this.repeatMode = RepeatMode.off,
     this.autoScanOnStartup = true,
     this.autoFetchLyrics = true,
     this.lyricsFontSize = LyricsFontSize.medium,
@@ -45,6 +48,8 @@ class AppSettings {
   final int skipSeconds;
   final double playbackSpeed;
   final bool gaplessPlayback;
+  final bool autoContinue;
+  final RepeatMode repeatMode;
   final bool autoScanOnStartup;
   final bool autoFetchLyrics;
   final LyricsFontSize lyricsFontSize;
@@ -100,6 +105,8 @@ class AppSettings {
     int? skipSeconds,
     double? playbackSpeed,
     bool? gaplessPlayback,
+    bool? autoContinue,
+    RepeatMode? repeatMode,
     bool? autoScanOnStartup,
     bool? autoFetchLyrics,
     LyricsFontSize? lyricsFontSize,
@@ -119,6 +126,8 @@ class AppSettings {
       skipSeconds: skipSeconds ?? this.skipSeconds,
       playbackSpeed: playbackSpeed ?? this.playbackSpeed,
       gaplessPlayback: gaplessPlayback ?? this.gaplessPlayback,
+      autoContinue: autoContinue ?? this.autoContinue,
+      repeatMode: repeatMode ?? this.repeatMode,
       autoScanOnStartup: autoScanOnStartup ?? this.autoScanOnStartup,
       autoFetchLyrics: autoFetchLyrics ?? this.autoFetchLyrics,
       lyricsFontSize: lyricsFontSize ?? this.lyricsFontSize,
@@ -142,6 +151,8 @@ class AppSettings {
         'skipSeconds': skipSeconds,
         'playbackSpeed': playbackSpeed,
         'gaplessPlayback': gaplessPlayback,
+        'autoContinue': autoContinue,
+        'repeatMode': repeatMode.index,
         'autoScanOnStartup': autoScanOnStartup,
         'autoFetchLyrics': autoFetchLyrics,
         'lyricsFontSize': lyricsFontSize.index,
@@ -166,6 +177,8 @@ class AppSettingsController extends Notifier<AppSettings> {
   static const _kSkipSeconds = 'settings_skip_seconds';
   static const _kPlaybackSpeed = 'settings_playback_speed';
   static const _kGaplessPlayback = 'settings_gapless_playback';
+  static const _kAutoContinue = 'settings_auto_continue';
+  static const _kRepeatMode = 'settings_repeat_mode';
   static const _kAutoScanOnStartup = 'settings_auto_scan_startup';
   static const _kAutoFetchLyrics = 'settings_auto_fetch_lyrics';
   static const _kLyricsFontSize = 'settings_lyrics_font_size';
@@ -175,9 +188,12 @@ class AppSettingsController extends Notifier<AppSettings> {
   static const _kOnboardingCompleted = 'settings_onboarding_completed';
 
   SharedPreferences? _prefs;
+  bool _disposed = false;
 
   @override
   AppSettings build() {
+    _disposed = false;
+    ref.onDispose(() => _disposed = true);
     _load();
     return const AppSettings();
   }
@@ -188,6 +204,7 @@ class AppSettingsController extends Notifier<AppSettings> {
 
   Future<void> _load() async {
     final prefs = await _ensurePrefs();
+    if (_disposed) return;
     state = AppSettings(
       listDensity: ListDensity.values[
           (prefs.getInt(_kListDensity) ?? ListDensity.normal.index)
@@ -210,6 +227,10 @@ class AppSettingsController extends Notifier<AppSettings> {
       skipSeconds: (prefs.getInt(_kSkipSeconds) ?? 10).clamp(5, 30),
       playbackSpeed: (prefs.getDouble(_kPlaybackSpeed) ?? 1.0).clamp(0.75, 2.0),
       gaplessPlayback: prefs.getBool(_kGaplessPlayback) ?? true,
+      autoContinue: prefs.getBool(_kAutoContinue) ?? true,
+      repeatMode: RepeatMode.values[
+          (prefs.getInt(_kRepeatMode) ?? RepeatMode.off.index)
+              .clamp(0, RepeatMode.values.length - 1)],
       autoScanOnStartup: prefs.getBool(_kAutoScanOnStartup) ?? true,
       autoFetchLyrics: prefs.getBool(_kAutoFetchLyrics) ?? true,
       lyricsFontSize: LyricsFontSize.values[
@@ -293,6 +314,18 @@ class AppSettingsController extends Notifier<AppSettings> {
     await prefs.setBool(_kGaplessPlayback, value);
   }
 
+  Future<void> setAutoContinue(bool value) async {
+    state = state.copyWith(autoContinue: value);
+    final prefs = await _ensurePrefs();
+    await prefs.setBool(_kAutoContinue, value);
+  }
+
+  Future<void> setRepeatMode(RepeatMode mode) async {
+    state = state.copyWith(repeatMode: mode);
+    final prefs = await _ensurePrefs();
+    await prefs.setInt(_kRepeatMode, mode.index);
+  }
+
   Future<void> setAutoScanOnStartup(bool value) async {
     state = state.copyWith(autoScanOnStartup: value);
     final prefs = await _ensurePrefs();
@@ -365,6 +398,13 @@ class AppSettingsController extends Notifier<AppSettings> {
     if (map['gaplessPlayback'] is bool) {
       await setGaplessPlayback(map['gaplessPlayback'] as bool);
     }
+    if (map['autoContinue'] is bool) {
+      await setAutoContinue(map['autoContinue'] as bool);
+    }
+    if (map['repeatMode'] is int) {
+      await setRepeatMode(RepeatMode.values[
+          (map['repeatMode'] as int).clamp(0, RepeatMode.values.length - 1)]);
+    }
     if (map['autoScanOnStartup'] is bool) {
       await setAutoScanOnStartup(map['autoScanOnStartup'] as bool);
     }
@@ -408,6 +448,8 @@ class AppSettingsController extends Notifier<AppSettings> {
       prefs.remove(_kSkipSeconds),
       prefs.remove(_kPlaybackSpeed),
       prefs.remove(_kGaplessPlayback),
+      prefs.remove(_kAutoContinue),
+      prefs.remove(_kRepeatMode),
       prefs.remove(_kAutoScanOnStartup),
       prefs.remove(_kAutoFetchLyrics),
       prefs.remove(_kLyricsFontSize),

@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sonea/l10n/app_strings.dart';
@@ -6,8 +7,16 @@ import 'package:sonea/theme/sonea_theme_tokens.dart';
 import 'package:sonea/ui/components/artwork_thumbnail.dart';
 import 'package:sonea/ui/now_playing/now_playing_screen.dart';
 
-class FloatingMiniPlayer extends ConsumerWidget {
+class FloatingMiniPlayer extends ConsumerStatefulWidget {
   const FloatingMiniPlayer({super.key});
+
+  @override
+  ConsumerState<FloatingMiniPlayer> createState() => _FloatingMiniPlayerState();
+}
+
+class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
+  double _dragDx = 0.0;
+  bool _openedThisDrag = false;
 
   void _openNowPlaying(BuildContext context) {
     Navigator.of(context).push(
@@ -29,12 +38,13 @@ class FloatingMiniPlayer extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final track = ref.watch(
       playbackControllerProvider.select((s) => s.value?.currentTrack),
     );
     final hasQueue = ref.watch(
-      playbackControllerProvider.select((s) => s.value?.queue.isNotEmpty ?? false),
+      playbackControllerProvider
+          .select((s) => s.value?.queue.isNotEmpty ?? false),
     );
     final isPlaying = ref.watch(
       playbackControllerProvider.select((s) => s.value?.isPlaying ?? false),
@@ -57,18 +67,39 @@ class FloatingMiniPlayer extends ConsumerWidget {
     final radius = tokens.radiusMd;
 
     return GestureDetector(
+      key: const Key('floating_mini_player_bar'),
+      behavior: HitTestBehavior.opaque,
       onTap: () => _openNowPlaying(context),
+      onVerticalDragStart: (_) => _openedThisDrag = false,
       onVerticalDragUpdate: (details) {
-        if (details.primaryDelta != null && details.primaryDelta! < -8) {
+        if (!_openedThisDrag &&
+            details.primaryDelta != null &&
+            details.primaryDelta! < -8) {
+          _openedThisDrag = true;
           _openNowPlaying(context);
         }
       },
+      onHorizontalDragUpdate: (details) {
+        setState(() {
+          _dragDx += details.delta.dx;
+        });
+      },
+      onHorizontalDragCancel: () {
+        if (_dragDx != 0.0) {
+          setState(() => _dragDx = 0.0);
+        }
+      },
       onHorizontalDragEnd: (details) {
-        final velocity = details.primaryVelocity;
-        if (velocity == null) return;
-        if (velocity < -200) {
+        final dx = _dragDx;
+        final velocity = details.primaryVelocity ?? 0.0;
+        if (_dragDx != 0.0) {
+          setState(() => _dragDx = 0.0);
+        }
+        if (dx < -42 || velocity < -180) {
+          HapticFeedback.selectionClick();
           controller.next();
-        } else if (velocity > 200) {
+        } else if (dx > 42 || velocity > 180) {
+          HapticFeedback.selectionClick();
           controller.previous();
         }
       },
@@ -79,8 +110,8 @@ class FloatingMiniPlayer extends ConsumerWidget {
             color: tokens.surfaceColor,
             borderRadius: BorderRadius.circular(radius),
             border: Border.all(
-              color: tokens.borderColor.withValues(alpha: 0.7),
-              width: 1,
+              color: tokens.borderColor.withValues(alpha: 0.72),
+              width: 0.75,
             ),
             boxShadow: [
               BoxShadow(
@@ -91,114 +122,134 @@ class FloatingMiniPlayer extends ConsumerWidget {
               ),
             ],
           ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(radius),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const RepaintBoundary(child: _MiniPlayerProgressLine()),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: Row(
-                  children: [
-                    ArtworkThumbnail(
-                      coverPath: track?.coverPath,
-                      size: 44,
-                      tokens: tokens,
-                      radius: tokens.radiusSm,
-                      cacheWidth: 96,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 14,
-                              letterSpacing: -0.1,
-                              color: tokens.textColor,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            artist,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: tokens.subtextColor,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    SizedBox(
-                      width: 36,
-                      height: 36,
-                      child: IconButton(
-                        padding: EdgeInsets.zero,
-                        iconSize: 22,
-                        icon: Icon(
-                          Icons.skip_previous_rounded,
-                          color: tokens.textColor,
-                        ),
-                        onPressed: controller.previous,
-                        tooltip: strings.tooltipPrevious,
-                      ),
-                    ),
-                    SizedBox(
-                      width: 38,
-                      height: 38,
-                      child: isLoading
-                          ? Padding(
-                              padding: const EdgeInsets.all(9),
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: tokens.accentColor,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(radius),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const RepaintBoundary(child: _MiniPlayerProgressLine()),
+                Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Transform.translate(
+                          offset: Offset((_dragDx * 0.25).clamp(-24.0, 24.0), 0),
+                          child: Row(
+                            children: [
+                              ArtworkThumbnail(
+                                coverPath: track?.coverPath,
+                                size: 44,
+                                tokens: tokens,
+                                radius: tokens.radiusSm,
+                                cacheWidth: 96,
                               ),
-                            )
-                          : IconButton(
-                              padding: EdgeInsets.zero,
-                              iconSize: 26,
-                              icon: Icon(
-                                isPlaying
-                                    ? Icons.pause_rounded
-                                    : Icons.play_arrow_rounded,
-                                color: tokens.accentColor,
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 14,
+                                        letterSpacing: -0.1,
+                                        color: tokens.textColor,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      artist,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: tokens.subtextColor,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
-                              onPressed: controller.togglePlayPause,
-                              tooltip: isPlaying
-                                  ? strings.tooltipPause
-                                  : strings.tooltipPlay,
-                            ),
-                    ),
-                    SizedBox(
-                      width: 36,
-                      height: 36,
-                      child: IconButton(
-                        padding: EdgeInsets.zero,
-                        iconSize: 22,
-                        icon: Icon(
-                          Icons.skip_next_rounded,
-                          color: tokens.textColor,
+                            ],
+                          ),
                         ),
-                        onPressed: controller.next,
-                        tooltip: strings.tooltipNext,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 4),
+                      SizedBox(
+                        width: 36,
+                        height: 36,
+                        child: IconButton(
+                          padding: EdgeInsets.zero,
+                          iconSize: 22,
+                          icon: Icon(
+                            Icons.skip_previous_rounded,
+                            color: tokens.textColor,
+                          ),
+                          onPressed: () {
+                            HapticFeedback.lightImpact();
+                            controller.previous();
+                          },
+                          tooltip: strings.tooltipPrevious,
+                        ),
+                      ),
+                      SizedBox(
+                        width: 38,
+                        height: 38,
+                        child: isLoading
+                            ? Padding(
+                                padding: const EdgeInsets.all(9),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: tokens.accentColor,
+                                ),
+                              )
+                            : IconButton(
+                                padding: EdgeInsets.zero,
+                                iconSize: 26,
+                                icon: Icon(
+                                  isPlaying
+                                      ? Icons.pause_rounded
+                                      : Icons.play_arrow_rounded,
+                                  color: tokens.accentColor,
+                                ),
+                                onPressed: () {
+                                  HapticFeedback.lightImpact();
+                                  controller.togglePlayPause();
+                                },
+                                tooltip: isPlaying
+                                    ? strings.tooltipPause
+                                    : strings.tooltipPlay,
+                              ),
+                      ),
+                      SizedBox(
+                        width: 36,
+                        height: 36,
+                        child: IconButton(
+                          padding: EdgeInsets.zero,
+                          iconSize: 22,
+                          icon: Icon(
+                            Icons.skip_next_rounded,
+                            color: tokens.textColor,
+                          ),
+                          onPressed: () {
+                            HapticFeedback.lightImpact();
+                            controller.next();
+                          },
+                          tooltip: strings.tooltipNext,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
-      ),
       ),
     );
   }

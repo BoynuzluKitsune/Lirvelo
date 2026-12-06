@@ -80,6 +80,7 @@ abstract class PlaybackBackend {
     bool playImmediately = true,
     bool? shuffle,
     bool pickRandomStart = false,
+    bool preserveOrderWhenShuffled = false,
   });
 
   Future<void> play();
@@ -99,7 +100,14 @@ abstract class PlaybackBackend {
   Future<void> setMuted(bool muted);
   Future<void> setReplayGainMultiplier(double multiplier);
   Future<void> setPlaybackSpeed(double speed);
-  void setAudioBehavior({bool? pauseOnNoisy, bool? duckOnInterruption});
+  void setAudioBehavior({
+    bool? pauseOnNoisy,
+    bool? duckOnInterruption,
+    bool? autoContinue,
+  });
+  void setAutoContinueTrackFetcher(
+    Future<List<Track>> Function(Set<int> excludeIds)? fetcher,
+  ) {}
   void clearError();
   Future<void> dispose();
 }

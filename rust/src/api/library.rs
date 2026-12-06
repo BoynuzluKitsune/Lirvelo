@@ -16,7 +16,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use unicode_normalization::UnicodeNormalization;
 
-const SCHEMA_VERSION: i32 = 8;
+const SCHEMA_VERSION: i32 = 9;
 const EXTENSIONS: &[&str] = &["mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "aiff", "wv"];
 const MAX_POOL_SIZE: usize = 4;
 
@@ -309,7 +309,7 @@ fn migrate(conn: &Connection) -> Result<(), String> {
                 PRIMARY KEY (playlist_id, position)
             );
             CREATE INDEX playlist_entries_track_idx ON playlist_entries(track_id);
-            PRAGMA user_version = 8;",
+            PRAGMA user_version = 9;",
         )
         .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
@@ -490,6 +490,51 @@ fn migrate(conn: &Connection) -> Result<(), String> {
              PRAGMA user_version = 8;",
         )
         .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+    }
+    if version < 9 {
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        // Normalize playlist_entries positions to contiguous 0..N-1 per playlist.
+        let playlist_ids: Vec<i64> = {
+            let mut stmt = tx
+                .prepare("SELECT id FROM playlists")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| r.get(0))
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?
+        };
+        for pid in playlist_ids {
+            let tids: Vec<i64> = {
+                let mut stmt = tx
+                    .prepare(
+                        "SELECT track_id FROM playlist_entries WHERE playlist_id = ?1 ORDER BY position ASC, rowid ASC",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let rows = stmt
+                    .query_map([pid], |r| r.get(0))
+                    .map_err(|e| e.to_string())?;
+                rows.collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| e.to_string())?
+            };
+            tx.execute(
+                "DELETE FROM playlist_entries WHERE playlist_id = ?1",
+                [pid],
+            )
+            .map_err(|e| e.to_string())?;
+            let mut ins = tx
+                .prepare(
+                    "INSERT INTO playlist_entries(playlist_id, position, track_id) VALUES(?1, ?2, ?3)",
+                )
+                .map_err(|e| e.to_string())?;
+            for (pos, tid) in tids.into_iter().enumerate() {
+                ins.execute(params![pid, pos as i64, tid])
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        tx.execute_batch("PRAGMA user_version = 9;")
+            .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
     }
     Ok(())

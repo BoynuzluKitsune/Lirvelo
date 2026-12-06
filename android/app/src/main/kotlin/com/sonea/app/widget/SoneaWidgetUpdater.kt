@@ -13,12 +13,16 @@ import java.util.concurrent.Executors
 
 object SoneaWidgetUpdater {
     private const val TAG = "SoneaWidgetUpdater"
-    private const val MAX_CACHE_ENTRIES = 6
+    private const val MAX_CACHE_ENTRIES = 8
+    private const val MAX_BITMAP_DIM_PX = 256
     private const val MAX_COVER_FILE_BYTES = 16L * 1024L * 1024L
     private val executor = Executors.newSingleThreadExecutor()
 
     private val bitmapLock = Any()
     private val bitmapCache = LinkedHashMap<String, Bitmap>(MAX_CACHE_ENTRIES, 0.75f, true)
+
+    @Volatile
+    private var lastRenderedKey: String? = null
 
     private val allProviders: List<SoneaWidgetBase> = listOf(
         SoneaMicroPillWidget(),
@@ -28,14 +32,14 @@ object SoneaWidgetUpdater {
         SoneaQuickMixDockWidget()
     )
 
-    fun refreshAllAsync(context: Context) {
+    fun refreshAllAsync(context: Context, force: Boolean = false) {
         val appCtx = context.applicationContext
         executor.execute {
-            refreshAllBlocking(appCtx)
+            refreshAllBlocking(appCtx, force = force)
         }
     }
 
-    fun refreshAllBlocking(context: Context) {
+    fun refreshAllBlocking(context: Context, force: Boolean = false) {
         val appCtx = context.applicationContext
         val snapshot = try {
             SoneaWidgetStore.read(appCtx)
@@ -44,10 +48,26 @@ object SoneaWidgetUpdater {
             SoneaWidgetStore.defaultSnapshot()
         }
         val manager = AppWidgetManager.getInstance(appCtx)
-        for (provider in allProviders) {
+        val activeIdsByProvider = allProviders.map { provider ->
+            provider to try {
+                manager.getAppWidgetIds(ComponentName(appCtx, provider::class.java))
+            } catch (_: Exception) {
+                IntArray(0)
+            }
+        }
+        val totalActive = activeIdsByProvider.sumOf { it.second.size }
+        if (totalActive == 0) return
+
+        val idsSig = activeIdsByProvider.joinToString(",") { (_, ids) -> ids.joinToString(".") }
+        val renderKey = "${snapshot.fingerprint()}#$idsSig"
+        if (!force && renderKey == lastRenderedKey) {
+            return
+        }
+        lastRenderedKey = renderKey
+
+        for ((provider, ids) in activeIdsByProvider) {
+            if (ids.isEmpty()) continue
             try {
-                val ids = manager.getAppWidgetIds(ComponentName(appCtx, provider::class.java))
-                if (ids.isEmpty()) continue
                 val views = provider.buildRemoteViews(appCtx, snapshot)
                 for (id in ids) {
                     manager.updateAppWidget(id, views)
@@ -75,7 +95,7 @@ object SoneaWidgetUpdater {
 
     fun decodeCachedCover(context: Context, path: String?, maxDimPx: Int): Bitmap? {
         val safeFile = resolveAllowedCoverFile(context, path) ?: return null
-        val safeMax = maxDimPx.coerceIn(48, 220)
+        val safeMax = maxDimPx.coerceIn(48, MAX_BITMAP_DIM_PX)
         val cacheKey = "${safeFile.absolutePath}|${safeFile.lastModified()}|$safeMax"
 
         synchronized(bitmapLock) {
@@ -125,6 +145,7 @@ object SoneaWidgetUpdater {
     }
 
     private fun decodeSampledBitmap(path: String, maxDimPx: Int): Bitmap? {
+        val cappedDim = maxDimPx.coerceIn(48, MAX_BITMAP_DIM_PX)
         return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(path, bounds)
@@ -133,7 +154,12 @@ object SoneaWidgetUpdater {
             if (outW <= 0 || outH <= 0) return null
 
             var inSampleSize = 1
-            while ((outW / inSampleSize) > maxDimPx * 2 || (outH / inSampleSize) > maxDimPx * 2) {
+            val halfW = outW / 2
+            val halfH = outH / 2
+            while ((halfW / inSampleSize) >= cappedDim && (halfH / inSampleSize) >= cappedDim) {
+                inSampleSize *= 2
+            }
+            while ((outW / inSampleSize) > MAX_BITMAP_DIM_PX * 2 || (outH / inSampleSize) > MAX_BITMAP_DIM_PX * 2) {
                 inSampleSize *= 2
             }
 
@@ -142,16 +168,22 @@ object SoneaWidgetUpdater {
                 inPreferredConfig = Bitmap.Config.RGB_565
             }
             val decoded = BitmapFactory.decodeFile(path, opts) ?: return null
-            if (decoded.width > maxDimPx || decoded.height > maxDimPx) {
-                val scale = maxDimPx.toFloat() / maxOf(decoded.width, decoded.height).toFloat()
-                val w = (decoded.width * scale).toInt().coerceAtLeast(1)
-                val h = (decoded.height * scale).toInt().coerceAtLeast(1)
+            if (decoded.width > cappedDim || decoded.height > cappedDim) {
+                val scale = cappedDim.toFloat() / maxOf(decoded.width, decoded.height).toFloat()
+                val w = (decoded.width * scale).toInt().coerceIn(1, MAX_BITMAP_DIM_PX)
+                val h = (decoded.height * scale).toInt().coerceIn(1, MAX_BITMAP_DIM_PX)
                 val scaled = Bitmap.createScaledBitmap(decoded, w, h, true)
                 if (scaled != decoded) decoded.recycle()
                 scaled
             } else {
                 decoded
             }
+        } catch (oom: OutOfMemoryError) {
+            Log.e(TAG, "OOM decoding widget cover; clearing cache", oom)
+            synchronized(bitmapLock) {
+                bitmapCache.clear()
+            }
+            null
         } catch (e: Exception) {
             Log.e(TAG, "decodeSampledBitmap failed", e)
             null

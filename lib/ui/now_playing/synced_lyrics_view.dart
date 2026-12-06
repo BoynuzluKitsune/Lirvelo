@@ -127,13 +127,17 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
 
       if ((position.pixels - targetOffset).abs() < 2.0) return;
 
-      _scrollController.animateTo(
-        targetOffset,
-        duration: animate
-            ? const Duration(milliseconds: 260)
-            : const Duration(milliseconds: 160),
-        curve: Curves.easeOutCubic,
-      );
+      try {
+        unawaited(
+          _scrollController.animateTo(
+            targetOffset,
+            duration: animate
+                ? const Duration(milliseconds: 260)
+                : const Duration(milliseconds: 160),
+            curve: Curves.easeOutCubic,
+          ),
+        );
+      } catch (_) {}
     });
   }
 

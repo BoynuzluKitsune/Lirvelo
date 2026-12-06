@@ -91,6 +91,40 @@ final libraryProvider =
   LibraryController.new,
 );
 
+class LibraryJumpTarget {
+  const LibraryJumpTarget({
+    this.album,
+    this.artist,
+    this.nonce = 0,
+  });
+
+  final String? album;
+  final String? artist;
+  final int nonce;
+}
+
+final libraryJumpTargetProvider =
+    NotifierProvider<LibraryJumpTargetNotifier, LibraryJumpTarget>(
+  LibraryJumpTargetNotifier.new,
+);
+
+class LibraryJumpTargetNotifier extends Notifier<LibraryJumpTarget> {
+  @override
+  LibraryJumpTarget build() => const LibraryJumpTarget();
+
+  void jumpToAlbum(String album) {
+    state = LibraryJumpTarget(album: album, nonce: state.nonce + 1);
+  }
+
+  void jumpToArtist(String artist) {
+    state = LibraryJumpTarget(artist: artist, nonce: state.nonce + 1);
+  }
+
+  void clear() {
+    state = LibraryJumpTarget(nonce: state.nonce);
+  }
+}
+
 class LibraryController extends AsyncNotifier<LibraryState> {
   String? _dbPath;
   String? _cacheDir;

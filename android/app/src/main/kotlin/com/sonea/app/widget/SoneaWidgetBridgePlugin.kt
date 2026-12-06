@@ -29,6 +29,7 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         channel?.setMethodCallHandler(null)
         if (activeChannel === channel) {
             activeChannel = null
+            dartReady = false
         }
         channel = null
         appContext = null
@@ -52,6 +53,7 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
 
         when (call.method) {
             "syncPlaybackState" -> {
+                val trackId = call.argument<Number>("trackId")?.toLong() ?: -1L
                 val title = call.argument<String>("title") ?: "Sonea"
                 val artist = call.argument<String>("artist") ?: "Tap to play"
                 val album = call.argument<String>("album") ?: ""
@@ -59,11 +61,13 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 val coverPath = call.argument<String>("coverPath")
                 val isPlaying = call.argument<Boolean>("isPlaying") ?: false
                 val isShuffleEnabled = call.argument<Boolean>("isShuffleEnabled") ?: false
+                val force = call.argument<Boolean>("force") ?: false
                 val upNext = (call.argument<List<*>>("upNext") ?: emptyList<Any>())
                     .mapNotNull { it as? Map<String, Any?> }
 
                 SoneaWidgetStore.writePlayback(
                     context = ctx,
+                    trackId = trackId,
                     title = title,
                     artist = artist,
                     album = album,
@@ -73,7 +77,7 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                     isShuffleEnabled = isShuffleEnabled,
                     upNext = upNext
                 )
-                SoneaWidgetUpdater.refreshAllAsync(ctx)
+                SoneaWidgetUpdater.refreshAllAsync(ctx, force = force || !isPlaying)
                 result.success(null)
             }
 
@@ -98,6 +102,7 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             }
 
             "syncFullWidgetState" -> {
+                val trackId = call.argument<Number>("trackId")?.toLong() ?: -1L
                 val title = call.argument<String>("title") ?: "Sonea"
                 val artist = call.argument<String>("artist") ?: "Tap to play"
                 val album = call.argument<String>("album") ?: ""
@@ -105,6 +110,7 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 val coverPath = call.argument<String>("coverPath")
                 val isPlaying = call.argument<Boolean>("isPlaying") ?: false
                 val isShuffleEnabled = call.argument<Boolean>("isShuffleEnabled") ?: false
+                val force = call.argument<Boolean>("force") ?: false
                 val upNext = (call.argument<List<*>>("upNext") ?: emptyList<Any>())
                     .mapNotNull { it as? Map<String, Any?> }
                 val playlists = (call.argument<List<*>>("playlists") ?: emptyList<Any>())
@@ -112,6 +118,7 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
 
                 SoneaWidgetStore.writeFullState(
                     context = ctx,
+                    trackId = trackId,
                     title = title,
                     artist = artist,
                     album = album,
@@ -131,11 +138,12 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                     borderColor = call.argument<Number>("borderColor")?.toInt(),
                     isLight = call.argument<Boolean>("isLight")
                 )
-                SoneaWidgetUpdater.refreshAllAsync(ctx)
+                SoneaWidgetUpdater.refreshAllAsync(ctx, force = force)
                 result.success(null)
             }
 
             "getPendingWidgetAction" -> {
+                dartReady = true
                 val queued = pendingAction
                 pendingAction = null
                 result.success(queued)
@@ -151,6 +159,9 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
 
         @Volatile
         private var activeChannel: MethodChannel? = null
+
+        @Volatile
+        private var dartReady: Boolean = false
 
         @Volatile
         private var pendingAction: Map<String, Any>? = null
@@ -173,6 +184,7 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         fun tryDispatchLive(payload: Map<String, Any>): Boolean {
             val action = payload["action"] as? String
             if (!SoneaWidgetBase.isAllowedWidgetAction(action)) return false
+            if (!dartReady) return false
             val ch = activeChannel ?: return false
             mainHandler.post {
                 try {
