@@ -157,7 +157,7 @@ pub fn add_tracks_to_playlist(
         )
         .unwrap_or(-1);
 
-    let existing: std::collections::HashSet<i64> = tx
+    let mut existing: std::collections::HashSet<i64> = tx
         .prepare("SELECT track_id FROM playlist_entries WHERE playlist_id = ?1")
         .map_err(|e| e.to_string())?
         .query_map([playlist_id], |r| r.get(0))
@@ -167,7 +167,7 @@ pub fn add_tracks_to_playlist(
 
     let mut added = 0;
     for tid in track_ids {
-        if !existing.contains(&tid) {
+        if existing.insert(tid) {
             max_pos += 1;
             tx.execute(
                 "INSERT INTO playlist_entries(playlist_id, position, track_id) VALUES(?1, ?2, ?3)",
@@ -653,6 +653,17 @@ mod tests {
         // Duplicate insertion is ignored cleanly without shifting positions.
         let dup_added = add_tracks_to_playlist(db.clone(), pl.id, vec![20]).unwrap();
         assert_eq!(dup_added, 0);
+
+        // Batch containing duplicate IDs inserts each track at most once.
+        let batch_dup = add_tracks_to_playlist(db.clone(), pl.id, vec![40, 40, 20]).unwrap();
+        assert_eq!(batch_dup, 1);
+
+        let before_reorder = get_playlist_tracks(db.clone(), pl.id).unwrap();
+        assert_eq!(
+            before_reorder.iter().map(|t| t.id).collect::<Vec<_>>(),
+            vec![10, 20, 30, 40]
+        );
+        remove_playlist_track_by_id(db.clone(), pl.id, 40).unwrap();
 
         // Custom order (10, 20, 30) is returned rather than alphabetical Title order.
         let initial = get_playlist_tracks(db.clone(), pl.id).unwrap();

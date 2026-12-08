@@ -321,12 +321,16 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 200));
 
+      // Open Lyrics settings sub-screen
+      await tester.tap(find.byKey(const Key('settings_hub_lyrics')));
+      await tester.pumpAndSettle();
+
       // Scroll down to Bulk Lyrics Download button
       final startFinder = find.byKey(const Key('bulk_lyrics_start_btn'));
       await tester.scrollUntilVisible(
         startFinder,
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: find.byType(Scrollable).last,
       );
       await tester.ensureVisible(startFinder);
       await tester.pump();

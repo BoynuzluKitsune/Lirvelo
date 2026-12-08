@@ -1,0 +1,6 @@
+Sonea v1.2.0:
+- Stabilized background playback, notification controls, and home screen widgets
+- Faster lyrics fetching with instant duplicate track hiding and instrumental markers
+- Reorganized Settings into clean, searchable categories with fresh Turkish and English text
+- Redesigned Playlists overview with rich collages and multi-track cover art
+- Smoother screen transitions, swipe-down Now Playing dismiss, and a new Reduce Motion mode for better battery life

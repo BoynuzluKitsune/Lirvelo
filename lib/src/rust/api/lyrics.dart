@@ -7,9 +7,13 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `artist_similarity`, `best_title_similarity`, `build_lyrics_preview`, `build_lyrics_result_from_text`, `char_bigrams`, `clean_artist_channel_suffixes`, `decode_base64`, `decode_html_entities`, `decompose_query_parts`, `expand_match_forms`, `extract_cjk_latin_variants`, `extract_genius_lyrics_from_html`, `extract_lrclib_candidate`, `fetch_genius_lyrics`, `fetch_lrclib_exact`, `fetch_lyrics_ovh`, `fetch_musixmatch_candidate`, `fetch_six_provider_lyrics`, `get_musixmatch_token`, `has_clean_substring_title_match`, `has_exact_normalized_title_match`, `has_known_artist`, `invalidate_musixmatch_token`, `is_cjk_char`, `is_credit_only_line`, `is_instrumental_placeholder`, `is_latin_letter`, `is_noise_bracket_content`, `is_offset_tag`, `is_provider_in_cooldown_at`, `is_provider_in_cooldown`, `is_short_title`, `is_uninformative_title`, `is_unknown_artist`, `is_usable_plain_lyrics`, `is_usable_synced_lrc_for_duration`, `is_usable_synced_lrc`, `normalize_for_match`, `normalize_unicode_punctuation`, `note_http_status`, `now_epoch_secs`, `now_ts`, `parse_timestamp`, `passes_auto_match_gates`, `passes_instrumental_confirmation_gate`, `query_musixmatch_endpoint`, `read_bounded_bytes`, `read_bounded_json`, `read_embedded_lyrics`, `read_sidecar_lyrics`, `record_candidate`, `sanitize_lyrics_param`, `score_candidate_with_sim`, `search_kugou_candidates`, `search_lrclib_candidates`, `search_netease_candidates`, `select_best_synced_first`, `shared_http_client`, `shared_plain_fallback_client`, `split_artist_title_from_string`, `split_artist_tokens`, `strip_audio_extension`, `strip_html_block_to_lyrics`, `strip_inline_word_timestamps`, `strip_leading_track_number`, `strip_lrc_timestamps`, `text_similarity`, `trigger_provider_cooldown_at`, `urlencode`, `validate_genius_url`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DecomposedQuery`, `KugouCandidate`, `KugouDownloadRoot`, `KugouSearchRoot`, `LrclibResponse`, `LyricsOvhResponse`, `NeteaseArtist`, `NeteaseLyricBody`, `NeteaseLyricRoot`, `NeteaseSearchResult`, `NeteaseSearchRoot`, `NeteaseSong`, `ProviderId`, `ScoredCandidate`
+// These functions are ignored because they are not marked as `pub`: `artist_similarity`, `best_title_similarity`, `build_lyrics_preview`, `build_lyrics_result_from_text`, `char_bigrams`, `clean_artist_channel_suffixes`, `decode_base64`, `decode_html_entities`, `decode_qq_music_lyric_text`, `decompose_query_parts`, `expand_match_forms`, `extract_cjk_latin_variants`, `extract_genius_lyrics_from_html`, `extract_lrclib_candidate`, `fetch_genius_lyrics`, `fetch_lrclib_exact`, `fetch_musixmatch_candidate`, `fetch_synced_provider_lyrics`, `get_lyrics_internal`, `get_musixmatch_token`, `has_clean_substring_title_match`, `has_exact_normalized_title_match`, `has_known_artist`, `invalidate_musixmatch_token`, `is_cancelled`, `is_cjk_char`, `is_credit_only_line`, `is_instrumental_placeholder`, `is_latin_letter`, `is_negative_cache_fresh`, `is_noise_bracket_content`, `is_offset_tag`, `is_provider_in_cooldown_at`, `is_provider_in_cooldown`, `is_short_title`, `is_uninformative_title`, `is_unknown_artist`, `is_usable_plain_lyrics`, `is_usable_synced_lrc_for_duration`, `is_usable_synced_lrc`, `normalize_for_match`, `normalize_unicode_punctuation`, `note_http_status_at`, `note_http_status`, `now_epoch_secs`, `now_ts`, `parse_timestamp`, `passes_auto_match_gates`, `passes_instrumental_confirmation_gate`, `query_musixmatch_endpoint`, `read_bounded_bytes`, `read_bounded_json`, `read_embedded_lyrics`, `read_sidecar_lyrics`, `record_candidate`, `record_provider_failure_at`, `record_provider_failure`, `record_provider_success`, `sanitize_lyrics_param`, `score_candidate_with_sim`, `search_kugou_candidates`, `search_lrclib_candidates`, `search_netease_candidates`, `search_qq_music_candidates`, `select_best_synced_first`, `shared_http_client`, `split_artist_title_from_string`, `split_artist_tokens`, `strip_audio_extension`, `strip_html_block_to_lyrics`, `strip_inline_word_timestamps`, `strip_leading_track_number`, `strip_lrc_timestamps`, `text_similarity`, `trigger_provider_cooldown_at`, `urlencode`, `validate_genius_url`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DecomposedQuery`, `KugouCandidate`, `KugouDownloadRoot`, `KugouSearchRoot`, `LrclibResponse`, `NeteaseArtist`, `NeteaseLyricBody`, `NeteaseLyricRoot`, `NeteaseSearchResult`, `NeteaseSearchRoot`, `NeteaseSong`, `ProviderId`, `QqLyricRoot`, `QqSearchData`, `QqSearchRoot`, `QqSinger`, `QqSongItem`, `QqSongPage`, `ScoredCandidate`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+
+/// Immediately signals all running bulk lyrics download worker threads to stop.
+Future<void> cancelBulkLyricsDownload() =>
+    RustLib.instance.api.crateApiLyricsCancelBulkLyricsDownload();
 
 Future<void> cancelBulkDownload() =>
     RustLib.instance.api.crateApiLyricsCancelBulkDownload();
@@ -41,7 +45,17 @@ Future<LyricsResult?> getLyrics({
   forceRefresh: forceRefresh,
 );
 
-/// Bypasses any negative/stale cache and re-runs the full 6-provider online cascade.
+/// Permanently marks [track_id] as an instrumental track (`source = 'manual_instrumental'`),
+/// which is preserved across automatic lyrics cache clears just like custom lyrics.
+Future<void> markTrackInstrumental({
+  required String dbPath,
+  required PlatformInt64 trackId,
+}) => RustLib.instance.api.crateApiLyricsMarkTrackInstrumental(
+  dbPath: dbPath,
+  trackId: trackId,
+);
+
+/// Bypasses any negative/stale cache and re-runs the online synced-first cascade.
 Future<LyricsResult?> refetchTrackLyrics({
   required String dbPath,
   required PlatformInt64 trackId,
@@ -50,8 +64,8 @@ Future<LyricsResult?> refetchTrackLyrics({
   trackId: trackId,
 );
 
-/// Searches LRCLIB, KuGou, NetEase, and Musixmatch and returns deduplicated,
-/// score-sorted candidates for the in-app manual lyrics picker.
+/// Searches LRCLIB, KuGou, NetEase, QQ Music, Musixmatch, and Genius (manual-only)
+/// and returns deduplicated, score-sorted candidates for the in-app manual lyrics picker.
 Future<List<LyricsCandidateDto>> searchLyricsCandidates({
   required String query,
   String? artist,
@@ -90,7 +104,8 @@ Future<void> clearAllLyrics({required String dbPath}) =>
     RustLib.instance.api.crateApiLyricsClearAllLyrics(dbPath: dbPath);
 
 /// Deletes auto-fetched cached lyrics (including `not_found` entries) while
-/// preserving user-saved custom/manual lyrics. Returns the count cleared.
+/// preserving user-saved custom/manual lyrics and manually marked instrumental tracks.
+/// Returns the count cleared.
 Future<int> clearAutoLyricsCache({required String dbPath}) =>
     RustLib.instance.api.crateApiLyricsClearAutoLyricsCache(dbPath: dbPath);
 

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sonea/core/app_lifecycle_provider.dart';
 import 'package:sonea/playback/playback_controller.dart';
 import 'package:sonea/theme/sonea_theme_tokens.dart';
 
@@ -15,16 +16,23 @@ class IsolatedSeekBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final position = ref.watch(
-      playbackControllerProvider.select(
-        (s) => s.value?.position ?? Duration.zero,
-      ),
-    );
-    final duration = ref.watch(
-      playbackControllerProvider.select(
-        (s) => s.value?.duration ?? Duration.zero,
-      ),
-    );
+    final isForeground = ref.watch(appForegroundProvider);
+    final position = isForeground
+        ? ref.watch(
+            playbackControllerProvider.select(
+              (s) => s.value?.position ?? Duration.zero,
+            ),
+          )
+        : (ref.read(playbackControllerProvider).value?.position ??
+            Duration.zero);
+    final duration = isForeground
+        ? ref.watch(
+            playbackControllerProvider.select(
+              (s) => s.value?.duration ?? Duration.zero,
+            ),
+          )
+        : (ref.read(playbackControllerProvider).value?.duration ??
+            Duration.zero);
     final controller = ref.read(playbackControllerProvider.notifier);
     final tokens = SoneaThemeTokens.of(context);
 

@@ -16,7 +16,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use unicode_normalization::UnicodeNormalization;
 
-const SCHEMA_VERSION: i32 = 9;
+const SCHEMA_VERSION: i32 = 10;
 const EXTENSIONS: &[&str] = &["mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "aiff", "wv"];
 const MAX_POOL_SIZE: usize = 4;
 
@@ -51,6 +51,7 @@ pub struct Track {
     pub replaygain_track_gain: Option<f64>,
     pub replaygain_album_gain: Option<f64>,
     pub replaygain_track_peak: Option<f64>,
+    pub file_size: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -293,7 +294,8 @@ fn migrate(conn: &Connection) -> Result<(), String> {
                 plain TEXT,
                 status TEXT NOT NULL,
                 fetched_at INTEGER NOT NULL,
-                last_attempt_at INTEGER NOT NULL
+                last_attempt_at INTEGER NOT NULL,
+                last_checked_at INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX lyrics_status_idx ON lyrics(status);
             CREATE TABLE IF NOT EXISTS playlists (
@@ -309,7 +311,7 @@ fn migrate(conn: &Connection) -> Result<(), String> {
                 PRIMARY KEY (playlist_id, position)
             );
             CREATE INDEX playlist_entries_track_idx ON playlist_entries(track_id);
-            PRAGMA user_version = 9;",
+            PRAGMA user_version = 10;",
         )
         .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
@@ -537,6 +539,31 @@ fn migrate(conn: &Connection) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
     }
+    if version < 10 {
+        let has_last_checked_at: bool = conn
+            .prepare("PRAGMA table_info(lyrics)")
+            .and_then(|mut stmt| {
+                let names: Vec<String> = stmt
+                    .query_map([], |r| r.get::<_, String>(1))?
+                    .filter_map(Result::ok)
+                    .collect();
+                Ok(names.iter().any(|n| n == "last_checked_at"))
+            })
+            .unwrap_or(false);
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        if !has_last_checked_at {
+            tx.execute_batch(
+                "ALTER TABLE lyrics ADD COLUMN last_checked_at INTEGER NOT NULL DEFAULT 0;",
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.execute_batch(
+            "UPDATE lyrics SET last_checked_at = last_attempt_at WHERE last_checked_at = 0;
+             PRAGMA user_version = 10;",
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -568,10 +595,11 @@ pub(crate) fn map_track(row: &rusqlite::Row<'_>) -> rusqlite::Result<Track> {
         replaygain_track_gain: row.get(19)?,
         replaygain_album_gain: row.get(20)?,
         replaygain_track_peak: row.get(21)?,
+        file_size: row.get(22)?,
     })
 }
 
-pub const TRACK_SELECT: &str = "SELECT t.id,t.path,t.title,t.artist,t.album,t.album_artist,t.duration_ms,t.track_no,t.year,t.format,t.bitrate,t.sample_rate,t.bit_depth,t.channels,t.cover_path,t.file_modified,t.added_at,COALESCE(p.play_count,0),p.last_played,t.replaygain_track_gain,t.replaygain_album_gain,t.replaygain_track_peak FROM tracks t LEFT JOIN play_stats p ON p.track_id=t.id";
+pub const TRACK_SELECT: &str = "SELECT t.id,t.path,t.title,t.artist,t.album,t.album_artist,t.duration_ms,t.track_no,t.year,t.format,t.bitrate,t.sample_rate,t.bit_depth,t.channels,t.cover_path,t.file_modified,t.added_at,COALESCE(p.play_count,0),p.last_played,t.replaygain_track_gain,t.replaygain_album_gain,t.replaygain_track_peak,t.file_size FROM tracks t LEFT JOIN play_stats p ON p.track_id=t.id";
 
 pub fn search_tracks(db_path: String, query: String) -> Result<Vec<Track>, String> {
     let conn = get_connection(&db_path)?;
@@ -1521,6 +1549,167 @@ pub fn list_most_played_tracks(db_path: String, limit: u32) -> Result<Vec<Track>
     rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
 }
 
+fn normalize_dedup_key(input: &str) -> String {
+    let base = normalize_for_search(input);
+    let mut out = String::with_capacity(base.len());
+    let mut last_space = true;
+    for c in base.chars() {
+        if c.is_alphanumeric() {
+            out.push(c);
+            last_space = false;
+        } else if !last_space {
+            out.push(' ');
+            last_space = true;
+        }
+    }
+    out.trim().to_string()
+}
+
+fn is_unknown_artist_for_dedup(norm_artist: &str) -> bool {
+    matches!(
+        norm_artist,
+        "" | "unknown artist" | "bilinmeyen sanatci" | "unknown" | "bilinmeyen"
+    )
+}
+
+fn is_lossless_track(track: &Track) -> bool {
+    if let Some(fmt) = track.format.as_deref() {
+        let upper = fmt.trim().to_ascii_uppercase();
+        if matches!(
+            upper.as_str(),
+            "FLAC" | "WAV" | "ALAC" | "WV" | "WAVPACK" | "AIFF" | "AIF"
+        ) || upper.contains("ALAC")
+            || upper.contains("LOSSLESS")
+        {
+            return true;
+        }
+    }
+    Path::new(&track.path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_uppercase())
+        .is_some_and(|ext| matches!(ext.as_str(), "FLAC" | "WAV" | "ALAC" | "WV" | "AIFF" | "AIF"))
+}
+
+fn has_duplicate_copy_marker(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.contains(" - copy")
+        || lower.contains("copy of ")
+        || lower.contains(" (1)")
+        || lower.contains(" (2)")
+        || lower.contains(" (3)")
+        || lower.contains("_copy")
+}
+
+/// Returns `true` if `candidate` should deterministically win over `existing`:
+/// Lossless (`FLAC/WAV/ALAC/WV/AIFF`) > larger file size/bitrate > has embedded artwork > shorter/cleaner path.
+fn is_better_duplicate_copy(candidate: &Track, existing: &Track) -> bool {
+    let cand_lossless = is_lossless_track(candidate);
+    let exist_lossless = is_lossless_track(existing);
+    if cand_lossless != exist_lossless {
+        return cand_lossless;
+    }
+
+    let cand_size = candidate.file_size.unwrap_or(0).max(0);
+    let exist_size = existing.file_size.unwrap_or(0).max(0);
+    if cand_size != exist_size {
+        return cand_size > exist_size;
+    }
+
+    let cand_bitrate = candidate.bitrate.unwrap_or(0).max(0);
+    let exist_bitrate = existing.bitrate.unwrap_or(0).max(0);
+    if cand_bitrate != exist_bitrate {
+        return cand_bitrate > exist_bitrate;
+    }
+
+    let cand_cover = candidate
+        .cover_path
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+    let exist_cover = existing
+        .cover_path
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+    if cand_cover != exist_cover {
+        return cand_cover;
+    }
+
+    let cand_copy_marker = has_duplicate_copy_marker(&candidate.path);
+    let exist_copy_marker = has_duplicate_copy_marker(&existing.path);
+    if cand_copy_marker != exist_copy_marker {
+        return !cand_copy_marker;
+    }
+
+    if candidate.path.len() != existing.path.len() {
+        return candidate.path.len() < existing.path.len();
+    }
+
+    candidate.path < existing.path
+}
+
+/// O(N) 2-tier non-destructive duplicate track deduplication.
+///
+/// - Tier 1 (tagged): normalized non-empty `(title, artist)` + duration within `±2` seconds.
+/// - Tier 2 (untagged): identical `(file_size, duration_ms / 1000)` when both are > 0.
+/// - Deterministically keeps the single best copy without deleting anything from disk.
+pub fn deduplicate_tracks(tracks: Vec<Track>) -> Vec<Track> {
+    let mut kept: Vec<Track> = Vec::with_capacity(tracks.len());
+    let mut tagged_buckets: HashMap<(String, String), Vec<usize>> = HashMap::new();
+    let mut untagged_buckets: HashMap<(i64, i64), usize> = HashMap::new();
+
+    for track in tracks {
+        let norm_title = normalize_dedup_key(&track.title);
+        let norm_artist = track
+            .artist
+            .as_deref()
+            .map(normalize_dedup_key)
+            .unwrap_or_default();
+
+        if !norm_title.is_empty() && !is_unknown_artist_for_dedup(&norm_artist) {
+            let dur_ms = track.duration_ms.unwrap_or(0);
+            let slots = tagged_buckets
+                .entry((norm_title, norm_artist))
+                .or_default();
+            let matched_slot = slots.iter().copied().find(|&idx| {
+                let existing_dur = kept[idx].duration_ms.unwrap_or(0);
+                if dur_ms > 0 && existing_dur > 0 {
+                    (dur_ms - existing_dur).abs() <= 2_000
+                } else {
+                    dur_ms <= 0 && existing_dur <= 0
+                }
+            });
+            if let Some(slot_idx) = matched_slot {
+                if is_better_duplicate_copy(&track, &kept[slot_idx]) {
+                    kept[slot_idx] = track;
+                }
+            } else {
+                let new_idx = kept.len();
+                kept.push(track);
+                slots.push(new_idx);
+            }
+        } else {
+            let size = track.file_size.unwrap_or(0);
+            let dur_ms = track.duration_ms.unwrap_or(0);
+            if size > 0 && dur_ms > 0 {
+                let key = (size, dur_ms / 1000);
+                if let Some(&slot_idx) = untagged_buckets.get(&key) {
+                    if is_better_duplicate_copy(&track, &kept[slot_idx]) {
+                        kept[slot_idx] = track;
+                    }
+                } else {
+                    let new_idx = kept.len();
+                    kept.push(track);
+                    untagged_buckets.insert(key, new_idx);
+                }
+            } else {
+                kept.push(track);
+            }
+        }
+    }
+
+    kept
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2168,6 +2357,279 @@ mod tests {
         assert!(validate_safe_file_path("/tmp/bad\0name.json", Some("json")).is_err());
         assert!(validate_safe_file_path("/tmp/backup.txt", Some("json")).is_err());
         assert!(validate_safe_file_path("/tmp/sonea_backup.json", Some("json")).is_ok());
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn make_dedup_track(
+        id: i64,
+        path: &str,
+        title: &str,
+        artist: Option<&str>,
+        duration_ms: Option<i64>,
+        format: Option<&str>,
+        bitrate: Option<i64>,
+        file_size: Option<i64>,
+        cover_path: Option<&str>,
+    ) -> Track {
+        Track {
+            id,
+            path: path.to_string(),
+            title: title.to_string(),
+            artist: artist.map(str::to_string),
+            album: Some("Album".to_string()),
+            album_artist: None,
+            duration_ms,
+            track_no: None,
+            year: None,
+            format: format.map(str::to_string),
+            bitrate,
+            sample_rate: None,
+            bit_depth: None,
+            channels: None,
+            cover_path: cover_path.map(str::to_string),
+            file_modified: 100,
+            added_at: 100,
+            play_count: 0,
+            last_played: None,
+            replaygain_track_gain: None,
+            replaygain_album_gain: None,
+            replaygain_track_peak: None,
+            file_size,
+        }
+    }
+
+    #[test]
+    fn deduplicate_tracks_tier1_tagged_prefers_lossless_then_size_cover_path() {
+        let mp3_copy = make_dedup_track(
+            1,
+            "/music/Song.mp3",
+            "Çağrı",
+            Some("Duman"),
+            Some(200_000),
+            Some("MP3"),
+            Some(320),
+            Some(8_000_000),
+            Some("/covers/a.jpg"),
+        );
+        let flac_copy = make_dedup_track(
+            2,
+            "/music/lossless/Song.flac",
+            "cagri",
+            Some("DUMAN"),
+            Some(201_500), // within +/- 2s
+            Some("FLAC"),
+            Some(950),
+            Some(28_000_000),
+            None,
+        );
+        let different_duration = make_dedup_track(
+            3,
+            "/music/Song (Live).mp3",
+            "Çağrı",
+            Some("Duman"),
+            Some(245_000), // > 2s diff -> NOT a duplicate
+            Some("MP3"),
+            Some(320),
+            Some(9_000_000),
+            None,
+        );
+
+        let result = deduplicate_tracks(vec![mp3_copy, flac_copy, different_duration]);
+        assert_eq!(result.len(), 2);
+        assert_eq!(result[0].id, 2, "FLAC must beat MP3");
+        assert_eq!(result[1].id, 3, "Track with >2s duration diff must be kept");
+
+        // Tie-breakers among same-tier lossy copies: size > cover > cleaner/shorter path
+        let small = make_dedup_track(
+            10,
+            "/music/b.mp3",
+            "Track X",
+            Some("Artist X"),
+            Some(180_000),
+            Some("MP3"),
+            Some(192),
+            Some(4_000_000),
+            Some("/c.jpg"),
+        );
+        let large_no_cover = make_dedup_track(
+            11,
+            "/music/b (1).mp3",
+            "Track X",
+            Some("Artist X"),
+            Some(180_500),
+            Some("MP3"),
+            Some(320),
+            Some(7_000_000),
+            None,
+        );
+        let large_with_cover_dirty = make_dedup_track(
+            12,
+            "/music/b (1).mp3",
+            "Track X",
+            Some("Artist X"),
+            Some(180_500),
+            Some("MP3"),
+            Some(320),
+            Some(7_000_000),
+            Some("/c.jpg"),
+        );
+        let large_with_cover_clean = make_dedup_track(
+            13,
+            "/music/b.mp3",
+            "Track X",
+            Some("Artist X"),
+            Some(180_500),
+            Some("MP3"),
+            Some(320),
+            Some(7_000_000),
+            Some("/c.jpg"),
+        );
+        let tied = deduplicate_tracks(vec![
+            small,
+            large_no_cover,
+            large_with_cover_dirty,
+            large_with_cover_clean,
+        ]);
+        assert_eq!(tied.len(), 1);
+        assert_eq!(tied[0].id, 13);
+    }
+
+    #[test]
+    fn deduplicate_tracks_tier2_untagged_matches_file_size_and_duration_seconds() {
+        let untagged_copy_1 = make_dedup_track(
+            20,
+            "/downloads/audio_01 (1).wav",
+            "audio_01 (1)",
+            None,
+            Some(125_400),
+            Some("WAV"),
+            None,
+            Some(12_345_678),
+            None,
+        );
+        let untagged_copy_2 = make_dedup_track(
+            21,
+            "/music/audio_01.wav",
+            "audio_01",
+            Some("Unknown Artist"),
+            Some(125_900), // same duration_ms / 1000 == 125
+            Some("WAV"),
+            None,
+            Some(12_345_678),
+            None,
+        );
+        let untagged_different_size = make_dedup_track(
+            22,
+            "/music/audio_02.wav",
+            "audio_02",
+            None,
+            Some(125_100),
+            Some("WAV"),
+            None,
+            Some(9_999_999),
+            None,
+        );
+        let zero_size_a = make_dedup_track(
+            23,
+            "/music/zero_a.mp3",
+            "zero_a",
+            None,
+            Some(120_000),
+            Some("MP3"),
+            None,
+            Some(0),
+            None,
+        );
+        let zero_size_b = make_dedup_track(
+            24,
+            "/music/zero_b.mp3",
+            "zero_b",
+            None,
+            Some(120_000),
+            Some("MP3"),
+            None,
+            Some(0),
+            None,
+        );
+
+        let result = deduplicate_tracks(vec![
+            untagged_copy_1,
+            untagged_copy_2,
+            untagged_different_size,
+            zero_size_a,
+            zero_size_b,
+        ]);
+        assert_eq!(result.len(), 4);
+        assert_eq!(result[0].id, 21, "cleaner path should win untagged Tier 2 match");
+        assert_eq!(result[1].id, 22);
+        assert_eq!(result[2].id, 23);
+        assert_eq!(result[3].id, 24);
+    }
+
+    #[test]
+    fn schema_v10_migrates_last_checked_at_and_selects_file_size() {
+        let conn = Connection::open_in_memory().unwrap();
+        // Simulate a v9 database without `lyrics.last_checked_at`
+        conn.execute_batch(
+            "CREATE TABLE tracks (
+                id INTEGER PRIMARY KEY,
+                path TEXT NOT NULL UNIQUE,
+                title TEXT NOT NULL,
+                artist TEXT,
+                album TEXT,
+                album_artist TEXT,
+                duration_ms INTEGER,
+                track_no INTEGER,
+                year INTEGER,
+                format TEXT,
+                bitrate INTEGER,
+                sample_rate INTEGER,
+                bit_depth INTEGER,
+                channels INTEGER,
+                cover_path TEXT,
+                file_modified INTEGER NOT NULL,
+                file_size INTEGER NOT NULL DEFAULT 0,
+                added_at INTEGER NOT NULL,
+                unreadable INTEGER NOT NULL DEFAULT 0,
+                search_text TEXT NOT NULL DEFAULT '',
+                norm_artist TEXT NOT NULL DEFAULT '',
+                norm_album TEXT NOT NULL DEFAULT '',
+                replaygain_track_gain REAL,
+                replaygain_album_gain REAL,
+                replaygain_track_peak REAL
+            );
+            CREATE TABLE play_stats (track_id INTEGER PRIMARY KEY, play_count INTEGER NOT NULL DEFAULT 0, last_played INTEGER);
+            CREATE TABLE lyrics (
+                track_id INTEGER PRIMARY KEY,
+                source TEXT NOT NULL,
+                synced_lrc TEXT,
+                plain TEXT,
+                status TEXT NOT NULL,
+                fetched_at INTEGER NOT NULL,
+                last_attempt_at INTEGER NOT NULL
+            );
+            INSERT INTO tracks(id,path,title,file_modified,file_size,added_at) VALUES (1,'/a.flac','A',1,424242,1);
+            INSERT INTO lyrics(track_id,source,status,fetched_at,last_attempt_at) VALUES (1,'cascade','not_found',100,555);
+            PRAGMA user_version = 9;",
+        )
+        .unwrap();
+
+        migrate(&conn).unwrap();
+
+        let version: i32 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 10);
+
+        let last_checked: i64 = conn
+            .query_row("SELECT last_checked_at FROM lyrics WHERE track_id = 1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(last_checked, 555);
+
+        let track: Track = conn
+            .query_row(&format!("{TRACK_SELECT} WHERE t.id = 1"), [], map_track)
+            .unwrap();
+        assert_eq!(track.file_size, Some(424242));
     }
 }
 

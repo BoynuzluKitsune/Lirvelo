@@ -5,6 +5,7 @@ import 'package:audio_session/audio_session.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:sonea/core/app_logger.dart';
+import 'package:sonea/playback/audio_interruption_coordinator.dart';
 import 'package:sonea/playback/playback_backend.dart';
 import 'package:sonea/playback/queue_manager.dart';
 import 'package:sonea/playback/widget_payload.dart';
@@ -17,8 +18,13 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
     _init();
   }
 
-  final AudioPlayer _player = AudioPlayer();
+  final AudioPlayer _player = AudioPlayer(
+    handleInterruptions: false,
+    androidApplyAudioAttributes: true,
+    handleAudioSessionActivation: true,
+  );
   final QueueManager _queueManager = QueueManager();
+  final AudioInterruptionCoordinator _interruption = AudioInterruptionCoordinator();
   final _stateController = StreamController<PlaybackStateData>.broadcast();
 
   StreamSubscription<AudioInterruptionEvent>? _interruptionSubscription;
@@ -29,19 +35,18 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
   StreamSubscription<Duration?>? _durationSubscription;
   StreamSubscription<int?>? _currentIndexSubscription;
   StreamSubscription<PlaybackEvent>? _playbackEventSubscription;
+  StreamSubscription<PlayerException>? _errorSubscription;
   StreamSubscription<double>? _speedSubscription;
 
   double _userVolume = 1.0;
   double _replayGainMultiplier = 1.0;
   bool _isMuted = false;
-  bool _ducked = false;
-  bool _pauseOnNoisy = true;
-  bool _duckOnInterruption = true;
   bool _autoContinue = true;
-  bool _playOnInterruptionEnd = false;
   bool _recordedPlayForCurrentTrack = false;
   bool _isSyncingQueue = false;
   bool _isHandlingCompletion = false;
+  bool _isHandlingErrorSkip = false;
+  int _consecutiveErrorCount = 0;
   bool _isDisposed = false;
   Duration _lastNotifBuffered = Duration.zero;
   String? _dbPath;
@@ -69,8 +74,10 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
     bool? duckOnInterruption,
     bool? autoContinue,
   }) {
-    if (pauseOnNoisy != null) _pauseOnNoisy = pauseOnNoisy;
-    if (duckOnInterruption != null) _duckOnInterruption = duckOnInterruption;
+    _interruption.configure(
+      pauseOnNoisy: pauseOnNoisy,
+      duckOnInterruption: duckOnInterruption,
+    );
     if (autoContinue != null) _autoContinue = autoContinue;
   }
 
@@ -101,23 +108,32 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
     _playerStateSubscription = _player.playerStateStream.listen(
       (playerState) {
         if (_isDisposed) return;
-        final loading =
-            playerState.processingState == ProcessingState.loading ||
-                playerState.processingState == ProcessingState.buffering;
+        try {
+          final loading =
+              playerState.processingState == ProcessingState.loading ||
+                  playerState.processingState == ProcessingState.buffering;
 
-        if (playerState.processingState == ProcessingState.completed &&
-            !_isSyncingQueue) {
-          unawaited(_handlePlaybackCompleted());
-          return;
+          if (playerState.processingState == ProcessingState.ready &&
+              playerState.playing) {
+            _consecutiveErrorCount = 0;
+          }
+
+          if (playerState.processingState == ProcessingState.completed &&
+              !_isSyncingQueue) {
+            unawaited(_handlePlaybackCompleted());
+            return;
+          }
+
+          final wasPlaying = _currentState.isPlaying;
+          final nowPlaying = _isEffectivelyPlaying;
+          _updateState(
+            isLoading: loading,
+            forceWidgetSync: wasPlaying && !nowPlaying,
+          );
+          _updateAudioServicePlaybackState();
+        } catch (e, st) {
+          appLog('SoneaAudioHandler', 'playerState listener error: $e\n$st');
         }
-
-        final wasPlaying = _currentState.isPlaying;
-        final nowPlaying = _isEffectivelyPlaying;
-        _updateState(
-          isLoading: loading,
-          forceWidgetSync: wasPlaying && !nowPlaying,
-        );
-        _updateAudioServicePlaybackState();
       },
       onError: (Object error, StackTrace st) {
         appLog('SoneaAudioHandler', 'playerStateStream error: $error\n$st');
@@ -127,8 +143,12 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
     _positionSubscription = _player.positionStream.listen(
       (position) {
         if (_isDisposed) return;
-        _updateState(position: position, isPositionTick: true);
-        _checkPlayStats(position);
+        try {
+          _updateState(position: position, isPositionTick: true);
+          _checkPlayStats(position);
+        } catch (e) {
+          appLog('SoneaAudioHandler', 'position listener error: $e');
+        }
       },
       onError: (Object _) {},
     );
@@ -136,12 +156,16 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
     _bufferedSubscription = _player.bufferedPositionStream.listen(
       (buffered) {
         if (_isDisposed) return;
-        _updateState(bufferedPosition: buffered, isPositionTick: true);
-        if ((buffered - _lastNotifBuffered).abs() >=
-                const Duration(seconds: 2) ||
-            (_player.duration != null && buffered >= _player.duration!)) {
-          _lastNotifBuffered = buffered;
-          _updateAudioServicePlaybackState();
+        try {
+          _updateState(bufferedPosition: buffered, isPositionTick: true);
+          if ((buffered - _lastNotifBuffered).abs() >=
+                  const Duration(seconds: 2) ||
+              (_player.duration != null && buffered >= _player.duration!)) {
+            _lastNotifBuffered = buffered;
+            _updateAudioServicePlaybackState();
+          }
+        } catch (e) {
+          appLog('SoneaAudioHandler', 'buffered listener error: $e');
         }
       },
       onError: (Object _) {},
@@ -152,16 +176,20 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
         if (_isDisposed || duration == null || duration <= Duration.zero) {
           return;
         }
-        final currentItem = mediaItem.value;
-        final currentTrack = _queueManager.currentTrack;
-        if (currentItem != null &&
-            currentTrack != null &&
-            currentItem.id == currentTrack.id.toString() &&
-            currentItem.duration != duration) {
-          mediaItem.add(currentItem.copyWith(duration: duration));
+        try {
+          final currentItem = mediaItem.value;
+          final currentTrack = _queueManager.currentTrack;
+          if (currentItem != null &&
+              currentTrack != null &&
+              currentItem.id == currentTrack.id.toString() &&
+              currentItem.duration != duration) {
+            mediaItem.add(currentItem.copyWith(duration: duration));
+          }
+          _updateState(duration: duration, isPositionTick: true);
+          _updateAudioServicePlaybackState();
+        } catch (e) {
+          appLog('SoneaAudioHandler', 'duration listener error: $e');
         }
-        _updateState(duration: duration, isPositionTick: true);
-        _updateAudioServicePlaybackState();
       },
       onError: (Object _) {},
     );
@@ -177,28 +205,46 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
     _currentIndexSubscription = _player.currentIndexStream.listen(
       (index) {
         if (_isDisposed || _isSyncingQueue) return;
-        if (index != null &&
-            index >= 0 &&
-            index < _queueManager.effectiveQueue.length) {
-          _queueManager.jumpToIndex(index);
-          _recordedPlayForCurrentTrack = false;
-          final track = _queueManager.currentTrack;
-          final resolvedDur = (_player.duration != null &&
-                  _player.duration! > Duration.zero &&
-                  track?.id.toString() != mediaItem.value?.id)
-              ? null
-              : _player.duration;
-          _emitCurrentMediaItem(track, resolvedDuration: resolvedDur);
-          _updateState(
-            currentTrack: track,
-            currentIndex: index,
-            position: _player.position,
-            duration: track?.durationMs != null && track!.durationMs! > 0
-                ? Duration(milliseconds: track.durationMs!.toInt())
-                : Duration.zero,
-            clearError: true,
-          );
-          _updateAudioServicePlaybackState();
+        try {
+          if (index != null &&
+              index >= 0 &&
+              index < _queueManager.effectiveQueue.length) {
+            final prevIndex = _queueManager.currentIndex;
+            _queueManager.jumpToIndex(index);
+            if (index != prevIndex) {
+              _recordedPlayForCurrentTrack = false;
+            }
+            final track = _queueManager.currentTrack;
+            final sameTrackItem = index == prevIndex &&
+                mediaItem.value?.id == track?.id.toString() &&
+                mediaItem.value?.duration != null;
+            final resolvedDur = (_player.duration != null &&
+                    _player.duration! > Duration.zero &&
+                    track?.id.toString() == mediaItem.value?.id)
+                ? _player.duration
+                : (_player.duration != null &&
+                        _player.duration! > Duration.zero &&
+                        index != prevIndex)
+                    ? _player.duration
+                    : null;
+            if (!sameTrackItem) {
+              _emitCurrentMediaItem(track, resolvedDuration: resolvedDur);
+            }
+            _updateState(
+              currentTrack: track,
+              currentIndex: index,
+              position: _player.position,
+              duration: (resolvedDur != null && resolvedDur > Duration.zero)
+                  ? resolvedDur
+                  : (track?.durationMs != null && track!.durationMs! > 0
+                      ? Duration(milliseconds: track.durationMs!.toInt())
+                      : Duration.zero),
+              clearError: true,
+            );
+            _updateAudioServicePlaybackState();
+          }
+        } catch (e, st) {
+          appLog('SoneaAudioHandler', 'currentIndex listener error: $e\n$st');
         }
       },
       onError: (Object _) {},
@@ -211,8 +257,17 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
       },
       onError: (Object error, StackTrace st) {
         appLog('SoneaAudioHandler', 'Playback stream error: $error\n$st');
-        _reportError(_formatPlayerError(error));
+        unawaited(_handlePlayerError(error));
       },
+    );
+
+    _errorSubscription = _player.errorStream.listen(
+      (error) {
+        if (_isDisposed) return;
+        appLog('SoneaAudioHandler', 'Player errorStream: ${error.code} ${error.message}');
+        unawaited(_handlePlayerError(error));
+      },
+      onError: (Object _) {},
     );
   }
 
@@ -224,59 +279,121 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
       _interruptionSubscription =
           session.interruptionEventStream.listen((event) {
         if (_isDisposed) return;
-        if (event.begin) {
-          switch (event.type) {
-            case AudioInterruptionType.duck:
-              if (_duckOnInterruption) {
-                _ducked = true;
-                unawaited(_applyEffectiveVolume());
-              } else if (_player.playing) {
-                _playOnInterruptionEnd = true;
-                unawaited(pause());
-              }
-              break;
-            case AudioInterruptionType.pause:
-            case AudioInterruptionType.unknown:
-              if (_player.playing) {
-                _playOnInterruptionEnd = true;
-                unawaited(pause());
-              }
-              break;
-          }
-        } else {
-          switch (event.type) {
-            case AudioInterruptionType.duck:
-              if (_ducked) {
-                _ducked = false;
-                unawaited(_applyEffectiveVolume());
-              }
-              if (_playOnInterruptionEnd) {
-                _playOnInterruptionEnd = false;
-                unawaited(play());
-              }
-              break;
-            case AudioInterruptionType.pause:
-              if (_playOnInterruptionEnd) {
-                _playOnInterruptionEnd = false;
-                unawaited(play());
-              }
-              break;
-            case AudioInterruptionType.unknown:
-              _playOnInterruptionEnd = false;
-              break;
-          }
+        try {
+          final action = event.begin
+              ? _interruption.onInterruptionBegin(
+                  event.type,
+                  isPlaying: _player.playing,
+                )
+              : _interruption.onInterruptionEnd(event.type);
+          unawaited(_applyInterruptionAction(action));
+        } catch (e, st) {
+          appLog('SoneaAudioHandler', 'interruption handler error: $e\n$st');
         }
       });
 
       _noisySubscription = session.becomingNoisyEventStream.listen((_) {
         if (_isDisposed) return;
-        if (_pauseOnNoisy) {
-          unawaited(pause());
+        try {
+          final action = _interruption.onBecomingNoisy(
+            isPlaying: _player.playing,
+          );
+          unawaited(_applyInterruptionAction(action));
+        } catch (e, st) {
+          appLog('SoneaAudioHandler', 'becomingNoisy handler error: $e\n$st');
         }
       });
     } catch (e, st) {
       appLog('SoneaAudioHandler', 'AudioSession init failed: $e\n$st');
     }
+  }
+
+  Future<void> _applyInterruptionAction(InterruptionAction action) async {
+    if (_isDisposed) return;
+    switch (action) {
+      case InterruptionAction.none:
+        break;
+      case InterruptionAction.duck:
+      case InterruptionAction.unduck:
+        await _applyEffectiveVolume();
+        break;
+      case InterruptionAction.pauseForInterruption:
+        await _pauseForInterruption();
+        break;
+      case InterruptionAction.pausePermanent:
+        await pause();
+        break;
+      case InterruptionAction.resume:
+        await _resumeAfterInterruption();
+        break;
+    }
+  }
+
+  Future<void> _pauseForInterruption() async {
+    if (_isDisposed) return;
+    try {
+      await _player.pause();
+    } catch (e, st) {
+      appLog('SoneaAudioHandler', '_pauseForInterruption failed: $e\n$st');
+    }
+    _updateAudioServicePlaybackState();
+    _updateState(forceWidgetSync: true);
+  }
+
+  Future<void> _resumeAfterInterruption() async {
+    if (_isDisposed) return;
+    try {
+      try {
+        final session = await AudioSession.instance;
+        await session.setActive(true);
+      } catch (e) {
+        appLog('SoneaAudioHandler', 'AudioSession reactivate warning: $e');
+      }
+      await _applyEffectiveVolume();
+      await _player.play();
+      _updateAudioServicePlaybackState();
+      _updateState();
+    } catch (e, st) {
+      appLog('SoneaAudioHandler', '_resumeAfterInterruption failed: $e\n$st');
+    }
+  }
+
+  Future<void> _handlePlayerError(Object error) async {
+    if (_isDisposed || _isHandlingErrorSkip) return;
+    final formatted = _formatPlayerError(error);
+    final nextIdx = _queueManager.getNextIndex();
+    final canAutoContinue =
+        nextIdx == null && _autoContinue && _queueManager.repeatMode == RepeatMode.off;
+
+    if (_consecutiveErrorCount < 5 &&
+        _queueManager.effectiveQueue.length > 1 &&
+        (nextIdx != null || canAutoContinue)) {
+      _isHandlingErrorSkip = true;
+      _consecutiveErrorCount++;
+      appLog(
+        'SoneaAudioHandler',
+        'Skipping unreadable track (attempt $_consecutiveErrorCount/5): $formatted',
+      );
+      try {
+        if (nextIdx != null) {
+          await jumpToIndex(nextIdx);
+        } else if (canAutoContinue) {
+          await _handlePlaybackCompleted();
+        }
+      } catch (e, st) {
+        appLog('SoneaAudioHandler', '_skipAfterError failed: $e\n$st');
+        _reportError(formatted);
+      } finally {
+        _isHandlingErrorSkip = false;
+      }
+      return;
+    }
+
+    _reportError(formatted);
+    try {
+      await _player.pause();
+    } catch (_) {}
+    _updateAudioServicePlaybackState();
   }
 
   Future<void> _handlePlaybackCompleted() async {
@@ -293,6 +410,11 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
       }
       if (mode == RepeatMode.all && _queueManager.effectiveQueue.isNotEmpty) {
         await jumpToIndex(0);
+        if (_player.processingState == ProcessingState.completed ||
+            _player.processingState == ProcessingState.idle ||
+            !_player.playing) {
+          await _resyncPlayerPreservingPlayback(forcePlay: true);
+        }
         return;
       }
 
@@ -307,33 +429,54 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
             await _player.addAudioSources(
               nextBatch.map(_trackToAudioSource).toList(growable: false),
             );
+            _syncAudioServiceQueue();
+            _recordedPlayForCurrentTrack = false;
+            _queueManager.jumpToIndex(firstNewIndex);
+            final nextTrack = _queueManager.currentTrack;
+            _emitCurrentMediaItem(nextTrack);
+            await _player.seek(Duration.zero, index: firstNewIndex);
+            await _applyEffectiveVolume();
+            await _player.play();
+
+            if (_player.processingState == ProcessingState.completed ||
+                _player.processingState == ProcessingState.idle) {
+              await _resyncPlayerPreservingPlayback(forcePlay: true);
+            }
+
+            final resolvedDur = (_player.duration != null &&
+                    _player.duration! > Duration.zero)
+                ? _player.duration
+                : null;
+            _emitCurrentMediaItem(nextTrack, resolvedDuration: resolvedDur);
+            _updateState(
+              currentTrack: nextTrack,
+              currentIndex: firstNewIndex,
+              position: Duration.zero,
+              duration: resolvedDur ??
+                  (nextTrack?.durationMs != null && nextTrack!.durationMs! > 0
+                      ? Duration(milliseconds: nextTrack.durationMs!.toInt())
+                      : Duration.zero),
+              isLoading: false,
+              clearError: true,
+            );
+            _updateAudioServicePlaybackState(overridePosition: Duration.zero);
+            return;
           } catch (e, st) {
-            appLog('SoneaAudioHandler', 'autoContinue addSources failed: $e\n$st');
-            await _resyncPlayerPreservingPlayback();
+            appLog('SoneaAudioHandler', 'autoContinue transition failed: $e\n$st');
+            _queueManager.jumpToIndex(firstNewIndex);
+            await _resyncPlayerPreservingPlayback(forcePlay: true);
+            _syncAudioServiceQueue();
+            _updateAudioServicePlaybackState(overridePosition: Duration.zero);
+            _updateState(
+              currentTrack: _queueManager.currentTrack,
+              currentIndex: firstNewIndex,
+              position: Duration.zero,
+              isLoading: false,
+            );
+            return;
           } finally {
             _isSyncingQueue = false;
           }
-
-          _syncAudioServiceQueue();
-          _recordedPlayForCurrentTrack = false;
-          _queueManager.jumpToIndex(firstNewIndex);
-          final nextTrack = _queueManager.currentTrack;
-          _emitCurrentMediaItem(nextTrack);
-          await _player.seek(Duration.zero, index: firstNewIndex);
-          await _applyEffectiveVolume();
-          await _player.play();
-          _updateState(
-            currentTrack: nextTrack,
-            currentIndex: firstNewIndex,
-            position: Duration.zero,
-            duration: nextTrack?.durationMs != null && nextTrack!.durationMs! > 0
-                ? Duration(milliseconds: nextTrack.durationMs!.toInt())
-                : Duration.zero,
-            isLoading: false,
-            clearError: true,
-          );
-          _updateAudioServicePlaybackState(overridePosition: Duration.zero);
-          return;
         }
       }
 
@@ -389,12 +532,21 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
         candidates = await rust.searchTracks(dbPath: _dbPath!, query: '');
       }
 
-      return selectAutoContinueTracks(
+      final selected = selectAutoContinueTracks(
         libraryTracks: candidates,
         excludeTrackIds: excludeIds,
         lastPlayedTrackId: lastTrackId,
         maxCount: 25,
       );
+      if (selected.isEmpty) return const [];
+
+      final existing = <rust.Track>[];
+      for (final track in selected) {
+        if (await _validateTrackFile(track)) {
+          existing.add(track);
+        }
+      }
+      return existing.isNotEmpty ? existing : selected;
     } catch (e, st) {
       appLog('SoneaAudioHandler', '_loadAutoContinueBatch failed: $e\n$st');
       return const [];
@@ -403,7 +555,7 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
 
   Future<void> _applyEffectiveVolume() async {
     if (_isDisposed) return;
-    final duckFactor = _ducked ? 0.25 : 1.0;
+    final duckFactor = _interruption.isDucked ? 0.25 : 1.0;
     final effective = _isMuted
         ? 0.0
         : (_userVolume * _replayGainMultiplier * duckFactor).clamp(0.0, 1.0);
@@ -557,7 +709,10 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
     );
   }
 
-  void _updateAudioServicePlaybackState({Duration? overridePosition}) {
+  void _updateAudioServicePlaybackState({
+    Duration? overridePosition,
+    bool allowIdle = false,
+  }) {
     if (_isDisposed) return;
     final playing = _isEffectivelyPlaying;
     final processingState = _player.processingState;
@@ -566,18 +721,28 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
         ? null
         : _queueManager.currentIndex.clamp(0, effectiveQueue.length - 1);
 
-    // When completed and stopped, report ready at 0:00 so notification remains interactive.
-    final mappedProcessingState = (processingState == ProcessingState.completed &&
-            !playing)
-        ? AudioProcessingState.ready
-        : (const {
-              ProcessingState.idle: AudioProcessingState.idle,
-              ProcessingState.loading: AudioProcessingState.loading,
-              ProcessingState.buffering: AudioProcessingState.buffering,
-              ProcessingState.ready: AudioProcessingState.ready,
-              ProcessingState.completed: AudioProcessingState.completed,
-            }[processingState] ??
-            AudioProcessingState.idle);
+    // Never report AudioProcessingState.idle while a queue is active unless
+    // explicitly stopped — otherwise audio_service invokes AudioService._stop()
+    // which tears down foreground service & WakeLock mid-transition.
+    final AudioProcessingState mappedProcessingState;
+    if (processingState == ProcessingState.completed && !playing) {
+      mappedProcessingState = AudioProcessingState.ready;
+    } else if (processingState == ProcessingState.idle &&
+        !allowIdle &&
+        effectiveQueue.isNotEmpty) {
+      mappedProcessingState = (_isSyncingQueue || _isHandlingCompletion)
+          ? AudioProcessingState.loading
+          : AudioProcessingState.ready;
+    } else {
+      mappedProcessingState = const {
+            ProcessingState.idle: AudioProcessingState.idle,
+            ProcessingState.loading: AudioProcessingState.loading,
+            ProcessingState.buffering: AudioProcessingState.buffering,
+            ProcessingState.ready: AudioProcessingState.ready,
+            ProcessingState.completed: AudioProcessingState.completed,
+          }[processingState] ??
+          AudioProcessingState.idle;
+    }
 
     playbackState.add(
       PlaybackState(
@@ -710,7 +875,10 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
       } catch (_) {}
       queue.add(const []);
       _emitCurrentMediaItem(null);
-      _updateAudioServicePlaybackState(overridePosition: Duration.zero);
+      _updateAudioServicePlaybackState(
+        overridePosition: Duration.zero,
+        allowIdle: true,
+      );
       _updateState(
         clearCurrentTrack: true,
         currentIndex: 0,
@@ -787,8 +955,14 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> play() async {
     if (_isDisposed) return;
-    _playOnInterruptionEnd = false;
+    _interruption.onManualPlay();
     try {
+      try {
+        final session = await AudioSession.instance;
+        await session.setActive(true);
+      } catch (e) {
+        appLog('SoneaAudioHandler', 'AudioSession activate warning: $e');
+      }
       if (_player.processingState == ProcessingState.completed) {
         await _player.seek(Duration.zero, index: _queueManager.currentIndex);
       }
@@ -805,7 +979,7 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> pause() async {
     if (_isDisposed) return;
-    _playOnInterruptionEnd = false;
+    _interruption.onManualPause();
     try {
       await _player.pause();
     } catch (e, st) {
@@ -818,20 +992,24 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> stop() async {
     if (_isDisposed) return;
-    _playOnInterruptionEnd = false;
+    _interruption.onManualStop();
     try {
       await _player.stop();
     } catch (e, st) {
       appLog('SoneaAudioHandler', 'stop failed: $e\n$st');
     }
-    _updateAudioServicePlaybackState(overridePosition: Duration.zero);
+    _updateAudioServicePlaybackState(
+      overridePosition: Duration.zero,
+      allowIdle: true,
+    );
     _updateState(isLoading: false, forceWidgetSync: true);
     await super.stop();
   }
 
   @override
   Future<void> onTaskRemoved() async {
-    await pause();
+    // Keep foreground service & audio alive if user swipes the task away while playing.
+    if (_isEffectivelyPlaying) return;
     await stop();
   }
 
@@ -966,7 +1144,10 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
       } catch (_) {}
       queue.add(const []);
       _emitCurrentMediaItem(null);
-      _updateAudioServicePlaybackState(overridePosition: Duration.zero);
+      _updateAudioServicePlaybackState(
+        overridePosition: Duration.zero,
+        allowIdle: true,
+      );
       _updateState(
         clearCurrentTrack: true,
         currentIndex: 0,
@@ -996,13 +1177,13 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
     _updateState();
   }
 
-  Future<void> _resyncPlayerPreservingPlayback() async {
+  Future<void> _resyncPlayerPreservingPlayback({bool forcePlay = false}) async {
     if (_isDisposed) return;
     final effective = _queueManager.effectiveQueue;
     if (effective.isEmpty) return;
 
-    final wasPlaying = _isEffectivelyPlaying;
-    final currentPos = _player.position;
+    final wasPlaying = forcePlay || _isEffectivelyPlaying;
+    final currentPos = forcePlay ? Duration.zero : _player.position;
     final targetIdx = _queueManager.currentIndex;
     final sources = effective.map(_trackToAudioSource).toList(growable: false);
 
@@ -1068,16 +1249,29 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
           : Duration.zero,
       clearError: true,
     );
+    _updateAudioServicePlaybackState(overridePosition: Duration.zero);
+    _isSyncingQueue = true;
     try {
       await _player.seek(Duration.zero, index: nextIdx);
       if (!_player.playing) {
+        await _applyEffectiveVolume();
         await _player.play();
       }
+      final resolvedDur = (_player.duration != null &&
+              _player.duration! > Duration.zero)
+          ? _player.duration
+          : null;
+      _emitCurrentMediaItem(track, resolvedDuration: resolvedDur);
       _updateAudioServicePlaybackState(overridePosition: Duration.zero);
-      _updateState(position: Duration.zero);
+      _updateState(
+        position: Duration.zero,
+        duration: resolvedDur,
+      );
     } catch (e, st) {
       appLog('SoneaAudioHandler', 'next failed: $e\n$st');
       _reportError(_formatPlayerError(e));
+    } finally {
+      _isSyncingQueue = false;
     }
   }
 
@@ -1105,16 +1299,29 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
           : Duration.zero,
       clearError: true,
     );
+    _updateAudioServicePlaybackState(overridePosition: Duration.zero);
+    _isSyncingQueue = true;
     try {
       await _player.seek(Duration.zero, index: prevIdx);
       if (!_player.playing) {
+        await _applyEffectiveVolume();
         await _player.play();
       }
+      final resolvedDur = (_player.duration != null &&
+              _player.duration! > Duration.zero)
+          ? _player.duration
+          : null;
+      _emitCurrentMediaItem(track, resolvedDuration: resolvedDur);
       _updateAudioServicePlaybackState(overridePosition: Duration.zero);
-      _updateState(position: Duration.zero);
+      _updateState(
+        position: Duration.zero,
+        duration: resolvedDur,
+      );
     } catch (e, st) {
       appLog('SoneaAudioHandler', 'previous failed: $e\n$st');
       _reportError(_formatPlayerError(e));
+    } finally {
+      _isSyncingQueue = false;
     }
   }
 
@@ -1133,16 +1340,29 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
           : Duration.zero,
       clearError: true,
     );
+    _updateAudioServicePlaybackState(overridePosition: Duration.zero);
+    _isSyncingQueue = true;
     try {
       await _player.seek(Duration.zero, index: index);
       if (!_player.playing) {
+        await _applyEffectiveVolume();
         await _player.play();
       }
+      final resolvedDur = (_player.duration != null &&
+              _player.duration! > Duration.zero)
+          ? _player.duration
+          : null;
+      _emitCurrentMediaItem(track, resolvedDuration: resolvedDur);
       _updateAudioServicePlaybackState(overridePosition: Duration.zero);
-      _updateState(position: Duration.zero);
+      _updateState(
+        position: Duration.zero,
+        duration: resolvedDur,
+      );
     } catch (e, st) {
       appLog('SoneaAudioHandler', 'jumpToIndex failed: $e\n$st');
       _reportError(_formatPlayerError(e));
+    } finally {
+      _isSyncingQueue = false;
     }
   }
 
@@ -1237,6 +1457,7 @@ class SoneaAudioHandler extends BaseAudioHandler with SeekHandler {
     await _speedSubscription?.cancel();
     await _currentIndexSubscription?.cancel();
     await _playbackEventSubscription?.cancel();
+    await _errorSubscription?.cancel();
     await _player.dispose();
     await _stateController.close();
   }

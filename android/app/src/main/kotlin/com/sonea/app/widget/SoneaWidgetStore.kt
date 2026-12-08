@@ -53,6 +53,11 @@ object SoneaWidgetStore {
     private const val PREFS_NAME = "sonea_widget_prefs"
     private const val MAX_TEXT_LEN = 200
     private const val MAX_PATH_LEN = 512
+    private const val KEY_PENDING_ACTION = "pending_widget_action"
+    private const val KEY_PENDING_QUEUE_INDEX = "pending_widget_queue_index"
+    private const val KEY_PENDING_PLAYLIST_ID = "pending_widget_playlist_id"
+    private const val KEY_PENDING_TS = "pending_widget_ts"
+    private const val DEFAULT_PENDING_MAX_AGE_MS = 30_000L
 
     // Default Sanzo Wada No. 255 (Kuro & Asagi) palette
     const val DEFAULT_BG = 0xFF0B0C0E.toInt()
@@ -338,5 +343,70 @@ object SoneaWidgetStore {
             Log.e(TAG, "parsePlaylists failed", e)
             emptyList()
         }
+    }
+
+    @Synchronized
+    fun savePendingAction(context: Context, payload: Map<String, Any>) {
+        val action = payload["action"] as? String ?: return
+        if (!SoneaWidgetBase.isAllowedWidgetAction(action)) return
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+        editor.putString(KEY_PENDING_ACTION, action)
+        editor.putLong(KEY_PENDING_TS, System.currentTimeMillis())
+
+        val queueIdx = (payload["queueIndex"] as? Number)?.toInt()
+        if (queueIdx != null && queueIdx >= 0) {
+            editor.putInt(KEY_PENDING_QUEUE_INDEX, queueIdx)
+        } else {
+            editor.remove(KEY_PENDING_QUEUE_INDEX)
+        }
+
+        val playlistId = (payload["playlistId"] as? Number)?.toInt()
+        if (playlistId != null && playlistId > 0) {
+            editor.putInt(KEY_PENDING_PLAYLIST_ID, playlistId)
+        } else {
+            editor.remove(KEY_PENDING_PLAYLIST_ID)
+        }
+        editor.commit()
+    }
+
+    @Synchronized
+    fun consumePendingAction(
+        context: Context,
+        maxAgeMs: Long = DEFAULT_PENDING_MAX_AGE_MS
+    ): Map<String, Any>? {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val action = prefs.getString(KEY_PENDING_ACTION, null) ?: return null
+        val ts = prefs.getLong(KEY_PENDING_TS, 0L)
+        val queueIdx = if (prefs.contains(KEY_PENDING_QUEUE_INDEX)) {
+            prefs.getInt(KEY_PENDING_QUEUE_INDEX, -1)
+        } else {
+            null
+        }
+        val playlistId = if (prefs.contains(KEY_PENDING_PLAYLIST_ID)) {
+            prefs.getInt(KEY_PENDING_PLAYLIST_ID, -1)
+        } else {
+            null
+        }
+
+        prefs.edit()
+            .remove(KEY_PENDING_ACTION)
+            .remove(KEY_PENDING_QUEUE_INDEX)
+            .remove(KEY_PENDING_PLAYLIST_ID)
+            .remove(KEY_PENDING_TS)
+            .commit()
+
+        if (!SoneaWidgetBase.isAllowedWidgetAction(action)) return null
+        val age = System.currentTimeMillis() - ts
+        if (ts <= 0L || age > maxAgeMs) return null
+
+        val result = mutableMapOf<String, Any>("action" to action)
+        if (queueIdx != null && queueIdx >= 0) {
+            result["queueIndex"] = queueIdx
+        }
+        if (playlistId != null && playlistId > 0) {
+            result["playlistId"] = playlistId
+        }
+        return result
     }
 }

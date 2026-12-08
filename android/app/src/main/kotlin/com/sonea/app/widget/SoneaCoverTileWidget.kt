@@ -1,6 +1,7 @@
 package com.sonea.app.widget
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.widget.RemoteViews
 import com.sonea.app.R
 
@@ -8,17 +9,20 @@ class SoneaCoverTileWidget : SoneaWidgetBase() {
 
     override fun buildRemoteViews(
         context: Context,
-        snapshot: SoneaWidgetSnapshot
+        appWidgetId: Int,
+        snapshot: SoneaWidgetSnapshot,
+        sharedCoverBitmap: Bitmap?
     ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.sonea_widget_cover_tile)
 
         views.setInt(R.id.sw_bg, "setColorFilter", snapshot.bgColor)
         SoneaWidgetUpdater.bindCoverOrPlaceholder(
-            context,
-            views,
-            R.id.sw_cover,
-            snapshot.coverPath,
-            maxDimPx = 220
+            context = context,
+            views = views,
+            viewId = R.id.sw_cover,
+            coverPath = snapshot.coverPath,
+            maxDimPx = SoneaWidgetUpdater.MAX_BITMAP_DIM_PX,
+            predecodedBitmap = sharedCoverBitmap
         )
 
         views.setTextViewText(R.id.sw_title, snapshot.title)
@@ -36,12 +40,30 @@ class SoneaCoverTileWidget : SoneaWidgetBase() {
             context,
             views,
             R.id.sw_root,
-            requestCode = 2300,
+            requestCode = widgetRequestCode(appWidgetId, ORDINAL_OPEN_APP),
             openNowPlaying = true
         )
-        attachTransportBroadcast(context, views, R.id.sw_btn_prev, ACTION_PREVIOUS, requestCode = 2301)
-        attachTransportBroadcast(context, views, R.id.sw_btn_play, ACTION_PLAY_PAUSE, requestCode = 2302)
-        attachTransportBroadcast(context, views, R.id.sw_btn_next, ACTION_NEXT, requestCode = 2303)
+        attachWidgetAction(
+            context,
+            views,
+            R.id.sw_btn_prev,
+            ACTION_PREVIOUS,
+            requestCode = widgetRequestCode(appWidgetId, ORDINAL_PREV)
+        )
+        attachWidgetAction(
+            context,
+            views,
+            R.id.sw_btn_play,
+            ACTION_PLAY_PAUSE,
+            requestCode = widgetRequestCode(appWidgetId, ORDINAL_PLAY_PAUSE)
+        )
+        attachWidgetAction(
+            context,
+            views,
+            R.id.sw_btn_next,
+            ACTION_NEXT,
+            requestCode = widgetRequestCode(appWidgetId, ORDINAL_NEXT)
+        )
 
         return views
     }

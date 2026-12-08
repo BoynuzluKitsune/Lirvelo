@@ -49,31 +49,36 @@ class EqualizerController extends Notifier<EqualizerState> {
   }
 
   Future<void> _loadFromPrefs() async {
-    final prefs = await SharedPreferences.getInstance();
-    final enabled = prefs.getBool(_kEnabledKey) ?? false;
-    final presetName = prefs.getString(_kPresetKey) ?? 'Flat';
-    final gainsStr = prefs.getStringList(_kBandGainsKey);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!ref.mounted) return;
+      final enabled = prefs.getBool(_kEnabledKey) ?? false;
+      final presetName = prefs.getString(_kPresetKey) ?? 'Flat';
+      final gainsStr = prefs.getStringList(_kBandGainsKey);
 
-    List<double> gains = presets[presetName] ?? [0.0, 0.0, 0.0, 0.0, 0.0];
-    if (gainsStr != null && gainsStr.length == 5) {
-      gains = gainsStr.map((s) => double.tryParse(s) ?? 0.0).toList();
-    }
+      List<double> gains = presets[presetName] ?? [0.0, 0.0, 0.0, 0.0, 0.0];
+      if (gainsStr != null && gainsStr.length == 5) {
+        gains = gainsStr.map((s) => double.tryParse(s) ?? 0.0).toList();
+      }
 
-    state = EqualizerState(
-      enabled: enabled,
-      presetName: presetName,
-      bandGains: gains,
-    );
+      state = EqualizerState(
+        enabled: enabled,
+        presetName: presetName,
+        bandGains: gains,
+      );
+    } catch (_) {}
   }
 
   Future<void> _saveToPrefs() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_kEnabledKey, state.enabled);
-    await prefs.setString(_kPresetKey, state.presetName);
-    await prefs.setStringList(
-      _kBandGainsKey,
-      state.bandGains.map((g) => g.toStringAsFixed(1)).toList(),
-    );
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_kEnabledKey, state.enabled);
+      await prefs.setString(_kPresetKey, state.presetName);
+      await prefs.setStringList(
+        _kBandGainsKey,
+        state.bandGains.map((g) => g.toStringAsFixed(1)).toList(),
+      );
+    } catch (_) {}
   }
 
   void setEnabled(bool enabled) {

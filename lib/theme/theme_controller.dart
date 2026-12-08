@@ -17,6 +17,7 @@ class ThemeController extends Notifier<SoneaThemeTokens> {
   static const _kStartupTabKey = 'theme_startup_tab';
   static const _kProgressStyleKey = 'theme_progress_style';
   static const _kAlphabetScrollerKey = 'theme_alphabet_scroller';
+  static const _kReduceMotionKey = 'theme_reduce_motion';
 
   SharedPreferences? _prefs;
   bool _hasCustomCornerRadius = false;
@@ -84,6 +85,7 @@ class ThemeController extends Notifier<SoneaThemeTokens> {
     final customStyleIdx =
         prefs.getInt(_kProgressStyleKey) ?? ProgressBarStyle.thinLine.index;
     final customScroller = prefs.getBool(_kAlphabetScrollerKey) ?? true;
+    final customReduceMotion = prefs.getBool(_kReduceMotionKey) ?? false;
 
     state = basePack.copyWith(
       themeMode: mode,
@@ -96,6 +98,7 @@ class ThemeController extends Notifier<SoneaThemeTokens> {
       progressBarStyle: ProgressBarStyle.values[
           customStyleIdx.clamp(0, ProgressBarStyle.values.length - 1)],
       showAlphabetScroller: customScroller,
+      reduceMotion: customReduceMotion,
     );
   }
 
@@ -114,6 +117,7 @@ class ThemeController extends Notifier<SoneaThemeTokens> {
       startupTab: state.startupTab,
       progressBarStyle: state.progressBarStyle,
       showAlphabetScroller: state.showAlphabetScroller,
+      reduceMotion: state.reduceMotion,
     );
 
     final prefs = await _ensurePrefs();
@@ -136,6 +140,7 @@ class ThemeController extends Notifier<SoneaThemeTokens> {
       startupTab: state.startupTab,
       progressBarStyle: state.progressBarStyle,
       showAlphabetScroller: state.showAlphabetScroller,
+      reduceMotion: state.reduceMotion,
     );
 
     final prefs = await _ensurePrefs();
@@ -200,6 +205,12 @@ class ThemeController extends Notifier<SoneaThemeTokens> {
     await prefs.setBool(_kAlphabetScrollerKey, show);
   }
 
+  Future<void> setReduceMotion(bool enabled) async {
+    state = state.copyWith(reduceMotion: enabled);
+    final prefs = await _ensurePrefs();
+    await prefs.setBool(_kReduceMotionKey, enabled);
+  }
+
   /// Restores Sonea's recommended visual defaults cleanly without touching
   /// any library, playlist, favorite, or lyrics data.
   Future<void> resetToDefaults() async {
@@ -214,6 +225,7 @@ class ThemeController extends Notifier<SoneaThemeTokens> {
           compactListMode: false,
           showAlphabetScroller: true,
           startupTab: 1,
+          reduceMotion: false,
         );
 
     final prefs = await _ensurePrefs();
@@ -228,6 +240,7 @@ class ThemeController extends Notifier<SoneaThemeTokens> {
       prefs.remove(_kStartupTabKey),
       prefs.remove(_kProgressStyleKey),
       prefs.remove(_kAlphabetScrollerKey),
+      prefs.remove(_kReduceMotionKey),
     ]);
   }
 }

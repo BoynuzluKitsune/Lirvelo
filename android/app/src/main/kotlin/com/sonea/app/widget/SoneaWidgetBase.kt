@@ -7,7 +7,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
@@ -15,12 +17,15 @@ import android.view.View
 import android.widget.RemoteViews
 import com.sonea.app.MainActivity
 import com.sonea.app.R
+import io.flutter.embedding.engine.FlutterEngineCache
 
 abstract class SoneaWidgetBase : AppWidgetProvider() {
 
     abstract fun buildRemoteViews(
         context: Context,
-        snapshot: SoneaWidgetSnapshot
+        appWidgetId: Int,
+        snapshot: SoneaWidgetSnapshot,
+        sharedCoverBitmap: Bitmap? = null
     ): RemoteViews
 
     override fun onUpdate(
@@ -28,29 +33,45 @@ abstract class SoneaWidgetBase : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray
     ) {
+        val appCtx = context.applicationContext
         val snapshot = try {
-            SoneaWidgetStore.read(context)
+            SoneaWidgetStore.read(appCtx)
         } catch (e: Exception) {
             Log.e(TAG, "Snapshot read failed", e)
             SoneaWidgetStore.defaultSnapshot()
         }
+        val sharedCoverBitmap = SoneaWidgetUpdater.decodeCachedCover(
+            appCtx,
+            snapshot.coverPath,
+            SoneaWidgetUpdater.MAX_BITMAP_DIM_PX
+        )
         for (appWidgetId in appWidgetIds) {
             try {
-                val views = buildRemoteViews(context, snapshot)
+                val views = buildRemoteViews(appCtx, appWidgetId, snapshot, sharedCoverBitmap)
                 appWidgetManager.updateAppWidget(appWidgetId, views)
-            } catch (e: Exception) {
-                Log.e(TAG, "Widget render failed for #$appWidgetId (${this::class.java.simpleName})", e)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Widget render failed for #$appWidgetId (${this::class.java.simpleName})", t)
                 try {
-                    val fallback = RemoteViews(context.packageName, R.layout.sonea_widget_micro_pill)
+                    val fallback = RemoteViews(appCtx.packageName, R.layout.sonea_widget_micro_pill)
                     fallback.setTextViewText(R.id.sw_title, "Sonea")
                     fallback.setTextViewText(R.id.sw_artist, "Tap to open")
-                    attachOpenApp(context, fallback, R.id.sw_root, requestCode = 2999)
+                    attachFallbackOpenApp(appCtx, fallback, R.id.sw_root, appWidgetId)
                     appWidgetManager.updateAppWidget(appWidgetId, fallback)
-                } catch (fallbackErr: Exception) {
+                } catch (fallbackErr: Throwable) {
                     Log.e(TAG, "Fallback render failed for #$appWidgetId", fallbackErr)
                 }
             }
         }
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        SoneaWidgetUpdater.refreshSingleBlocking(context, this, appWidgetManager, appWidgetId)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -60,43 +81,41 @@ abstract class SoneaWidgetBase : AppWidgetProvider() {
 
         val payload = buildValidatedActionPayload(action, intent) ?: return
 
-        // 1. Live dispatch straight into AudioService's persistent FlutterEngine (zero BAL block).
+        // 1. Live dispatch straight into AudioService's persistent FlutterEngine.
         if (SoneaWidgetBridgePlugin.tryDispatchLive(payload)) {
             return
         }
 
-        // 2. Cold-process fallback: forward transport keys to AudioService MediaButtonReceiver.
-        val keyCode = when (action) {
-            ACTION_PLAY_PAUSE -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
-            ACTION_NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
-            ACTION_PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
-            else -> null
-        }
-        if (keyCode != null) {
+        // 2. Warm cached engine fallback: forward transport keys directly via MediaButtonReceiver.
+        val engineId = com.ryanheise.audioservice.AudioServicePlugin.getFlutterEngineId()
+        val hasWarmEngine = FlutterEngineCache.getInstance().get(engineId) != null
+        val keyCode = mediaKeyCodeForAction(action)
+        if (hasWarmEngine && keyCode != null) {
             sendMediaButtonKey(context, keyCode)
+            return
         }
+
+        // 3. Cold fallback: persist action for startup consumption.
+        SoneaWidgetStore.savePendingAction(context, payload)
+        SoneaWidgetBridgePlugin.queuePendingAction(payload)
     }
 
-    private fun sendMediaButtonKey(context: Context, keyCode: Int) {
-        val receiver = ComponentName(
-            context.packageName,
-            "com.ryanheise.audioservice.MediaButtonReceiver"
+    protected fun widgetRequestCode(appWidgetId: Int, actionOrdinal: Int): Int {
+        return appWidgetId * 31 + actionOrdinal
+    }
+
+    internal fun attachFallbackOpenApp(
+        context: Context,
+        views: RemoteViews,
+        viewId: Int,
+        appWidgetId: Int
+    ) {
+        attachOpenApp(
+            context = context,
+            views = views,
+            viewId = viewId,
+            requestCode = widgetRequestCode(appWidgetId, ORDINAL_FALLBACK_OPEN)
         )
-        val now = SystemClock.uptimeMillis()
-        for (evAction in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
-            val mediaIntent = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
-                component = receiver
-                putExtra(
-                    Intent.EXTRA_KEY_EVENT,
-                    KeyEvent(now, now, evAction, keyCode, 0)
-                )
-            }
-            try {
-                context.sendBroadcast(mediaIntent)
-            } catch (e: Exception) {
-                Log.e(TAG, "MediaButton broadcast failed for key=$keyCode", e)
-            }
-        }
     }
 
     protected fun attachOpenApp(
@@ -124,27 +143,12 @@ abstract class SoneaWidgetBase : AppWidgetProvider() {
         views.setOnClickPendingIntent(viewId, pi)
     }
 
-    protected fun attachTransportBroadcast(
-        context: Context,
-        views: RemoteViews,
-        viewId: Int,
-        action: String,
-        requestCode: Int
-    ) {
-        if (!isAllowedWidgetAction(action)) return
-        val intent = Intent(action).apply {
-            component = ComponentName(context, this@SoneaWidgetBase::class.java)
-        }
-        val pi = PendingIntent.getBroadcast(
-            context,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        views.setOnClickPendingIntent(viewId, pi)
-    }
-
-    protected fun attachActivityAction(
+    /**
+     * Routes every interactive widget control through translucent WidgetActionActivity
+     * so taps work identically whether AudioService is warm (<30ms MediaSession dispatch)
+     * or process-dead on Android 12-15 / Xiaomi HyperOS (foreground exemption).
+     */
+    protected fun attachWidgetAction(
         context: Context,
         views: RemoteViews,
         viewId: Int,
@@ -155,8 +159,10 @@ abstract class SoneaWidgetBase : AppWidgetProvider() {
     ) {
         if (!isAllowedWidgetAction(action)) return
         val intent = Intent(action).apply {
-            component = ComponentName(context, MainActivity::class.java)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            component = ComponentName(context, WidgetActionActivity::class.java)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
             putExtra(EXTRA_WIDGET_ACTION, action)
             if (queueIndex != null && queueIndex in 0..MAX_QUEUE_INDEX) {
                 putExtra(EXTRA_QUEUE_INDEX, queueIndex)
@@ -192,9 +198,9 @@ abstract class SoneaWidgetBase : AppWidgetProvider() {
 
     /**
      * Crash-safe playing wave equalizer animation:
+     * - Paused: Stops animation and forces static equalizer bars (`sonea_w_eq_static`).
      * - API 31+: Smooth hardware AnimatedVectorDrawable inside ProgressBar tinted with theme accent.
      * - API 26..30 (or fallback): Theme-tinted 4-frame ViewFlipper equalizer wave.
-     * - Paused: Calm static equalizer bars tinted with muted subtext color.
      */
     protected fun applyEqualizerIndicator(
         views: RemoteViews,
@@ -224,7 +230,7 @@ abstract class SoneaWidgetBase : AppWidgetProvider() {
                 views.setViewVisibility(R.id.sw_eq_avd, View.VISIBLE)
                 views.setViewVisibility(R.id.sw_eq_flipper, View.GONE)
                 return
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 Log.w(TAG, "AVD tint unavailable, falling back to ViewFlipper")
             }
         }
@@ -241,6 +247,17 @@ abstract class SoneaWidgetBase : AppWidgetProvider() {
     companion object {
         private const val TAG = "SoneaWidgetBase"
         private const val MAX_QUEUE_INDEX = 100_000
+
+        const val ORDINAL_OPEN_APP = 0
+        const val ORDINAL_PREV = 1
+        const val ORDINAL_PLAY_PAUSE = 2
+        const val ORDINAL_NEXT = 3
+        const val ORDINAL_SHUFFLE = 4
+        const val ORDINAL_QUICK_SHUFFLE = 5
+        const val ORDINAL_PLAY_AREA = 6
+        const val ORDINAL_FALLBACK_OPEN = 9
+        const val ORDINAL_QUEUE_BASE = 10
+        const val ORDINAL_PLAYLIST_BASE = 20
 
         const val EXTRA_WIDGET_ACTION = "sonea_widget_action"
         const val EXTRA_QUEUE_INDEX = "sonea_widget_queue_index"
@@ -268,6 +285,35 @@ abstract class SoneaWidgetBase : AppWidgetProvider() {
 
         fun isAllowedWidgetAction(action: String?): Boolean =
             action != null && action in ALLOWED_WIDGET_ACTIONS
+
+        fun mediaKeyCodeForAction(action: String?): Int? = when (action) {
+            ACTION_PLAY_PAUSE -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+            ACTION_NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
+            ACTION_PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            else -> null
+        }
+
+        fun sendMediaButtonKey(context: Context, keyCode: Int) {
+            val receiver = ComponentName(
+                context.packageName,
+                "com.ryanheise.audioservice.MediaButtonReceiver"
+            )
+            val now = SystemClock.uptimeMillis()
+            for (evAction in intArrayOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                val mediaIntent = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
+                    component = receiver
+                    putExtra(
+                        Intent.EXTRA_KEY_EVENT,
+                        KeyEvent(now, now, evAction, keyCode, 0)
+                    )
+                }
+                try {
+                    context.sendBroadcast(mediaIntent)
+                } catch (e: Exception) {
+                    Log.e(TAG, "MediaButton broadcast failed for key=$keyCode", e)
+                }
+            }
+        }
 
         fun buildValidatedActionPayload(action: String, intent: Intent): Map<String, Any>? {
             if (!isAllowedWidgetAction(action)) return null

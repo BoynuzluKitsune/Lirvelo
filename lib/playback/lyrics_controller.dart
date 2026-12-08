@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:sonea/core/app_logger.dart';
 import 'package:sonea/core/app_paths.dart';
@@ -79,13 +80,54 @@ final lyricsControllerProvider =
     NotifierProvider<LyricsController, LyricsState>(LyricsController.new);
 
 class LyricsController extends Notifier<LyricsState> {
+  static const Duration kNetworkFetchDebounce = Duration(milliseconds: 1500);
+
   String? _dbPath;
   StreamSubscription? _bulkSub;
+  Timer? _networkDebounceTimer;
+  int _loadRequestId = 0;
   bool _disposed = false;
 
-  Future<void> _ensureDb() async {
-    if (_dbPath != null) return;
+  @protected
+  Duration get networkDebounceDuration => kNetworkFetchDebounce;
+
+  @protected
+  Future<String?> resolveDbPath() async {
+    if (_dbPath != null) return _dbPath;
     _dbPath = await AppPaths.databasePath();
+    return _dbPath;
+  }
+
+  @protected
+  Future<rust_lyrics.LyricsResult?> fetchLyricsFromBackend({
+    required String dbPath,
+    required int trackId,
+    required bool allowNetwork,
+    required bool forceRefresh,
+  }) {
+    return rust_lyrics.getLyrics(
+      dbPath: dbPath,
+      trackId: trackId,
+      allowNetwork: allowNetwork,
+      forceRefresh: forceRefresh,
+    );
+  }
+
+  @protected
+  Future<void> markTrackInstrumentalInBackend({
+    required String dbPath,
+    required int trackId,
+  }) {
+    return rust_lyrics.markTrackInstrumental(dbPath: dbPath, trackId: trackId);
+  }
+
+  @protected
+  Future<void> cancelBulkDownloadInBackend() {
+    return rust_lyrics.cancelBulkLyricsDownload();
+  }
+
+  Future<void> _ensureDb() async {
+    _dbPath ??= await resolveDbPath();
   }
 
   @override
@@ -93,11 +135,13 @@ class LyricsController extends Notifier<LyricsState> {
     _disposed = false;
     ref.onDispose(() {
       _disposed = true;
+      _cancelPendingNetworkDebounce();
       _bulkSub?.cancel();
     });
     final initialTranslit = ref.read(appSettingsProvider).japaneseTransliteration;
     _initListener();
     Future.microtask(() {
+      if (_disposed) return;
       final currentTrackId =
           ref.read(playbackControllerProvider).value?.currentTrack?.id;
       if (currentTrackId != null) {
@@ -131,15 +175,119 @@ class LyricsController extends Notifier<LyricsState> {
     );
   }
 
+  void _cancelPendingNetworkDebounce() {
+    _loadRequestId++;
+    _networkDebounceTimer?.cancel();
+    _networkDebounceTimer = null;
+  }
+
   Future<void> loadLyrics(
     int trackId, {
     bool? allowNetwork,
     bool forceRefresh = false,
   }) async {
+    _cancelPendingNetworkDebounce();
+    final reqId = _loadRequestId;
+
     await _ensureDb();
-    if (_disposed) return;
+    if (_disposed || _dbPath == null || reqId != _loadRequestId) return;
+
     final effectiveAllowNetwork =
         allowNetwork ?? ref.read(appSettingsProvider).autoFetchLyrics;
+
+    // Immediate online fetch ONLY when explicitly force-refreshing;
+    // normal track switches always resolve local cache/sidecar/embedded at 0ms
+    // first, and debounce any online lookup by 1.5s to prevent bandwidth waste
+    // during rapid skipping.
+    if (forceRefresh) {
+      state = state.copyWith(
+        trackId: trackId,
+        isLoading: true,
+        clearError: true,
+      );
+      try {
+        final res = await fetchLyricsFromBackend(
+          dbPath: _dbPath!,
+          trackId: trackId,
+          allowNetwork: effectiveAllowNetwork,
+          forceRefresh: true,
+        );
+        if (!_disposed && reqId == _loadRequestId && state.trackId == trackId) {
+          state = state.copyWith(
+            lyrics: res,
+            clearLyrics: res == null,
+            isLoading: false,
+          );
+        }
+      } catch (e, st) {
+        appLog('LyricsController', 'Error loading lyrics for track #$trackId', e, st);
+        if (!_disposed && reqId == _loadRequestId && state.trackId == trackId) {
+          state = state.copyWith(
+            isLoading: false,
+            error: e.toString(),
+          );
+        }
+      }
+      return;
+    }
+
+    state = state.copyWith(
+      trackId: trackId,
+      isLoading: true,
+      clearLyrics: state.trackId != trackId,
+      clearError: true,
+    );
+
+    try {
+      // Phase 1 (0ms): Local SQLite cache, sidecar .lrc/.txt, embedded tags, or 0ms heuristic.
+      final localRes = await fetchLyricsFromBackend(
+        dbPath: _dbPath!,
+        trackId: trackId,
+        allowNetwork: false,
+        forceRefresh: false,
+      );
+      if (_disposed || reqId != _loadRequestId || state.trackId != trackId) {
+        return;
+      }
+
+      if (localRes != null || !effectiveAllowNetwork) {
+        state = state.copyWith(
+          lyrics: localRes,
+          clearLyrics: localRes == null,
+          isLoading: false,
+        );
+        return;
+      }
+
+      // Phase 2 (1.5s debounce): Wait on the active track before triggering online providers.
+      state = state.copyWith(
+        clearLyrics: true,
+        isLoading: false,
+      );
+      _networkDebounceTimer?.cancel();
+      _networkDebounceTimer = Timer(networkDebounceDuration, () {
+        unawaited(_runDebouncedNetworkFetch(trackId, reqId));
+      });
+    } catch (e, st) {
+      appLog('LyricsController', 'Error loading local lyrics for track #$trackId', e, st);
+      if (!_disposed && reqId == _loadRequestId && state.trackId == trackId) {
+        state = state.copyWith(
+          isLoading: false,
+          error: e.toString(),
+        );
+      }
+    }
+  }
+
+  Future<void> _runDebouncedNetworkFetch(int trackId, int reqId) async {
+    if (_disposed ||
+        reqId != _loadRequestId ||
+        state.trackId != trackId ||
+        _dbPath == null) {
+      return;
+    }
+    if (!ref.read(appSettingsProvider).autoFetchLyrics) return;
+
     state = state.copyWith(
       trackId: trackId,
       isLoading: true,
@@ -147,13 +295,13 @@ class LyricsController extends Notifier<LyricsState> {
     );
 
     try {
-      final res = await rust_lyrics.getLyrics(
+      final res = await fetchLyricsFromBackend(
         dbPath: _dbPath!,
         trackId: trackId,
-        allowNetwork: effectiveAllowNetwork,
-        forceRefresh: forceRefresh,
+        allowNetwork: true,
+        forceRefresh: false,
       );
-      if (!_disposed && state.trackId == trackId) {
+      if (!_disposed && reqId == _loadRequestId && state.trackId == trackId) {
         state = state.copyWith(
           lyrics: res,
           clearLyrics: res == null,
@@ -161,8 +309,13 @@ class LyricsController extends Notifier<LyricsState> {
         );
       }
     } catch (e, st) {
-      appLog('LyricsController', 'Error loading lyrics for track #$trackId', e, st);
-      if (!_disposed && state.trackId == trackId) {
+      appLog(
+        'LyricsController',
+        'Error auto-fetching online lyrics for track #$trackId',
+        e,
+        st,
+      );
+      if (!_disposed && reqId == _loadRequestId && state.trackId == trackId) {
         state = state.copyWith(
           isLoading: false,
           error: e.toString(),
@@ -172,10 +325,14 @@ class LyricsController extends Notifier<LyricsState> {
   }
 
   Future<void> refreshLyrics() async {
+    _cancelPendingNetworkDebounce();
+    final reqId = _loadRequestId;
+
     final currentTrackId = state.trackId ??
         ref.read(playbackControllerProvider).value?.currentTrack?.id.toInt();
     if (currentTrackId == null) return;
     await _ensureDb();
+    if (_disposed || _dbPath == null || reqId != _loadRequestId) return;
     state = state.copyWith(
       trackId: currentTrackId,
       isLoading: true,
@@ -186,7 +343,9 @@ class LyricsController extends Notifier<LyricsState> {
         dbPath: _dbPath!,
         trackId: currentTrackId,
       );
-      if (!_disposed && state.trackId == currentTrackId) {
+      if (!_disposed &&
+          reqId == _loadRequestId &&
+          state.trackId == currentTrackId) {
         state = state.copyWith(
           lyrics: res,
           clearLyrics: res == null,
@@ -195,12 +354,44 @@ class LyricsController extends Notifier<LyricsState> {
       }
     } catch (e, st) {
       appLog('LyricsController', 'refetchTrackLyrics failed for #$currentTrackId', e, st);
-      if (!_disposed && state.trackId == currentTrackId) {
+      if (!_disposed &&
+          reqId == _loadRequestId &&
+          state.trackId == currentTrackId) {
         state = state.copyWith(
           isLoading: false,
           error: e.toString(),
         );
       }
+    }
+    unawaited(refreshCoverage());
+  }
+
+  /// Permanently marks [trackId] as instrumental (`source = 'manual_instrumental'`)
+  /// so future playback never wastes bandwidth searching for lyrics.
+  Future<void> markTrackInstrumental(int trackId) async {
+    _cancelPendingNetworkDebounce();
+    final reqId = _loadRequestId;
+
+    await _ensureDb();
+    if (_disposed || _dbPath == null || reqId != _loadRequestId) return;
+    await markTrackInstrumentalInBackend(dbPath: _dbPath!, trackId: trackId);
+    if (_disposed || reqId != _loadRequestId) return;
+
+    final updated = rust_lyrics.LyricsResult(
+      trackId: trackId,
+      lines: const [],
+      plainText: null,
+      isSynced: false,
+      isInstrumental: true,
+      source: 'manual_instrumental',
+    );
+    if (state.trackId == null || state.trackId == trackId) {
+      state = state.copyWith(
+        trackId: trackId,
+        lyrics: updated,
+        isLoading: false,
+        clearError: true,
+      );
     }
     unawaited(refreshCoverage());
   }
@@ -227,6 +418,8 @@ class LyricsController extends Notifier<LyricsState> {
     String? plainLyrics,
     required String source,
   }) async {
+    _cancelPendingNetworkDebounce();
+
     await _ensureDb();
     if (_dbPath == null) return;
     await rust_lyrics.saveCustomLyrics(
@@ -318,13 +511,15 @@ class LyricsController extends Notifier<LyricsState> {
   }
 
   Future<void> cancelBulkDownload() async {
-    await rust_lyrics.cancelBulkDownload();
+    await cancelBulkDownloadInBackend();
     _bulkSub?.cancel();
     state = state.copyWith(isBulkDownloading: false);
     refreshCoverage();
   }
 
   Future<void> clearAll() async {
+    _cancelPendingNetworkDebounce();
+
     await _ensureDb();
     if (_dbPath == null) return;
     await rust_lyrics.clearAllLyrics(dbPath: _dbPath!);
@@ -334,8 +529,8 @@ class LyricsController extends Notifier<LyricsState> {
     }
   }
 
-  /// Clears auto-fetched cached lyrics while preserving manually saved/custom lyrics.
-  /// Returns the number of cleared entries.
+  /// Clears auto-fetched cached lyrics while preserving manually saved/custom lyrics
+  /// and manually marked instrumental tracks. Returns the number of cleared entries.
   Future<int> clearAutoCache() async {
     await _ensureDb();
     if (_dbPath == null) return 0;

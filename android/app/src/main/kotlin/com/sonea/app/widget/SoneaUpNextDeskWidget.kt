@@ -1,6 +1,7 @@
 package com.sonea.app.widget
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.view.View
 import android.widget.RemoteViews
 import com.sonea.app.R
@@ -9,7 +10,9 @@ class SoneaUpNextDeskWidget : SoneaWidgetBase() {
 
     override fun buildRemoteViews(
         context: Context,
-        snapshot: SoneaWidgetSnapshot
+        appWidgetId: Int,
+        snapshot: SoneaWidgetSnapshot,
+        sharedCoverBitmap: Bitmap?
     ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.sonea_widget_up_next_desk)
 
@@ -26,11 +29,12 @@ class SoneaUpNextDeskWidget : SoneaWidgetBase() {
         applyEqualizerIndicator(views, snapshot)
 
         SoneaWidgetUpdater.bindCoverOrPlaceholder(
-            context,
-            views,
-            R.id.sw_cover,
-            snapshot.coverPath,
-            maxDimPx = 160
+            context = context,
+            views = views,
+            viewId = R.id.sw_cover,
+            coverPath = snapshot.coverPath,
+            maxDimPx = 160,
+            predecodedBitmap = sharedCoverBitmap
         )
         views.setInt(R.id.sw_btn_prev, "setColorFilter", snapshot.textColor)
         applyPlayPauseIcon(views, R.id.sw_btn_play_bg, R.id.sw_btn_play, snapshot)
@@ -60,12 +64,12 @@ class SoneaUpNextDeskWidget : SoneaWidgetBase() {
                     views.setTextColor(titleIds[i], snapshot.textColor)
                     views.setTextViewText(artistIds[i], item.artist)
                     views.setTextColor(artistIds[i], snapshot.subtextColor)
-                    attachActivityAction(
+                    attachWidgetAction(
                         context = context,
                         views = views,
                         viewId = rowIds[i],
                         action = ACTION_JUMP_QUEUE,
-                        requestCode = 2410 + i,
+                        requestCode = widgetRequestCode(appWidgetId, ORDINAL_QUEUE_BASE + i),
                         queueIndex = item.queueIndex
                     )
                 } else {
@@ -74,11 +78,40 @@ class SoneaUpNextDeskWidget : SoneaWidgetBase() {
             }
         }
 
-        attachOpenApp(context, views, R.id.sw_root, requestCode = 2400)
-        attachTransportBroadcast(context, views, R.id.sw_btn_prev, ACTION_PREVIOUS, requestCode = 2401)
-        attachTransportBroadcast(context, views, R.id.sw_btn_play, ACTION_PLAY_PAUSE, requestCode = 2402)
-        attachTransportBroadcast(context, views, R.id.sw_btn_next, ACTION_NEXT, requestCode = 2403)
-        attachActivityAction(context, views, R.id.sw_btn_shuffle, ACTION_TOGGLE_SHUFFLE, requestCode = 2404)
+        attachOpenApp(
+            context,
+            views,
+            R.id.sw_root,
+            requestCode = widgetRequestCode(appWidgetId, ORDINAL_OPEN_APP)
+        )
+        attachWidgetAction(
+            context,
+            views,
+            R.id.sw_btn_prev,
+            ACTION_PREVIOUS,
+            requestCode = widgetRequestCode(appWidgetId, ORDINAL_PREV)
+        )
+        attachWidgetAction(
+            context,
+            views,
+            R.id.sw_btn_play,
+            ACTION_PLAY_PAUSE,
+            requestCode = widgetRequestCode(appWidgetId, ORDINAL_PLAY_PAUSE)
+        )
+        attachWidgetAction(
+            context,
+            views,
+            R.id.sw_btn_next,
+            ACTION_NEXT,
+            requestCode = widgetRequestCode(appWidgetId, ORDINAL_NEXT)
+        )
+        attachWidgetAction(
+            context,
+            views,
+            R.id.sw_btn_shuffle,
+            ACTION_TOGGLE_SHUFFLE,
+            requestCode = widgetRequestCode(appWidgetId, ORDINAL_SHUFFLE)
+        )
 
         return views
     }
