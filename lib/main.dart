@@ -6,12 +6,14 @@ import 'package:sonea/core/app_logger.dart';
 import 'package:sonea/playback/playback_controller.dart';
 import 'package:sonea/settings/app_settings_controller.dart';
 import 'package:sonea/src/rust/frb_generated.dart';
+import 'package:sonea/theme/sonea_theme_tokens.dart';
 import 'package:sonea/theme/theme_controller.dart';
 import 'package:sonea/ui/navigation/main_navigation_shell.dart';
 import 'package:sonea/ui/onboarding/onboarding_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  configureSoneaOfflineFonts();
 
   // Gracefully catch offline Google Fonts download failures so the app never
   // crashes without internet and seamlessly falls back to bundled local fonts.

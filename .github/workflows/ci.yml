@@ -60,3 +60,46 @@ jobs:
 
       - name: Run Flutter tests
         run: flutter test --no-pub
+
+  android-build:
+    name: Android ARM64 Release Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK 28.2.13676358 & Platform 36
+        run: sdkmanager --install "ndk;28.2.13676358" "platforms;android-36" "build-tools;35.0.0"
+
+      - name: Setup Rust toolchain (aarch64-linux-android)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install Dart dependencies
+        run: flutter pub get
+
+      - name: Build ARM64 Release APK
+        env:
+          CARGO_HTTP_MULTIPLEXING: "false"
+        run: flutter build apk --release --target-platform android-arm64

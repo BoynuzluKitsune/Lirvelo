@@ -1,0 +1,6 @@
+Sonea v1.2.1:
+- Kesintisiz parça geçişlerinde mini oynatıcı, kütüphane vurgusu, bildirim ve widget'ların eski şarkıda/kapakta takılı kalması giderildi
+- Çoklu depolama (SD kart) taraması eklendi ve takılı olmayan SD kartlardaki parçaların tarama sırasında silinmesi engellendi
+- Sıra boşaltıldığında kayıtlı oturum temizlenir ve eksik dosyalar otomatik devam sırasına eklenmez
+- Çevrimiçi söz arama varsayılan olarak kapalı (tamamen isteğe bağlı) yapıldı, açılışta font isteği kaldırıldı ve ön doldurmalı hata raporu eklendi
+- Yedek geri yükleme ve çok satırlı XSPF çalma listesi içe aktarma iyileştirildi

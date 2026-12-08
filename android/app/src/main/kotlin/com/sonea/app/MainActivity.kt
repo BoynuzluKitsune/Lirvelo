@@ -61,6 +61,21 @@ class MainActivity : AudioServiceActivity() {
                     )
                     result.success(null)
                 }
+                "getDeviceDiagnostics" -> {
+                    val manufacturer = Build.MANUFACTURER?.trim().orEmpty()
+                    val model = Build.MODEL?.trim().orEmpty()
+                    val deviceModel = if (model.startsWith(manufacturer, ignoreCase = true)) {
+                        model
+                    } else {
+                        "$manufacturer $model".trim()
+                    }
+                    result.success(
+                        mapOf(
+                            "androidVersion" to "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+                            "deviceModel" to deviceModel
+                        )
+                    )
+                }
                 "openExternalUrl" -> {
                     val rawUrl = call.argument<String>("url")
                     if (!isAllowedExternalUrl(rawUrl)) {
@@ -137,7 +152,8 @@ class MainActivity : AudioServiceActivity() {
      * and optional developer support links.
      */
     private fun isAllowedExternalUrl(rawUrl: String?): Boolean {
-        if (rawUrl.isNullOrBlank()) return false
+        if (rawUrl.isNullOrBlank() || rawUrl.length > 4096) return false
+        if (rawUrl.any { it == '\u0000' || it == '\r' || it == '\n' }) return false
         val uri = try {
             Uri.parse(rawUrl)
         } catch (_: Exception) {
@@ -146,7 +162,7 @@ class MainActivity : AudioServiceActivity() {
         val scheme = uri.scheme?.lowercase() ?: return false
         val host = uri.host?.lowercase() ?: return false
         val path = uri.path ?: return false
-        if (scheme != "https" || !uri.userInfo.isNullOrEmpty()) return false
+        if (scheme != "https" || !uri.userInfo.isNullOrEmpty() || path.contains("..")) return false
         return when (host) {
             "github.com" ->
                 path == "/BoynuzluKitsune/Sonea" ||
@@ -351,26 +367,44 @@ class MainActivity : AudioServiceActivity() {
         val seenPaths = LinkedHashSet<String>()
         val files = mutableListOf<Map<String, Any>>()
 
-        val uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        val volumeUris = LinkedHashSet<Uri>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                for (volumeName in MediaStore.getExternalVolumeNames(this)) {
+                    volumeUris += MediaStore.Audio.Media.getContentUri(volumeName)
+                }
+            } catch (_: Exception) {
+                // Fall back to EXTERNAL_CONTENT_URI below if volume enumeration fails.
+            }
+        }
+        volumeUris += MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+
         @Suppress("DEPRECATION")
         val dataCol = MediaStore.Audio.Media.DATA
         val projection = arrayOf(dataCol, MediaStore.Audio.Media.DATE_MODIFIED)
         val selection = "COALESCE(${MediaStore.Audio.Media.IS_RINGTONE}, 0) = 0 AND COALESCE(${MediaStore.Audio.Media.IS_ALARM}, 0) = 0 AND COALESCE(${MediaStore.Audio.Media.IS_NOTIFICATION}, 0) = 0"
-        val cursor: Cursor? = try {
-            contentResolver.query(uri, projection, selection, null, "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC")
-        } catch (_: Exception) {
-            contentResolver.query(uri, projection, null, null, null)
-        }
 
-        cursor?.use {
-            val pathColumn = it.getColumnIndex(dataCol)
-            val modifiedColumn = it.getColumnIndex(MediaStore.Audio.Media.DATE_MODIFIED)
-            if (pathColumn >= 0) {
-                while (it.moveToNext()) {
-                    val path = it.getString(pathColumn)?.takeIf(String::isNotBlank) ?: continue
-                    val mod = if (modifiedColumn >= 0) it.getLong(modifiedColumn) else 0L
-                    if (seenPaths.add(path)) {
-                        files += mapOf("path" to path, "fileModified" to mod)
+        for (uri in volumeUris) {
+            val cursor: Cursor? = try {
+                contentResolver.query(uri, projection, selection, null, "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC")
+            } catch (_: Exception) {
+                try {
+                    contentResolver.query(uri, projection, null, null, null)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+
+            cursor?.use {
+                val pathColumn = it.getColumnIndex(dataCol)
+                val modifiedColumn = it.getColumnIndex(MediaStore.Audio.Media.DATE_MODIFIED)
+                if (pathColumn >= 0) {
+                    while (it.moveToNext()) {
+                        val path = it.getString(pathColumn)?.takeIf(String::isNotBlank) ?: continue
+                        val mod = if (modifiedColumn >= 0) it.getLong(modifiedColumn) else 0L
+                        if (seenPaths.add(path)) {
+                            files += mapOf("path" to path, "fileModified" to mod)
+                        }
                     }
                 }
             }

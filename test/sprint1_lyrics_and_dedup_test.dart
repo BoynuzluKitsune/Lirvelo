@@ -8,6 +8,7 @@ import 'package:sonea/library/library_filter_controller.dart';
 import 'package:sonea/playback/lyrics_controller.dart';
 import 'package:sonea/playback/playback_backend.dart';
 import 'package:sonea/playback/playback_controller.dart';
+import 'package:sonea/settings/app_settings_controller.dart';
 import 'package:sonea/src/rust/api/library.dart' as rust;
 import 'package:sonea/src/rust/api/lyrics.dart' as rust_lyrics;
 import 'package:sonea/theme/sonea_theme_tokens.dart';
@@ -178,6 +179,9 @@ void main() {
         final container = ProviderScope.containerOf(
           tester.element(find.byType(SizedBox)),
         );
+        await container
+            .read(appSettingsProvider.notifier)
+            .setAutoFetchLyrics(true);
         final notifier = container.read(lyricsControllerProvider.notifier);
 
         // Rapidly skip tracks 1 -> 2 -> 3 within 800ms total

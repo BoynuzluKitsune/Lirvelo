@@ -12,6 +12,7 @@ void main() {
 
     final c1 = ProviderContainer();
     final ctrl1 = c1.read(appSettingsProvider.notifier);
+    expect(c1.read(appSettingsProvider).autoFetchLyrics, isFalse);
     await ctrl1.setListDensity(ListDensity.comfortable);
     await ctrl1.setTextScale(AppTextScale.large);
     await ctrl1.setCoverCornerStyle(CoverCornerStyle.rounded);
@@ -22,7 +23,7 @@ void main() {
     await ctrl1.setPlaybackSpeed(1.5);
     await ctrl1.setGaplessPlayback(false);
     await ctrl1.setAutoScanOnStartup(false);
-    await ctrl1.setAutoFetchLyrics(false);
+    await ctrl1.setAutoFetchLyrics(true);
     await ctrl1.setLyricsFontSize(LyricsFontSize.large);
     await ctrl1.setLyricsAlignment(LyricsAlignment.left);
     await ctrl1.setLyricsAutoScroll(false);
@@ -48,7 +49,7 @@ void main() {
     expect(loaded.playbackSpeed, 1.5);
     expect(loaded.gaplessPlayback, isFalse);
     expect(loaded.autoScanOnStartup, isFalse);
-    expect(loaded.autoFetchLyrics, isFalse);
+    expect(loaded.autoFetchLyrics, isTrue);
     expect(loaded.lyricsFontSize, LyricsFontSize.large);
     expect(loaded.lyricsAlignment, LyricsAlignment.left);
     expect(loaded.lyricsAutoScroll, isFalse);
@@ -60,7 +61,7 @@ void main() {
     await c2.read(appSettingsProvider.notifier).resetToDefaults();
     final reset = c2.read(appSettingsProvider);
     expect(reset.gaplessPlayback, isTrue);
-    expect(reset.autoFetchLyrics, isTrue);
+    expect(reset.autoFetchLyrics, isFalse);
     expect(reset.japaneseTransliteration, isTrue);
     expect(reset.autoContinue, isTrue);
     expect(reset.repeatMode, RepeatMode.off);

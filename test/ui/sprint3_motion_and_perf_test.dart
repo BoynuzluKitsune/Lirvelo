@@ -409,6 +409,12 @@ void main() {
         tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
           channel,
           (call) async {
+            if (call.method == 'getDeviceDiagnostics') {
+              return <String, String>{
+                'androidVersion': 'Android 15 (API 35)',
+                'deviceModel': 'Pixel 8',
+              };
+            }
             calls.add(call);
             return true;
           },
@@ -458,7 +464,13 @@ void main() {
 
         expect(calls.length, 4);
         expect(calls[0].method, 'openExternalUrl');
-        expect(calls[0].arguments, {'url': kSoneaGithubIssuesUrl});
+        final issueArgs = Map<Object?, Object?>.from(calls[0].arguments as Map);
+        final issueUrl = issueArgs['url'] as String;
+        expect(issueUrl, startsWith('$kSoneaGithubNewBugBaseUrl?'));
+        expect(issueUrl, contains('template=bug_report.md'));
+        final body = Uri.parse(issueUrl).queryParameters['body']!;
+        expect(body, contains(kSoneaVersionFull));
+        expect(body, contains('Android 15 (API 35)'));
         expect(calls[1].method, 'openExternalUrl');
         expect(calls[1].arguments, {'url': kSoneaGithubRepoUrl});
         expect(calls[2].method, 'openExternalUrl');

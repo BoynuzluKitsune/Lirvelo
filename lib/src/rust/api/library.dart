@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `cache_cover_dedup`, `escape_like_pattern`, `find_sidecar_cover_bytes`, `get_connection`, `get_migrated`, `get_pool`, `has_duplicate_copy_marker`, `index_file`, `is_audio`, `is_better_duplicate_copy`, `is_lossless_track`, `is_unknown_artist_for_dedup`, `list_group`, `map_track`, `migrate`, `normalize_dedup_key`, `now`, `parse_audio_metadata`, `parse_year_str`, `preload_cover_cache`, `remove_missing_tracks`, `run_incremental_scan`, `validate_safe_file_path`
+// These functions are ignored because they are not marked as `pub`: `cache_cover_dedup`, `escape_like_pattern`, `find_sidecar_cover_bytes`, `get_connection`, `get_migrated`, `get_pool`, `has_duplicate_copy_marker`, `index_file`, `is_audio`, `is_better_duplicate_copy`, `is_lossless_track`, `is_unknown_artist_for_dedup`, `list_group`, `map_track`, `migrate`, `normalize_dedup_key`, `now`, `parse_audio_metadata`, `parse_year_str`, `preload_cover_cache`, `removable_storage_volume_root`, `remove_missing_tracks_with_mount_check`, `remove_missing_tracks`, `run_incremental_scan`, `validate_safe_file_path`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `IncrementalScanStats`, `ParsedTrack`, `PooledConn`, `ScanProgress`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `deref_mut`, `deref`, `drop`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 // These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `default`
@@ -82,6 +82,9 @@ Future<void> savePlaybackState({
 
 Future<SavedPlaybackState?> loadPlaybackState({required String dbPath}) =>
     RustLib.instance.api.crateApiLibraryLoadPlaybackState(dbPath: dbPath);
+
+Future<void> clearPlaybackState({required String dbPath}) =>
+    RustLib.instance.api.crateApiLibraryClearPlaybackState(dbPath: dbPath);
 
 Future<List<Track>> getTracksByIds({
   required String dbPath,

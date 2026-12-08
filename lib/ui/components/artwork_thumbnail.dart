@@ -79,10 +79,13 @@ class ArtworkThumbnail extends StatelessWidget {
                   cacheHeight: decodeDim,
                   filterQuality: FilterQuality.low,
                   fit: BoxFit.cover,
-                  gaplessPlayback: true,
+                  gaplessPlayback: false,
                   errorBuilder: (_, _, _) => fallback,
                 )
-              : fallback,
+              : KeyedSubtree(
+                  key: ValueKey('art_fallback_${trimmedPath ?? 'none'}_$cacheRevision'),
+                  child: fallback,
+                ),
         ),
       ),
     );

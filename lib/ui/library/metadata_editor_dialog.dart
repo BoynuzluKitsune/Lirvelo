@@ -107,7 +107,11 @@ class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
       appLog('MetadataEditorDialog', 'applyTrackMetadata failed: $e\n$st');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
+          SnackBar(
+            content: Text(
+              ref.read(stringsProvider).errorMessageLabel(e),
+            ),
+          ),
         );
       }
     }
@@ -157,7 +161,41 @@ class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
                   labelStyle: TextStyle(color: tokens.subtextColor),
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
+
+              Container(
+                key: const Key('metadata_local_only_notice'),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: tokens.elevatedSurfaceColor.withValues(alpha: 0.7),
+                  borderRadius: BorderRadius.circular(tokens.radiusSm),
+                  border: Border.all(
+                    color: tokens.borderColor.withValues(alpha: 0.65),
+                  ),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.info_outline_rounded,
+                      size: 15,
+                      color: tokens.subtextColor,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        strings.metadataLocalOnlyNotice,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          height: 1.35,
+                          color: tokens.subtextColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
 
               // Search Online Button
               OutlinedButton.icon(

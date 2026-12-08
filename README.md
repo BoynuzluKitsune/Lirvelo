@@ -41,7 +41,7 @@ A local music player for Android, built with Flutter and Rust.
 
 Sonea is built for people who still keep their music locally on their phone. Scanning, SQLite indexing, tag reading, cover caching, lyrics matching, and offline Romaji transliteration run in Rust; the interface runs in Flutter; playback and widgets run natively on Android.
 
-There are no ads, no accounts, and no telemetry. Network access is only used when you opt into online lyrics lookup (HTTPS-only, can be turned off in Settings).
+There are no ads, no accounts, and no telemetry. Network access is used only for opt-in online lyrics lookup (disabled by default, HTTPS-only) and manual MusicBrainz / Cover Art Archive metadata search.
 
 ## Install
 
@@ -85,7 +85,7 @@ Sonea ships with 10 dual-mode (`System | Light | Dark`) color palettes adapted f
 <details>
 <summary><strong>Build from source</strong></summary>
 
-Requires Flutter (`>= 3.29`), Rust (`stable` + `aarch64-linux-android`), Android SDK (`compileSdk 36`, `minSdk 26`), and NDK `28.2.13676358`.
+Requires Flutter (`>= 3.50`, Dart `^3.14.0`), Rust (`stable` + `aarch64-linux-android`), Android SDK (`compileSdk 36`, `minSdk 26`), and NDK `28.2.13676358`.
 
 ```bash
 flutter pub get

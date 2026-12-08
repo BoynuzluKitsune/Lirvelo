@@ -1060,19 +1060,77 @@ pub fn scan_paths(
     Ok(stats.total)
 }
 
-fn remove_missing_tracks(conn: &Connection, seen: &[String]) -> Result<(), String> {
+fn removable_storage_volume_root(track_path: &str) -> Option<String> {
+    let rest = track_path.strip_prefix("/storage/")?;
+    let volume = rest.split('/').next()?;
+    if volume.is_empty()
+        || volume.eq_ignore_ascii_case("emulated")
+        || volume.eq_ignore_ascii_case("self")
+    {
+        return None;
+    }
+    Some(format!("/storage/{volume}"))
+}
+
+fn remove_missing_tracks_with_mount_check<F>(
+    conn: &Connection,
+    seen: &[String],
+    is_mount_present: F,
+) -> Result<(), String>
+where
+    F: Fn(&str) -> bool,
+{
     if seen.is_empty() {
         // Preserve existing library & favorites if MediaStore temporarily returns empty (e.g. unmounted SD).
         return Ok(());
     }
+    let seen_json = serde_json::to_string(seen).map_err(|e| e.to_string())?;
+    let missing: Vec<(i64, String)> = {
+        let mut stmt = conn
+            .prepare("SELECT id, path FROM tracks WHERE path NOT IN (SELECT value FROM json_each(?1))")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([&seen_json], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?
+    };
+
+    if missing.is_empty() {
+        return Ok(());
+    }
+
+    let mut mount_cache: HashMap<String, bool> = HashMap::new();
+    let mut ids_to_delete: Vec<i64> = Vec::with_capacity(missing.len());
+    for (id, path) in missing {
+        if let Some(root) = removable_storage_volume_root(&path) {
+            let mounted = *mount_cache
+                .entry(root.clone())
+                .or_insert_with(|| is_mount_present(&root));
+            if !mounted {
+                continue;
+            }
+        }
+        ids_to_delete.push(id);
+    }
+
+    if ids_to_delete.is_empty() {
+        return Ok(());
+    }
+
+    let ids_json = serde_json::to_string(&ids_to_delete).map_err(|e| e.to_string())?;
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     tx.execute(
-        "DELETE FROM tracks WHERE path NOT IN (SELECT value FROM json_each(?1))",
-        [serde_json::to_string(seen).map_err(|e| e.to_string())?],
+        "DELETE FROM tracks WHERE id IN (SELECT value FROM json_each(?1))",
+        [ids_json],
     )
     .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(())
+}
+
+fn remove_missing_tracks(conn: &Connection, seen: &[String]) -> Result<(), String> {
+    remove_missing_tracks_with_mount_check(conn, seen, |root| Path::new(root).is_dir())
 }
 
 fn is_audio(path: &Path) -> bool {
@@ -1434,6 +1492,13 @@ pub fn load_playback_state(db_path: String) -> Result<Option<SavedPlaybackState>
     } else {
         Ok(None)
     }
+}
+
+pub fn clear_playback_state(db_path: String) -> Result<(), String> {
+    let conn = get_connection(&db_path)?;
+    conn.execute("DELETE FROM playback_state WHERE id = 1", [])
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 pub fn get_tracks_by_ids(db_path: String, ids: Vec<i64>) -> Result<Vec<Track>, String> {
@@ -2630,6 +2695,81 @@ mod tests {
             .query_row(&format!("{TRACK_SELECT} WHERE t.id = 1"), [], map_track)
             .unwrap();
         assert_eq!(track.file_size, Some(424242));
+    }
+
+    #[test]
+    fn clear_playback_state_deletes_persisted_session_row() {
+        let dir = std::env::temp_dir().join(format!(
+            "sonea_clear_pb_{}",
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("test.sqlite3").to_string_lossy().to_string();
+        initialize_database(db.clone()).unwrap();
+
+        save_playback_state(db.clone(), vec![10, 20, 30], 1, 45_000).unwrap();
+        let loaded = load_playback_state(db.clone()).unwrap();
+        assert!(loaded.is_some());
+
+        clear_playback_state(db.clone()).unwrap();
+        assert!(load_playback_state(db).unwrap().is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remove_missing_tracks_preserves_unmounted_sd_volume_and_prunes_mounted_missing() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+
+        conn.execute(
+            "INSERT INTO tracks(id, path, title, file_modified, added_at, unreadable) VALUES
+             (1, '/storage/emulated/0/Music/keep.flac', 'Keep Internal', 1, 1, 0),
+             (2, '/storage/emulated/0/Music/deleted.flac', 'Deleted Internal', 1, 1, 0),
+             (3, '/storage/1234-5678/Music/sd_unmounted.flac', 'SD Unmounted', 1, 1, 0),
+             (4, '/storage/ABCD-EF01/Music/sd_mounted_deleted.flac', 'SD Mounted Deleted', 1, 1, 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO playlists(id, name, created_at, updated_at) VALUES (1, 'Roadtrip', 1, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO playlist_entries(playlist_id, position, track_id) VALUES (1, 0, 3), (1, 1, 4)",
+            [],
+        )
+        .unwrap();
+
+        let seen = vec!["/storage/emulated/0/Music/keep.flac".to_string()];
+        remove_missing_tracks_with_mount_check(&conn, &seen, |root| root == "/storage/ABCD-EF01")
+            .unwrap();
+
+        let remaining_ids: Vec<i64> = {
+            let mut stmt = conn
+                .prepare("SELECT id FROM tracks ORDER BY id ASC")
+                .unwrap();
+            stmt.query_map([], |r| r.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        assert_eq!(remaining_ids, vec![1, 3]);
+
+        let playlist_track_ids: Vec<i64> = {
+            let mut stmt = conn
+                .prepare("SELECT track_id FROM playlist_entries WHERE playlist_id = 1 ORDER BY position ASC")
+                .unwrap();
+            stmt.query_map([], |r| r.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        assert_eq!(playlist_track_ids, vec![3]);
     }
 }
 

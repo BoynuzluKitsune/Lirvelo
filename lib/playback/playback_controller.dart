@@ -92,6 +92,10 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
         positionMs: positionMs,
       );
 
+  @protected
+  Future<void> clearPersistedSessionFromStore(String dbPath) =>
+      rust.clearPlaybackState(dbPath: dbPath);
+
   @override
   Future<PlaybackStateData> build() async {
     _disposed = false;
@@ -192,11 +196,14 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   }
 
   void _flushSessionNow() {
-    if (_disposed) return;
+    if (_disposed || !_initialized) return;
     _trailingSaveTimer?.cancel();
     final latest = state.value ?? _backend?.currentState;
-    if (latest != null && latest.queue.isNotEmpty) {
-      _lastSaveTime = DateTime.now();
+    if (latest == null) return;
+    _lastSaveTime = DateTime.now();
+    if (latest.queue.isEmpty) {
+      unawaited(_clearSavedState());
+    } else {
       unawaited(_saveState(latest));
     }
   }
@@ -326,7 +333,9 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   void _onStateChanged(PlaybackStateData data) {
     if (_disposed || !_initialized || !ref.mounted) return;
     final prev = state.value;
-    final trackChanged = data.currentTrack?.id != prev?.currentTrack?.id;
+    final trackChanged = data.currentTrack?.id != prev?.currentTrack?.id ||
+        data.currentTrack?.coverPath != prev?.currentTrack?.coverPath ||
+        data.currentIndex != prev?.currentIndex;
     final playingChanged = data.isPlaying != prev?.isPlaying;
     final pausedTransition = (prev?.isPlaying ?? false) && !data.isPlaying;
     final repeatChanged = data.repeatMode != prev?.repeatMode;
@@ -354,7 +363,10 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     }
 
     if (trackChanged || playingChanged || queueChanged) {
-      _updateWidgetDataIfNeeded(data, force: pausedTransition);
+      _updateWidgetDataIfNeeded(
+        data,
+        force: pausedTransition || trackChanged,
+      );
     }
   }
 
@@ -506,7 +518,14 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   }
 
   void _scheduleSaveState(PlaybackStateData data, {required bool immediate}) {
-    if (_disposed || _dbPath == null || data.queue.isEmpty) return;
+    if (_disposed || _dbPath == null) return;
+
+    if (data.queue.isEmpty) {
+      _trailingSaveTimer?.cancel();
+      _lastSaveTime = DateTime.now();
+      unawaited(_clearSavedState());
+      return;
+    }
 
     final now = DateTime.now();
     if (immediate ||
@@ -523,9 +542,24 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
       _lastSaveTime = DateTime.now();
       final latest = state.value;
       if (latest != null) {
-        unawaited(_saveState(latest));
+        if (latest.queue.isEmpty) {
+          unawaited(_clearSavedState());
+        } else {
+          unawaited(_saveState(latest));
+        }
       }
     });
+  }
+
+  Future<void> _clearSavedState() async {
+    if (_disposed || _dbPath == null) return;
+    try {
+      await clearPersistedSessionFromStore(_dbPath!);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_kSessionShuffleKey);
+    } catch (e) {
+      appLog('PlaybackController', '_clearSavedState failed: $e');
+    }
   }
 
   Future<void> _saveState(PlaybackStateData data) async {
