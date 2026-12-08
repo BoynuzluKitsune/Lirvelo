@@ -1,19 +1,18 @@
 <div align="center">
 
-<img src="assets/icon/logo.svg" alt="Sonea" width="88" />
+<img src="assets/icon/logo.svg" alt="Sonea" width="84" />
 
 # Sonea
 
-An offline-first Android music player built with Flutter and Rust.
+A local music player for Android, built with Flutter and Rust.
 
-[![Release](https://img.shields.io/github/v/release/BoynuzluKitsune/Sonea?style=flat-square&label=Release&color=78C7C7)](https://github.com/BoynuzluKitsune/Sonea/releases/latest)
-[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-555555?style=flat-square)](LICENSE)
-[![Android ARM64](https://img.shields.io/badge/Android-ARM64-3DDC84?style=flat-square&logo=android&logoColor=0B0C0E)](https://github.com/BoynuzluKitsune/Sonea/releases/latest)
-[![CI](https://img.shields.io/github/actions/workflow/status/BoynuzluKitsune/Sonea/ci.yml?style=flat-square&label=CI)](https://github.com/BoynuzluKitsune/Sonea/actions/workflows/ci.yml)
+<p>
+  <a href="https://github.com/BoynuzluKitsune/Sonea/releases/latest"><img src="https://img.shields.io/github/v/release/BoynuzluKitsune/Sonea?style=flat-square&label=release&color=78C7C7" alt="Release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-555555?style=flat-square" alt="License" /></a>
+  <a href="https://github.com/BoynuzluKitsune/Sonea/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/BoynuzluKitsune/Sonea/ci.yml?style=flat-square&label=ci" alt="CI" /></a>
+</p>
 
-<br />
-
-**[Download latest APK](https://github.com/BoynuzluKitsune/Sonea/releases/latest)** · [Features](#features) · [Themes](#themes) · [Build](#build-from-source) · [Türkçe](#turkce)
+[Download](#install) · [Features](#features) · [Themes](#themes) · [Build](#build) · [Türkçe](#turkce)
 
 </div>
 
@@ -22,72 +21,82 @@ An offline-first Android music player built with Flutter and Rust.
 <div align="center">
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/library.png" width="210" alt="Library" /></td>
-    <td align="center"><img src="docs/screenshots/now_playing.png" width="210" alt="Now Playing" /></td>
-    <td align="center"><img src="docs/screenshots/lyrics.png" width="210" alt="Synced Lyrics" /></td>
-    <td align="center"><img src="docs/screenshots/themes.png" width="210" alt="Themes" /></td>
+    <td align="center"><img src="docs/screenshots/library.png" alt="Library" width="172"></td>
+    <td align="center"><img src="docs/screenshots/now_playing.png" alt="Now Playing" width="172"></td>
+    <td align="center"><img src="docs/screenshots/lyrics.png" alt="Synced Lyrics" width="172"></td>
+    <td align="center"><img src="docs/screenshots/settings.png" alt="Settings" width="172"></td>
+    <td align="center"><img src="docs/screenshots/about.png" alt="About" width="172"></td>
   </tr>
   <tr>
     <td align="center"><sub>Library</sub></td>
     <td align="center"><sub>Now Playing</sub></td>
     <td align="center"><sub>Synced Lyrics</sub></td>
-    <td align="center"><sub>Themes</sub></td>
+    <td align="center"><sub>Settings</sub></td>
+    <td align="center"><sub>About</sub></td>
   </tr>
 </table>
 </div>
 
+## About
+
+Sonea is built for people who still keep their music locally on their phone. Scanning, SQLite indexing, tag reading, cover caching, lyrics matching, and offline Romaji transliteration run in Rust; the interface runs in Flutter; playback and widgets run natively on Android.
+
+There are no ads, no accounts, and no telemetry. Network access is only used when you opt into online lyrics lookup (HTTPS-only, can be turned off in Settings).
+
+## Install
+
+Requires **Android 8.0+** (`arm64-v8a`).
+
+- **GitHub Releases:** Download the latest `Sonea-v*-arm64.apk` from the [Releases](https://github.com/BoynuzluKitsune/Sonea/releases/latest) page.
+- **Obtainium:** Add `https://github.com/BoynuzluKitsune/Sonea` to track updates automatically.
+
 ## Features
 
-- Local library with folder browsing, short-audio filtering, `# A–Z` fast scroller, and 2×2 playlist covers
-- Gapless playback, 5-band equalizer, ReplayGain (`Track` / `Album`), and sleep timer
-- Time-synced karaoke lyrics (local `.lrc`/embedded tags, parallel multi-source lookup, instrumental detection, manual search/paste) and offline Rust transliteration for Japanese, Korean, and Cyrillic
-- 10 dual-mode (Light/Dark) themes based on Sanzo Wada's *A Dictionary of Color Combinations*
-- 5 theme-synced Android home screen widgets (`Cover Tile`, `Micro Pill`, `Quick Mix Dock`, `Studio Card`, `Up Next Desk`)
-- No ads, no telemetry, HTTPS-only network calls
+- **Library & folders:** Browse by Tracks, Albums, Artists, or Folders, with `# A–Z` fast scrolling, short-audio filtering, folder exclusion, and non-destructive duplicate hiding across folders.
+- **Playback:** Gapless playback, 5-band equalizer, ReplayGain (`Track` / `Album` with anti-clipping), fade-out sleep timer, auto-continue after queue end, and session restore on launch.
+- **Playlists:** 2×2 auto-collage or custom cover art, multi-criteria sorting, drag-and-drop manual reordering, and `.m3u8` export.
+- **Synced lyrics:** Reads embedded tags and local `.lrc` files first, with optional multi-source online lookup, instrumental track detection (plus 1-tap *Mark as Instrumental*), manual search/paste, and offline Japanese, Korean, and Cyrillic transliteration.
+- **Home screen widgets:** 5 native Android widgets (*Cover Tile*, *Micro Pill*, *Quick Mix Dock*, *Studio Card*, *Up Next Desk*) that follow the active theme and Light/Dark mode.
+- **Performance:** Optional Reduce Motion / Low-Power mode and lifecycle-gated animations to stay light on older devices.
 
 ## Themes
 
-All 10 palettes include both Light and Dark modes (`System | Light | Dark`).
+Sonea ships with 10 dual-mode (`System | Light | Dark`) color palettes adapted from Sanzo Wada's *A Dictionary of Color Combinations* (1933–34), each paired with its own typography.
 
-| Plate | Name | Font | Colors |
+<details>
+<summary>View all 10 palettes</summary>
+
+| Plate | Name | Typography | Palette |
 | :---: | :--- | :--- | :--- |
-| `No. 255` | Kuro & Asagi | Plus Jakarta Sans | ![#0B0C0E](https://img.shields.io/badge/-%230B0C0E-0B0C0E?style=flat-square) ![#78C7C7](https://img.shields.io/badge/-%2378C7C7-78C7C7?style=flat-square) ![#C2B038](https://img.shields.io/badge/-%23C2B038-C2B038?style=flat-square) ![#B85A14](https://img.shields.io/badge/-%23B85A14-B85A14?style=flat-square) |
-| `No. 340` | Taisho Avant-Garde | Space Grotesk + Inter | ![#0B0C0E](https://img.shields.io/badge/-%230B0C0E-0B0C0E?style=flat-square) ![#1EA67E](https://img.shields.io/badge/-%231EA67E-1EA67E?style=flat-square) ![#E8451E](https://img.shields.io/badge/-%23E8451E-E8451E?style=flat-square) ![#B0B8B6](https://img.shields.io/badge/-%23B0B8B6-B0B8B6?style=flat-square) |
-| `No. 303` | Showa Studio | IBM Plex Sans | ![#171C16](https://img.shields.io/badge/-%23171C16-171C16?style=flat-square) ![#E8451E](https://img.shields.io/badge/-%23E8451E-E8451E?style=flat-square) ![#EEE098](https://img.shields.io/badge/-%23EEE098-EEE098?style=flat-square) ![#B0B8B6](https://img.shields.io/badge/-%23B0B8B6-B0B8B6?style=flat-square) |
-| `No. 288` | Kenpou Vinyl | Newsreader + Inter | ![#0B0C0E](https://img.shields.io/badge/-%230B0C0E-0B0C0E?style=flat-square) ![#F59614](https://img.shields.io/badge/-%23F59614-F59614?style=flat-square) ![#5E2F42](https://img.shields.io/badge/-%235E2F42-5E2F42?style=flat-square) ![#4A3316](https://img.shields.io/badge/-%234A3316-4A3316?style=flat-square) |
-| `No. 331` | Kachi Indigo | Outfit | ![#10102A](https://img.shields.io/badge/-%2310102A-10102A?style=flat-square) ![#C9265B](https://img.shields.io/badge/-%23C9265B-C9265B?style=flat-square) ![#8E5EB8](https://img.shields.io/badge/-%238E5EB8-8E5EB8?style=flat-square) ![#3B248C](https://img.shields.io/badge/-%233B248C-3B248C?style=flat-square) |
-| `No. 271` | Tetsu Jade | DM Sans | ![#101E1B](https://img.shields.io/badge/-%23101E1B-101E1B?style=flat-square) ![#8CC7A1](https://img.shields.io/badge/-%238CC7A1-8CC7A1?style=flat-square) ![#1E7E84](https://img.shields.io/badge/-%231E7E84-1E7E84?style=flat-square) ![#B81D4E](https://img.shields.io/badge/-%23B81D4E-B81D4E?style=flat-square) |
-| `No. 329` | Kakitsubata Dusk | Fraunces + Inter | ![#1A2226](https://img.shields.io/badge/-%231A2226-1A2226?style=flat-square) ![#F2B84B](https://img.shields.io/badge/-%23F2B84B-F2B84B?style=flat-square) ![#B5A3B8](https://img.shields.io/badge/-%23B5A3B8-B5A3B8?style=flat-square) ![#3D1236](https://img.shields.io/badge/-%233D1236-3D1236?style=flat-square) |
-| `No. 263` | Kuriume Ceramic | Manrope | ![#1A2226](https://img.shields.io/badge/-%231A2226-1A2226?style=flat-square) ![#E0A672](https://img.shields.io/badge/-%23E0A672-E0A672?style=flat-square) ![#B0DAC8](https://img.shields.io/badge/-%23B0DAC8-B0DAC8?style=flat-square) ![#A63A14](https://img.shields.io/badge/-%23A63A14-A63A14?style=flat-square) |
-| `No. 348` | Haishoku Finale | Playfair Display + Inter | ![#171C16](https://img.shields.io/badge/-%23171C16-171C16?style=flat-square) ![#C4C18E](https://img.shields.io/badge/-%23C4C18E-C4C18E?style=flat-square) ![#2E5929](https://img.shields.io/badge/-%232E5929-2E5929?style=flat-square) ![#3D1236](https://img.shields.io/badge/-%233D1236-3D1236?style=flat-square) |
-| `No. 343` | Shiracha Editorial | Lora + IBM Plex Sans | ![#EFE8D4](https://img.shields.io/badge/-%23EFE8D4-EFE8D4?style=flat-square) ![#133F66](https://img.shields.io/badge/-%23133F66-133F66?style=flat-square) ![#A63A14](https://img.shields.io/badge/-%23A63A14-A63A14?style=flat-square) ![#524E2E](https://img.shields.io/badge/-%23524E2E-524E2E?style=flat-square) |
+| `No. 255` | Kuro & Asagi *(Default)* | Plus Jakarta Sans | `#0B0C0E` · `#78C7C7` · `#C2B038` · `#B85A14` |
+| `No. 340` | Taisho Avant-Garde | Space Grotesk + Inter | `#0B0C0E` · `#1EA67E` · `#E8451E` · `#B0B8B6` |
+| `No. 303` | Showa Studio | IBM Plex Sans | `#171C16` · `#E8451E` · `#EEE098` · `#B0B8B6` |
+| `No. 288` | Kenpou Vinyl | Newsreader + Inter | `#0B0C0E` · `#F59614` · `#5E2F42` · `#4A3316` |
+| `No. 331` | Kachi Indigo | Outfit | `#10102A` · `#C9265B` · `#8E5EB8` · `#3B248C` |
+| `No. 271` | Tetsu Jade | DM Sans | `#101E1B` · `#8CC7A1` · `#1E7E84` · `#B81D4E` |
+| `No. 329` | Kakitsubata Dusk | Fraunces + Inter | `#1A2226` · `#F2B84B` · `#B5A3B8` · `#3D1236` |
+| `No. 263` | Kuriume Ceramic | Manrope | `#1A2226` · `#E0A672` · `#B0DAC8` · `#A63A14` |
+| `No. 348` | Haishoku Finale | Playfair Display + Inter | `#171C16` · `#C4C18E` · `#2E5929` · `#3D1236` |
+| `No. 343` | Shiracha Editorial | Lora + IBM Plex Sans | `#EFE8D4` · `#133F66` · `#A63A14` · `#524E2E` |
 
-## Architecture
+</details>
 
-```text
-Flutter UI (Riverpod, material_ui)
-  ├── flutter_rust_bridge 2.11.1 ──▶ Rust core (SQLite WAL, lofty indexer, parallel lyrics, lindera)
-  └── Android platform           ──▶ just_audio / ExoPlayer, MediaSession, 5 AppWidgets
-```
-
-<a id="build-from-source"></a>
+<a id="build"></a>
 <details>
 <summary><strong>Build from source</strong></summary>
 
-Requirements: Flutter SDK (`>= 3.29`), Rust (`stable` + `aarch64-linux-android`), Android SDK (`compileSdk 36`, `minSdk 26`), NDK `28.2.13676358`.
+Requires Flutter (`>= 3.29`), Rust (`stable` + `aarch64-linux-android`), Android SDK (`compileSdk 36`, `minSdk 26`), and NDK `28.2.13676358`.
 
 ```bash
 flutter pub get
 cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path rust/Cargo.toml
-flutter analyze
+flutter analyze lib test
 flutter test
 flutter build apk --release --target-platform android-arm64
 ```
 
-If you change exported Rust FFI signatures, regenerate bindings with `flutter_rust_bridge_codegen generate` (`2.11.1`).
-
-For signed release builds, add a gitignored `android/key.properties` file (`storePassword`, `keyPassword`, `keyAlias`, `storeFile`). If absent, Gradle falls back to debug signing.
+If you modify exported Rust FFI functions, regenerate bindings with `flutter_rust_bridge_codegen generate` (`2.11.1`). For release signing, create a local `android/key.properties` (`storePassword`, `keyPassword`, `keyAlias`, `storeFile`); otherwise Gradle falls back to debug signing.
 
 </details>
 
@@ -95,19 +104,24 @@ For signed release builds, add a gitignored `android/key.properties` file (`stor
 <details>
 <summary><strong>Türkçe özet</strong></summary>
 
-**Sonea**, Flutter ve Rust ile geliştirilmiş, çevrimdışı odaklı bir Android müzik çalardır.
+**Sonea**, müziğini hâlâ telefonunda yerel olarak saklayanlar için Flutter ve Rust ile geliştirilmiş ücretsiz ve reklamsız bir Android müzik çalardır. Kütüphane tarama, SQLite dizinleme, kapak önbelleği, şarkı sözü eşleştirme ve çevrimdışı Romaji çevirisi Rust tarafında çalışır.
 
-- Klasör tarayıcılı yerel kütüphane, kısa ses filtresi, `# A–Z` hızlı kaydırıcı ve 2×2 kolajlı çalma listeleri
-- Boşluksuz (gapless) oynatma, 5 bant ekolayzır, ReplayGain (`Şarkı` / `Albüm`) ve uyku zamanlayıcısı
-- Zaman senkronize karaoke şarkı sözleri (yerel `.lrc`/gömülü etiketler, paralel çok kaynaklı arama, enstrümantal parça algılama, elle arama/yapıştırma) ve çevrimdışı Rust Japonca/Korece/Kiril transliterasyonu
-- Sanzo Wada'nın *A Dictionary of Color Combinations* (1933–34) eserinden uyarlanmış 10 çift modlu (Aydınlık/Karanlık) tema
-- Aktif temayla uyumlu 5 Android ana ekran widget'ı (`Cover Tile`, `Micro Pill`, `Quick Mix Dock`, `Studio Card`, `Up Next Desk`)
-- Reklamsız, takipçisiz, yalnızca HTTPS ağ çağrıları
+- **Kütüphane ve klasörler:** Şarkılar, Albümler, Sanatçılar ve Dosyalar görünümleri; `# A–Z` hızlı kaydırıcı, kısa ses filtresi, klasör gizleme ve farklı klasörlerdeki aynı parçaları gizleme.
+- **Oynatma:** Kesintisiz çalma, 5 bant ekolayzır, ses dengeleme (ReplayGain), uyku zamanlayıcısı, sıra bitince devam etme ve açılışta kaldığı yerden devam.
+- **Çalma listeleri:** 2×2 otomatik kolaj veya özel kapak, sıralama seçenekleri, sürükle-bırak düzenleme ve `.m3u8` dışa aktarma.
+- **Şarkı sözleri:** Gömülü etiket ve yerel `.lrc` öncelikli zaman senkronize sözler, isteğe bağlı çevrimiçi arama, enstrümantal parça tespiti, elle arama/yapıştırma ve çevrimdışı Japonca/Korece/Kiril transliterasyonu.
+- **Tema ve widget'lar:** Sanzo Wada'nın renk paletlerinden uyarlanan 10 adet Aydınlık/Karanlık tema, düşük güç modu ve temaya uyumlu 5 ana ekran widget'ı.
 
 </details>
 
+## Support & Feedback
+
+Found a bug or have a suggestion? Open an [Issue](https://github.com/BoynuzluKitsune/Sonea/issues/new/choose) or join [Discussions](https://github.com/BoynuzluKitsune/Sonea/discussions).
+
+Sonea is free and open-source. Optional support is welcome via [GitHub Sponsors](https://github.com/sponsors/BoynuzluKitsune) or [Buy Me a Coffee](https://buymeacoffee.com/kitsunerei).
+
 ## License
 
-Licensed under [GPL-3.0](LICENSE). Third-party licenses are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+[GPL-3.0](LICENSE) — third-party licenses are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
 Color palettes adapted from Sanzo Wada's *Haishoku Soukan* (1933–34). Built with Flutter, Rust, `flutter_rust_bridge`, `just_audio`, `lofty`, `rusqlite`, `lindera`, and `wana_kana`.

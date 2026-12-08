@@ -15,6 +15,13 @@ import 'package:sonea/ui/now_playing/lyrics_search_sheet.dart';
 
 final RegExp _kInlineWordTimestampRe =
     RegExp(r'<\d{1,3}:\d{2}(?:[.,]\d{1,3})?>');
+final RegExp _kNonLatinScriptRe = RegExp(
+  r'[\u0370-\u03FF\u1F00-\u1FFF\u0400-\u052F\u1100-\u11FF\u3040-\u30FF\u3130-\u318F\u31F0-\u31FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF]',
+);
+
+/// Returns true when [text] contains non-Latin script characters eligible for
+/// transliteration/Romaji display (Greek, Cyrillic, Japanese, Korean, or CJK).
+bool hasNonLatinScript(String text) => _kNonLatinScriptRe.hasMatch(text);
 
 /// Strips enhanced-LRC inline word timestamps (`<mm:ss.xx>`) cleanly so raw
 /// angle-bracket timestamps never leak into rendered karaoke lines.
@@ -70,6 +77,9 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
   int _lastScrolledIndex = -1;
   bool _userScrolling = false;
   Timer? _userScrollResumeTimer;
+  List<GlobalKey> _lineKeys = const [];
+  int? _lineKeysTrackId;
+  int _lineKeysCount = 0;
 
   @override
   void dispose() {
@@ -84,25 +94,37 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
     _lastScrolledIndex = -1;
     _userScrolling = false;
     _userScrollResumeTimer?.cancel();
+    _lineKeys = const [];
+    _lineKeysTrackId = trackId;
+    _lineKeysCount = 0;
+  }
+
+  void _ensureLineKeys(int? trackId, int count) {
+    if (_lineKeysTrackId == trackId && _lineKeysCount == count) return;
+    _lineKeysTrackId = trackId;
+    _lineKeysCount = count;
+    _lineKeys = List<GlobalKey>.generate(
+      count,
+      (index) => GlobalKey(debugLabel: 'lyric_${trackId ?? 0}_$index'),
+      growable: false,
+    );
   }
 
   void _onUserScrollStart() {
     _userScrolling = true;
     _userScrollResumeTimer?.cancel();
-    _userScrollResumeTimer = Timer(const Duration(seconds: 3), () {
+    _userScrollResumeTimer = Timer(const Duration(seconds: 4), () {
       if (mounted) {
         _userScrolling = false;
       }
     });
   }
 
-  /// Scrolls smoothly to [index] purely via [ScrollController] without dynamic
-  /// [GlobalKey] maps, preventing InheritedElement `_dependents.isEmpty` crashes.
+  /// Centers the active lyric line via `Scrollable.ensureVisible` using stable
+  /// per-line [GlobalKey]s so multi-line wrapped lyrics never drift too high.
   void _scheduleScrollToActive(
     int index,
     int totalLines, {
-    required double viewportHeight,
-    required bool hasSubLines,
     bool force = false,
   }) {
     if (index < 0 || totalLines <= 0) return;
@@ -114,41 +136,25 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scrollController.hasClients) return;
       if (!force && _userScrolling) return;
+      if (index < 0 || index >= _lineKeys.length) return;
 
-      final position = _scrollController.position;
-      final maxExtent = position.maxScrollExtent;
-      if (maxExtent <= 0) return;
-
-      final estimatedRowExtent = hasSubLines ? 68.0 : 46.0;
-      const topPadding = 72.0;
-      final targetOffset =
-          (topPadding + (index * estimatedRowExtent) - (viewportHeight * 0.36))
-              .clamp(0.0, maxExtent);
-
-      if ((position.pixels - targetOffset).abs() < 2.0) return;
+      final ctx = _lineKeys[index].currentContext;
+      if (ctx == null || !ctx.mounted) return;
 
       try {
         unawaited(
-          _scrollController.animateTo(
-            targetOffset,
+          Scrollable.ensureVisible(
+            ctx,
+            alignment: 0.42,
+            alignmentPolicy: ScrollPositionAlignmentPolicy.explicit,
             duration: animate
-                ? const Duration(milliseconds: 260)
+                ? const Duration(milliseconds: 280)
                 : const Duration(milliseconds: 160),
             curve: Curves.easeOutCubic,
-          ),
+          ).catchError((Object _) {}),
         );
       } catch (_) {}
     });
-  }
-
-  void _showLatinHint(BuildContext context, AppStrings strings) {
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(strings.alreadyLatin),
-        duration: const Duration(seconds: 2),
-      ),
-    );
   }
 
   Future<void> _openManualSearch(
@@ -339,6 +345,23 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                   ),
                 if (currentTrack != null)
                   OutlinedButton.icon(
+                    key: const Key('lyrics_mark_instrumental_btn'),
+                    onPressed: () async {
+                      await lyricsController
+                          .markTrackInstrumental(currentTrack.id.toInt());
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(this.context).showSnackBar(
+                        SnackBar(
+                          content: Text(strings.markedAsInstrumental),
+                          duration: const Duration(seconds: 2),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.piano_rounded, size: 17),
+                    label: Text(strings.markAsInstrumental),
+                  ),
+                if (currentTrack != null)
+                  OutlinedButton.icon(
                     onPressed: () {
                       if (!mounted) return;
                       showDialog<void>(
@@ -363,32 +386,15 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
     if (!lyrics.isSynced || lines.isEmpty) {
       return Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              alignment: WrapAlignment.center,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                _buildSourcePill(
-                  label:
-                      '${strings.lyricsSourceLabel(lyrics.source)} • ${strings.lyricsPlainBadge}',
-                  tokens: tokens,
-                ),
-                _buildRetryHeaderBtn(
-                  strings: strings,
-                  tokens: tokens,
-                  onTap: lyricsController.refreshLyrics,
-                ),
-                if (currentTrack != null)
-                  _buildSearchHeaderBtn(
-                    track: currentTrack,
-                    strings: strings,
-                    tokens: tokens,
-                  ),
-              ],
-            ),
+          _buildCompactLyricsHeader(
+            sourceLabel:
+                '${strings.lyricsSourceLabel(lyrics.source)} • ${strings.lyricsPlainBadge}',
+            showRomajiToggle: false,
+            mode: mode,
+            strings: strings,
+            tokens: tokens,
+            lyricsController: lyricsController,
+            currentTrack: currentTrack,
           ),
           Expanded(
             child: SingleChildScrollView(
@@ -415,84 +421,22 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
       }),
     );
 
-    final hasTransliteration = lines.any((l) => l.transliterated != null);
-    final showSubLines = mode == TransliterationMode.under && hasTransliteration;
+    final showRomajiToggle = lines.any((l) => hasNonLatinScript(l.text));
+    _ensureLineKeys(currentTrackId, lines.length);
 
     return Column(
       children: [
-        // Compact Transliteration Segmented Toggle + Source Badge + Retry + Manual Search
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            alignment: WrapAlignment.center,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Container(
-                decoration: BoxDecoration(
-                  color: tokens.surfaceColor,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                    color: tokens.borderColor.withValues(alpha: 0.6),
-                  ),
-                ),
-                padding: const EdgeInsets.all(3),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _buildModeBtn(
-                      label: strings.modeOff,
-                      tokens: tokens,
-                      active: mode == TransliterationMode.off,
-                      onTap: () =>
-                          lyricsController.setMode(TransliterationMode.off),
-                    ),
-                    _buildModeBtn(
-                      label: strings.modeUnder,
-                      tokens: tokens,
-                      active: mode == TransliterationMode.under,
-                      onTap: () {
-                        if (!hasTransliteration) {
-                          _showLatinHint(context, strings);
-                        }
-                        lyricsController.setMode(TransliterationMode.under);
-                      },
-                    ),
-                    _buildModeBtn(
-                      label: strings.modeLatin,
-                      tokens: tokens,
-                      active: mode == TransliterationMode.latin,
-                      onTap: () {
-                        if (!hasTransliteration) {
-                          _showLatinHint(context, strings);
-                        }
-                        lyricsController.setMode(TransliterationMode.latin);
-                      },
-                    ),
-                  ],
-                ),
-              ),
-              _buildSourcePill(
-                label: strings.lyricsSourceLabel(lyrics.source),
-                tokens: tokens,
-              ),
-              _buildRetryHeaderBtn(
-                strings: strings,
-                tokens: tokens,
-                onTap: lyricsController.refreshLyrics,
-              ),
-              if (currentTrack != null)
-                _buildSearchHeaderBtn(
-                  track: currentTrack,
-                  strings: strings,
-                  tokens: tokens,
-                ),
-            ],
-          ),
+        _buildCompactLyricsHeader(
+          sourceLabel: strings.lyricsSourceLabel(lyrics.source),
+          showRomajiToggle: showRomajiToggle,
+          mode: mode,
+          strings: strings,
+          tokens: tokens,
+          lyricsController: lyricsController,
+          currentTrack: currentTrack,
         ),
 
-        // Synced Lines View — ScrollController-driven without GlobalKey maps.
+        // Synced Lines View — per-line GlobalKey centering with viewport fade.
         Expanded(
           child: LayoutBuilder(
             builder: (context, constraints) {
@@ -503,70 +447,80 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
               final crossAlign = appSettings.lyricsAlignment == LyricsAlignment.left
                   ? CrossAxisAlignment.start
                   : CrossAxisAlignment.center;
+              final verticalPad =
+                  (constraints.maxHeight * 0.35).clamp(48.0, 260.0);
 
               if (activeIdx >= 0 && appSettings.lyricsAutoScroll) {
-                _scheduleScrollToActive(
-                  activeIdx,
-                  lines.length,
-                  viewportHeight: constraints.maxHeight,
-                  hasSubLines: showSubLines,
-                );
+                _scheduleScrollToActive(activeIdx, lines.length);
               }
 
               return RepaintBoundary(
-                child: NotificationListener<UserScrollNotification>(
-                  onNotification: (notification) {
-                    if (notification.direction != ScrollDirection.idle) {
-                      _onUserScrollStart();
-                    }
-                    return false;
+                child: ShaderMask(
+                  shaderCallback: (bounds) {
+                    return const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.transparent,
+                        Colors.white,
+                        Colors.white,
+                        Colors.transparent,
+                      ],
+                      stops: [0.0, 0.12, 0.88, 1.0],
+                    ).createShader(bounds);
                   },
-                  child: SingleChildScrollView(
-                    controller: _scrollController,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 72,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: List.generate(lines.length, (index) {
-                        final line = lines[index];
-                        final isActive = index == activeIdx;
-                        final isPast = activeIdx >= 0 && index < activeIdx;
-                        final translit = line.transliterated != null
-                            ? stripEnhancedLrcTags(line.transliterated!)
-                            : null;
+                  blendMode: BlendMode.dstIn,
+                  child: NotificationListener<UserScrollNotification>(
+                    onNotification: (notification) {
+                      if (notification.direction != ScrollDirection.idle) {
+                        _onUserScrollStart();
+                      }
+                      return false;
+                    },
+                    child: SingleChildScrollView(
+                      controller: _scrollController,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: verticalPad,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: List.generate(lines.length, (index) {
+                          final line = lines[index];
+                          final isActive = index == activeIdx;
+                          final isPast = activeIdx >= 0 && index < activeIdx;
+                          final translit = line.transliterated != null
+                              ? stripEnhancedLrcTags(line.transliterated!)
+                              : null;
 
-                        String mainText = stripEnhancedLrcTags(line.text);
-                        String? subText;
+                          String mainText = stripEnhancedLrcTags(line.text);
+                          String? subText;
 
-                        if (mode == TransliterationMode.under &&
-                            translit != null) {
-                          subText = translit;
-                        } else if (mode == TransliterationMode.latin &&
-                            translit != null) {
-                          mainText = translit;
-                        }
+                          if (mode == TransliterationMode.under &&
+                              translit != null) {
+                            subText = translit;
+                          } else if (mode == TransliterationMode.latin &&
+                              translit != null) {
+                            mainText = translit;
+                          }
 
-                        final inactiveAlpha = isPast ? 0.40 : 0.66;
+                          final inactiveAlpha = isPast ? 0.40 : 0.66;
 
-                        return RepaintBoundary(
-                          key: ValueKey('lyric_${currentTrackId ?? 0}_$index'),
-                          child: GestureDetector(
-                            onTap: () {
-                              _userScrolling = false;
-                              _userScrollResumeTimer?.cancel();
-                              controller.seek(
-                                Duration(milliseconds: line.timeMs.toInt()),
-                              );
-                              _scheduleScrollToActive(
-                                index,
-                                lines.length,
-                                viewportHeight: constraints.maxHeight,
-                                hasSubLines: showSubLines,
-                                force: true,
-                              );
-                            },
+                          return RepaintBoundary(
+                            key: _lineKeys[index],
+                            child: GestureDetector(
+                              onTap: () {
+                                _userScrolling = false;
+                                _userScrollResumeTimer?.cancel();
+                                controller.seek(
+                                  Duration(milliseconds: line.timeMs.toInt()),
+                                );
+                                _scheduleScrollToActive(
+                                  index,
+                                  lines.length,
+                                  force: true,
+                                );
+                              },
                             behavior: HitTestBehavior.opaque,
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
@@ -628,13 +582,14 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                                         ),
                                       ),
                                     ],
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        );
-                      }),
+                          );
+                        }),
+                      ),
                     ),
                   ),
                 ),
@@ -643,6 +598,118 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildCompactLyricsHeader({
+    required String sourceLabel,
+    required bool showRomajiToggle,
+    required TransliterationMode mode,
+    required AppStrings strings,
+    required SoneaThemeTokens tokens,
+    required LyricsController lyricsController,
+    required rust_lib.Track? currentTrack,
+  }) {
+    final isRomajiActive = mode != TransliterationMode.off;
+    final romajiLabel = switch (mode) {
+      TransliterationMode.off => strings.modeOff,
+      TransliterationMode.under => strings.modeUnder,
+      TransliterationMode.latin => strings.modeLatin,
+    };
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              sourceLabel,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: tokens.subtextColor.withValues(alpha: 0.85),
+              ),
+            ),
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (showRomajiToggle)
+                Padding(
+                  padding: const EdgeInsets.only(right: 2),
+                  child: Tooltip(
+                    message: strings.lyricsRomajiCycleTooltip(romajiLabel),
+                    child: InkWell(
+                      key: const Key('lyrics_romaji_cycle_btn'),
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () {
+                        final next = switch (mode) {
+                          TransliterationMode.off => TransliterationMode.under,
+                          TransliterationMode.under => TransliterationMode.latin,
+                          TransliterationMode.latin => TransliterationMode.off,
+                        };
+                        lyricsController.setMode(next);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isRomajiActive
+                              ? tokens.accentColor.withValues(alpha: 0.16)
+                              : tokens.surfaceColor,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: isRomajiActive
+                                ? tokens.accentColor.withValues(alpha: 0.65)
+                                : tokens.borderColor.withValues(alpha: 0.6),
+                          ),
+                        ),
+                        child: Text(
+                          mode == TransliterationMode.latin ? 'Aa' : 'Aあ',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: isRomajiActive
+                                ? tokens.accentColor
+                                : tokens.subtextColor,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              IconButton(
+                key: const Key('lyrics_retry_header_btn'),
+                visualDensity: VisualDensity.compact,
+                icon: Icon(
+                  Icons.refresh_rounded,
+                  size: 19,
+                  color: tokens.subtextColor,
+                ),
+                tooltip: strings.retryLyrics,
+                onPressed: lyricsController.refreshLyrics,
+              ),
+              if (currentTrack != null)
+                IconButton(
+                  key: const Key('lyrics_search_header_btn'),
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    Icons.search_rounded,
+                    size: 19,
+                    color: tokens.accentColor,
+                  ),
+                  tooltip: strings.searchLyrics,
+                  onPressed: () =>
+                      unawaited(_openManualSearch(currentTrack, strings)),
+                ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -665,115 +732,6 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
           fontSize: 10.5,
           fontWeight: FontWeight.w600,
           color: tokens.subtextColor,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildRetryHeaderBtn({
-    required AppStrings strings,
-    required SoneaThemeTokens tokens,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      key: const Key('lyrics_retry_header_btn'),
-      borderRadius: BorderRadius.circular(18),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5.5),
-        decoration: BoxDecoration(
-          color: tokens.surfaceColor,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: tokens.borderColor.withValues(alpha: 0.65),
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.refresh_rounded,
-              size: 14,
-              color: tokens.subtextColor,
-            ),
-            const SizedBox(width: 4),
-            Text(
-              strings.retryLyrics,
-              style: TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w600,
-                color: tokens.textColor,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSearchHeaderBtn({
-    required rust_lib.Track track,
-    required AppStrings strings,
-    required SoneaThemeTokens tokens,
-  }) {
-    return InkWell(
-      key: const Key('lyrics_search_header_btn'),
-      borderRadius: BorderRadius.circular(18),
-      onTap: () => unawaited(_openManualSearch(track, strings)),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5.5),
-        decoration: BoxDecoration(
-          color: tokens.surfaceColor,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: tokens.borderColor.withValues(alpha: 0.65),
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.manage_search_rounded,
-              size: 14,
-              color: tokens.accentColor,
-            ),
-            const SizedBox(width: 4),
-            Text(
-              strings.searchLyricsShort,
-              style: TextStyle(
-                fontSize: 10.5,
-                fontWeight: FontWeight.w600,
-                color: tokens.textColor,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildModeBtn({
-    required String label,
-    required SoneaThemeTokens tokens,
-    required bool active,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: active ? tokens.accentColor : Colors.transparent,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
-            color: active ? tokens.onAccentColor : tokens.subtextColor,
-          ),
         ),
       ),
     );

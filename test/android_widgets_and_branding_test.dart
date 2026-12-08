@@ -37,6 +37,40 @@ void main() {
 
       // Zero legacy brand references in manifest
       expect(manifest.toLowerCase().contains(legacyBrand), isFalse);
+
+      // Translucent cold-start trampolining WidgetActionActivity flags
+      expect(manifest, contains('.widget.WidgetActionActivity'));
+      expect(manifest, contains('android:theme="@android:style/Theme.Translucent.NoTitleBar"'));
+      expect(manifest, contains('android:excludeFromRecents="true"'));
+      expect(manifest, contains('android:noHistory="true"'));
+      expect(manifest, contains('android:exported="false"'));
+    });
+
+    test('Widget updater & base enforce <=192px bitmaps, per-instance try/catch, and unique requestCodes', () {
+      final updater = File('android/app/src/main/kotlin/com/sonea/app/widget/SoneaWidgetUpdater.kt')
+          .readAsStringSync();
+      final base = File('android/app/src/main/kotlin/com/sonea/app/widget/SoneaWidgetBase.kt')
+          .readAsStringSync();
+      final store = File('android/app/src/main/kotlin/com/sonea/app/widget/SoneaWidgetStore.kt')
+          .readAsStringSync();
+      final activity = File('android/app/src/main/kotlin/com/sonea/app/widget/WidgetActionActivity.kt')
+          .readAsStringSync();
+
+      expect(updater, contains('const val MAX_BITMAP_DIM_PX = 192'));
+      expect(updater.contains('lastRenderedKey'), isFalse);
+      expect(updater, contains('for (appWidgetId in ids)'));
+      expect(updater, contains('manager.updateAppWidget(appWidgetId, views)'));
+
+      expect(base, contains('appWidgetId * 31 + actionOrdinal'));
+      expect(base, contains('override fun onAppWidgetOptionsChanged'));
+      expect(base, contains('PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE'));
+      expect(base, contains('WidgetActionActivity::class.java'));
+      expect(base, contains('R.drawable.sonea_w_eq_static'));
+
+      expect(store, contains('fun savePendingAction'));
+      expect(store, contains('fun consumePendingAction'));
+      expect(activity, contains('SoneaWidgetStore.savePendingAction'));
+      expect(activity, contains('AudioServicePlugin.getFlutterEngine'));
     });
 
     test('All 5 widget layouts, info XMLs, ripples, and AVD/fallback animations exist', () {

@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sonea/core/app_lifecycle_provider.dart';
 import 'package:sonea/l10n/app_strings.dart';
 import 'package:sonea/playback/playback_controller.dart';
 import 'package:sonea/theme/sonea_theme_tokens.dart';
@@ -18,12 +19,18 @@ class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
   double _dragDx = 0.0;
   bool _openedThisDrag = false;
 
-  void _openNowPlaying(BuildContext context) {
+  void _openNowPlaying(BuildContext context, bool reduceMotion) {
     Navigator.of(context).push(
       PageRouteBuilder<void>(
+        opaque: false,
+        transitionDuration:
+            reduceMotion ? Duration.zero : const Duration(milliseconds: 280),
+        reverseTransitionDuration:
+            reduceMotion ? Duration.zero : const Duration(milliseconds: 240),
         pageBuilder: (context, animation, secondaryAnimation) =>
             const NowPlayingScreen(),
         transitionsBuilder: (context, animation, secondaryAnimation, child) {
+          if (reduceMotion) return child;
           final tween = Tween<Offset>(
             begin: const Offset(0, 1),
             end: Offset.zero,
@@ -69,16 +76,17 @@ class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
     return GestureDetector(
       key: const Key('floating_mini_player_bar'),
       behavior: HitTestBehavior.opaque,
-      onTap: () => _openNowPlaying(context),
+      onTap: () => _openNowPlaying(context, tokens.reduceMotion),
       onVerticalDragStart: (_) => _openedThisDrag = false,
       onVerticalDragUpdate: (details) {
         if (!_openedThisDrag &&
             details.primaryDelta != null &&
             details.primaryDelta! < -8) {
           _openedThisDrag = true;
-          _openNowPlaying(context);
+          _openNowPlaying(context, tokens.reduceMotion);
         }
       },
+      onHorizontalDragStart: (_) => _dragDx = 0.0,
       onHorizontalDragUpdate: (details) {
         setState(() {
           _dragDx += details.delta.dx;
@@ -107,7 +115,7 @@ class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
         child: Container(
           margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
           decoration: BoxDecoration(
-            color: tokens.surfaceColor,
+            color: tokens.surfaceColor.withValues(alpha: 0.96),
             borderRadius: BorderRadius.circular(radius),
             border: Border.all(
               color: tokens.borderColor.withValues(alpha: 0.72),
@@ -144,6 +152,9 @@ class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
                                 tokens: tokens,
                                 radius: tokens.radiusSm,
                                 cacheWidth: 96,
+                                heroTag: (!tokens.reduceMotion && track != null)
+                                    ? 'sonea_now_playing_artwork_${track.id}'
+                                    : null,
                               ),
                               const SizedBox(width: 12),
                               Expanded(
@@ -260,14 +271,21 @@ class _MiniPlayerProgressLine extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final posMs = ref.watch(
-      playbackControllerProvider
-          .select((s) => s.value?.position.inMilliseconds ?? 0),
-    );
-    final durMs = ref.watch(
-      playbackControllerProvider
-          .select((s) => s.value?.duration.inMilliseconds ?? 0),
-    );
+    final isForeground = ref.watch(appForegroundProvider);
+    final posMs = isForeground
+        ? ref.watch(
+            playbackControllerProvider
+                .select((s) => s.value?.position.inMilliseconds ?? 0),
+          )
+        : (ref.read(playbackControllerProvider).value?.position.inMilliseconds ??
+            0);
+    final durMs = isForeground
+        ? ref.watch(
+            playbackControllerProvider
+                .select((s) => s.value?.duration.inMilliseconds ?? 0),
+          )
+        : (ref.read(playbackControllerProvider).value?.duration.inMilliseconds ??
+            0);
     final tokens = SoneaThemeTokens.of(context);
     final progress = (durMs > 0 ? posMs / durMs : 0.0).clamp(0.0, 1.0);
 

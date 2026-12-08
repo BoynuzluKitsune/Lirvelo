@@ -279,6 +279,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('onboarding_step_3')), findsOneWidget);
         expect(find.byKey(const Key('onboarding_summary_card')), findsOneWidget);
+        expect(
+          find.byKey(const Key('onboarding_support_footnote')),
+          findsOneWidget,
+        );
 
         // Finish onboarding
         await tester.tap(find.byKey(const Key('onboarding_finish_btn')));
@@ -321,12 +325,16 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 200));
 
+      // Open Lyrics settings sub-screen
+      await tester.tap(find.byKey(const Key('settings_hub_lyrics')));
+      await tester.pumpAndSettle();
+
       // Scroll down to Bulk Lyrics Download button
       final startFinder = find.byKey(const Key('bulk_lyrics_start_btn'));
       await tester.scrollUntilVisible(
         startFinder,
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: find.byType(Scrollable).last,
       );
       await tester.ensureVisible(startFinder);
       await tester.pump();

@@ -104,7 +104,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
                         vertical: 6,
                       ),
                       decoration: BoxDecoration(
-                        color: tokens.surfaceColor,
+                        color: tokens.surfaceColor.withValues(alpha: 0.96),
                         borderRadius: BorderRadius.circular(tokens.radiusLg),
                         border: Border.all(
                           color: tokens.borderColor.withValues(alpha: 0.7),
@@ -186,7 +186,9 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
             behavior: HitTestBehavior.opaque,
             child: Center(
               child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
+                duration: tokens.reduceMotion
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
                 curve: Curves.easeOutCubic,
                 width: 64,
                 padding: const EdgeInsets.symmetric(vertical: 8),
@@ -207,7 +209,9 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
                     ),
                     const SizedBox(height: 3),
                     AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
+                      duration: tokens.reduceMotion
+                          ? Duration.zero
+                          : const Duration(milliseconds: 180),
                       curve: Curves.easeOutCubic,
                       width: isSelected ? 14 : 0,
                       height: 2.5,

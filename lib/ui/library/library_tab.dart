@@ -99,9 +99,11 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
         _selectedArtistName = null;
         _selectedFolderPath = null;
       });
-      _suppressSubTabHistory = true;
-      _lastSubTabIndex = 1;
-      _tabController.animateTo(1);
+      if (_tabController.index != 1) {
+        _suppressSubTabHistory = true;
+        _lastSubTabIndex = 1;
+        _tabController.animateTo(1);
+      }
       unawaited(ref.read(libraryProvider.notifier).setTab(1));
       ref.read(navigationBackProvider.notifier).setLibraryUiState(
             searchOpen: false,
@@ -116,9 +118,11 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
         _selectedAlbumName = null;
         _selectedFolderPath = null;
       });
-      _suppressSubTabHistory = true;
-      _lastSubTabIndex = 2;
-      _tabController.animateTo(2);
+      if (_tabController.index != 2) {
+        _suppressSubTabHistory = true;
+        _lastSubTabIndex = 2;
+        _tabController.animateTo(2);
+      }
       unawaited(ref.read(libraryProvider.notifier).setTab(2));
       ref.read(navigationBackProvider.notifier).setLibraryUiState(
             searchOpen: false,
@@ -484,9 +488,15 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
             _lastSubTabIndex = library.tab;
           }
 
-          // Apply non-destructive filtering
-          final filteredTracks = library.tracks.where(filterState.isTrackAllowed).toList();
-          final folders = _groupTracksByFolder(filteredTracks, library.query);
+          // Apply non-destructive filtering.
+          // Files / Dosyalar always shows real files per folder untouched;
+          // Tracks, Albums, and Artists apply O(N) 2-tier duplicate deduplication when enabled.
+          final folderTracks =
+              library.tracks.where(filterState.isTrackAllowed).toList();
+          final filteredTracks = filterState.hideDuplicates
+              ? deduplicateTracks(folderTracks)
+              : folderTracks;
+          final folders = _groupTracksByFolder(folderTracks, library.query);
           FolderGroup? currentFolder;
           if (_selectedFolderPath != null) {
             for (final f in folders) {
@@ -954,6 +964,8 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
 
     return ListView.builder(
       padding: const EdgeInsets.only(top: 8, bottom: 180),
+      itemExtent: 72,
+      addAutomaticKeepAlives: false,
       itemCount: folders.length,
       itemBuilder: (context, index) {
         final folder = folders[index];
@@ -1375,6 +1387,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                     attachPrimaryScroller ? _tracksScrollController : null,
                 padding: const EdgeInsets.only(bottom: 180),
                 itemExtent: itemHeight,
+                addAutomaticKeepAlives: false,
                 itemCount: tracks.length,
                 itemBuilder: (itemContext, index) {
                   final track = tracks[index];
@@ -2054,6 +2067,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 180),
       itemExtent: 76,
+      addAutomaticKeepAlives: false,
       itemCount: artistEntries.length,
       itemBuilder: (_, index) {
         final entry = artistEntries[index];

@@ -1,6 +1,7 @@
 package com.sonea.app.widget
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.view.View
 import android.widget.RemoteViews
 import com.sonea.app.R
@@ -9,7 +10,9 @@ class SoneaQuickMixDockWidget : SoneaWidgetBase() {
 
     override fun buildRemoteViews(
         context: Context,
-        snapshot: SoneaWidgetSnapshot
+        appWidgetId: Int,
+        snapshot: SoneaWidgetSnapshot,
+        sharedCoverBitmap: Bitmap?
     ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.sonea_widget_quick_mix_dock)
 
@@ -19,12 +22,12 @@ class SoneaQuickMixDockWidget : SoneaWidgetBase() {
         views.setInt(R.id.sw_quick_shuffle_bg, "setColorFilter", snapshot.accentColor)
         views.setInt(R.id.sw_quick_shuffle_icon, "setColorFilter", snapshot.onAccentColor)
         views.setTextColor(R.id.sw_quick_shuffle_label, snapshot.onAccentColor)
-        attachActivityAction(
+        attachWidgetAction(
             context = context,
             views = views,
             viewId = R.id.sw_btn_quick_shuffle,
             action = ACTION_PLAY_SHUFFLED_ALL,
-            requestCode = 2501
+            requestCode = widgetRequestCode(appWidgetId, ORDINAL_QUICK_SHUFFLE)
         )
 
         // Left Bottom: Quick Play/Pause + Live Playing Wave
@@ -33,19 +36,19 @@ class SoneaQuickMixDockWidget : SoneaWidgetBase() {
         views.setImageViewResource(R.id.sw_btn_play, playIcon)
         views.setInt(R.id.sw_btn_play, "setColorFilter", snapshot.accentColor)
         applyEqualizerIndicator(views, snapshot)
-        attachTransportBroadcast(
+        attachWidgetAction(
             context = context,
             views = views,
             viewId = R.id.sw_btn_play_area,
             action = ACTION_PLAY_PAUSE,
-            requestCode = 2502
+            requestCode = widgetRequestCode(appWidgetId, ORDINAL_PLAY_AREA)
         )
-        attachTransportBroadcast(
+        attachWidgetAction(
             context = context,
             views = views,
             viewId = R.id.sw_btn_play,
             action = ACTION_PLAY_PAUSE,
-            requestCode = 2503
+            requestCode = widgetRequestCode(appWidgetId, ORDINAL_PLAY_PAUSE)
         )
 
         // Right Column: Up to 3 Playlist Shortcuts (custom cover art supported)
@@ -75,7 +78,7 @@ class SoneaQuickMixDockWidget : SoneaWidgetBase() {
                         pl.coverPath,
                         maxDimPx = 96
                     )
-                    if (customBmp != null) {
+                    if (customBmp != null && !customBmp.isRecycled) {
                         views.setInt(iconIds[i], "setColorFilter", 0)
                         views.setImageViewBitmap(iconIds[i], customBmp)
                     } else {
@@ -88,12 +91,12 @@ class SoneaQuickMixDockWidget : SoneaWidgetBase() {
                     views.setTextViewText(countIds[i], "${pl.trackCount}")
                     views.setTextColor(countIds[i], snapshot.subtextColor)
 
-                    attachActivityAction(
+                    attachWidgetAction(
                         context = context,
                         views = views,
                         viewId = rowIds[i],
                         action = ACTION_PLAY_PLAYLIST,
-                        requestCode = 2510 + i,
+                        requestCode = widgetRequestCode(appWidgetId, ORDINAL_PLAYLIST_BASE + i),
                         playlistId = pl.id
                     )
                 } else {
@@ -102,7 +105,12 @@ class SoneaQuickMixDockWidget : SoneaWidgetBase() {
             }
         }
 
-        attachOpenApp(context, views, R.id.sw_root, requestCode = 2500)
+        attachOpenApp(
+            context,
+            views,
+            R.id.sw_root,
+            requestCode = widgetRequestCode(appWidgetId, ORDINAL_OPEN_APP)
+        )
         return views
     }
 }

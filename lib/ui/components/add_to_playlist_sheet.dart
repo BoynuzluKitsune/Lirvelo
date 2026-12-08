@@ -380,9 +380,12 @@ class _AddToPlaylistSheetState extends ConsumerState<AddToPlaylistSheet> {
                               TextButton(
                                 onPressed: _submitting
                                     ? null
-                                    : () => setState(
+                                    : () {
+                                        _nameController.clear();
+                                        setState(
                                           () => _creatingInline = false,
-                                        ),
+                                        );
+                                      },
                                 child: Text(strings.cancel),
                               ),
                               const SizedBox(width: 6),

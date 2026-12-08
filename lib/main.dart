@@ -1,7 +1,9 @@
 import 'dart:ui' as ui;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sonea/core/app_lifecycle_provider.dart';
 import 'package:sonea/core/app_logger.dart';
+import 'package:sonea/playback/playback_controller.dart';
 import 'package:sonea/settings/app_settings_controller.dart';
 import 'package:sonea/src/rust/frb_generated.dart';
 import 'package:sonea/theme/theme_controller.dart';
@@ -34,11 +36,48 @@ Future<void> main() async {
   runApp(const ProviderScope(child: SoneaApp()));
 }
 
-class SoneaApp extends ConsumerWidget {
+class SoneaApp extends ConsumerStatefulWidget {
   const SoneaApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SoneaApp> createState() => _SoneaAppState();
+}
+
+class _SoneaAppState extends ConsumerState<SoneaApp>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final current = WidgetsBinding.instance.lifecycleState;
+    if (current != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ref
+            .read(appForegroundProvider.notifier)
+            .setForeground(current == AppLifecycleState.resumed);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    ref
+        .read(appForegroundProvider.notifier)
+        .setForeground(state == AppLifecycleState.resumed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Eagerly initialize PlaybackController even during headless cold-start
+    // (e.g. WidgetActionActivity waking AudioService before MainActivity runs).
+    ref.read(playbackControllerProvider);
     final themeTokens = ref.watch(themeControllerProvider);
     final textScaleFactor = ref.watch(
       appSettingsProvider.select((s) => s.textScaleFactor),

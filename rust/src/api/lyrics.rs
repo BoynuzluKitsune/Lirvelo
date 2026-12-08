@@ -18,33 +18,33 @@ use unicode_normalization::UnicodeNormalization;
 const MAX_LRC_BYTES: usize = 512 * 1024; // 512 KiB
 const MAX_HTTP_RESPONSE_BYTES: u64 = 2 * 1024 * 1024; // 2 MiB
 const CONNECT_TIMEOUT_MS: u64 = 2_500;
-const REQUEST_TIMEOUT_MS: u64 = 4_500;
-const PLAIN_FALLBACK_TIMEOUT_MS: u64 = 3_500;
-const RATE_LIMIT_COOLDOWN_SECS: u64 = 30;
+const REQUEST_TIMEOUT_MS: u64 = 4_000;
+const NEGATIVE_CACHE_TTL_SECS: i64 = 7 * 24 * 60 * 60; // 7 days
+const CIRCUIT_BREAKER_THRESHOLD: u32 = 3;
+const CIRCUIT_BREAKER_COOLDOWN_SECS: u64 = 5 * 60; // 5 minutes
 const BULK_WORKER_COUNT: usize = 5;
 const MIN_AUTO_MATCH_SCORE: f64 = 38.0;
 const HIGH_CONFIDENCE_SYNCED_SCORE: f64 = 72.0;
 const MUSIXMATCH_TOKEN_TTL_SECS: u64 = 20 * 60;
 
-const SONEA_USER_AGENT: &str = "Sonea/1.0 (https://github.com/sonea-player/sonea)";
+const SONEA_USER_AGENT: &str = "Sonea/1.2 (https://github.com/sonea-player/sonea)";
 const BROWSER_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 const NETEASE_REFERER: &str = "https://music.163.com/";
+const QQ_MUSIC_REFERER: &str = "https://y.qq.com/";
 const MUSIXMATCH_APP_ID: &str = "web-desktop-app-v1.0";
 
 static CANCEL_BULK_DOWNLOAD: AtomicBool = AtomicBool::new(false);
 static MUSIXMATCH_TOKEN_CACHE: OnceLock<Mutex<Option<(String, Instant)>>> = OnceLock::new();
 static SHARED_HTTP_CLIENT: OnceLock<Result<reqwest::blocking::Client, String>> = OnceLock::new();
-static PLAIN_FALLBACK_HTTP_CLIENT: OnceLock<Result<reqwest::blocking::Client, String>> =
-    OnceLock::new();
 
 #[derive(Debug, Clone, Copy)]
 enum ProviderId {
     Lrclib = 0,
     Kugou = 1,
     Netease = 2,
-    Musixmatch = 3,
-    LyricsOvh = 4,
+    QqMusic = 3,
+    Musixmatch = 4,
     Genius = 5,
 }
 
@@ -55,6 +55,15 @@ static PROVIDER_COOLDOWN_UNTIL: [AtomicU64; 6] = [
     AtomicU64::new(0),
     AtomicU64::new(0),
     AtomicU64::new(0),
+];
+
+static PROVIDER_FAILURE_STREAK: [AtomicU32; 6] = [
+    AtomicU32::new(0),
+    AtomicU32::new(0),
+    AtomicU32::new(0),
+    AtomicU32::new(0),
+    AtomicU32::new(0),
+    AtomicU32::new(0),
 ];
 
 fn now_epoch_secs() -> u64 {
@@ -77,14 +86,61 @@ fn is_provider_in_cooldown(provider: ProviderId) -> bool {
     is_provider_in_cooldown_at(provider, now_epoch_secs())
 }
 
-fn note_http_status(provider: ProviderId, status: reqwest::StatusCode) {
-    if status.as_u16() == 429 {
-        trigger_provider_cooldown_at(provider, now_epoch_secs(), RATE_LIMIT_COOLDOWN_SECS);
+/// Records a consecutive failure (timeout, network error, 429/403/5xx, or captcha)
+/// for [provider]. After [CIRCUIT_BREAKER_THRESHOLD] (3) consecutive failures,
+/// trips a 5-minute cooldown and resets the streak counter.
+fn record_provider_failure_at(provider: ProviderId, now_secs: u64) -> bool {
+    let idx = provider as usize;
+    let streak = PROVIDER_FAILURE_STREAK[idx].fetch_add(1, Ordering::Relaxed) + 1;
+    if streak >= CIRCUIT_BREAKER_THRESHOLD {
+        PROVIDER_FAILURE_STREAK[idx].store(0, Ordering::Relaxed);
+        trigger_provider_cooldown_at(provider, now_secs, CIRCUIT_BREAKER_COOLDOWN_SECS);
+        return true;
+    }
+    false
+}
+
+fn record_provider_failure(provider: ProviderId) {
+    let _ = record_provider_failure_at(provider, now_epoch_secs());
+}
+
+fn record_provider_success(provider: ProviderId) {
+    PROVIDER_FAILURE_STREAK[provider as usize].store(0, Ordering::Relaxed);
+}
+
+fn note_http_status_at(provider: ProviderId, status: reqwest::StatusCode, now_secs: u64) {
+    let code = status.as_u16();
+    if code == 429 || code == 403 || status.is_server_error() {
+        let _ = record_provider_failure_at(provider, now_secs);
+    } else if status.is_success() || code == 404 {
+        record_provider_success(provider);
     }
 }
 
-pub fn cancel_bulk_download() {
+fn note_http_status(provider: ProviderId, status: reqwest::StatusCode) {
+    note_http_status_at(provider, status, now_epoch_secs());
+}
+
+fn is_cancelled(cancel_flag: Option<&AtomicBool>) -> bool {
+    cancel_flag.is_some_and(|flag| flag.load(Ordering::SeqCst))
+}
+
+fn is_negative_cache_fresh(last_checked_at: i64, last_attempt_at: i64, now_secs: i64) -> bool {
+    let checked = if last_checked_at > 0 {
+        last_checked_at
+    } else {
+        last_attempt_at
+    };
+    checked > 0 && now_secs.saturating_sub(checked) < NEGATIVE_CACHE_TTL_SECS
+}
+
+/// Immediately signals all running bulk lyrics download worker threads to stop.
+pub fn cancel_bulk_lyrics_download() {
     CANCEL_BULK_DOWNLOAD.store(true, Ordering::SeqCst);
+}
+
+pub fn cancel_bulk_download() {
+    cancel_bulk_lyrics_download();
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -381,6 +437,8 @@ pub fn is_likely_instrumental_metadata(title: &str, album: &str, file_path: &str
         "(inst)",
         "[inst.]",
         "[inst]",
+        "(off vocal)",
+        "[off vocal]",
         "off vocal",
         "off-vocal",
         "karaoke ver",
@@ -388,6 +446,8 @@ pub fn is_likely_instrumental_metadata(title: &str, album: &str, file_path: &str
         "[karaoke]",
         "(bgm)",
         "[bgm]",
+        "(ost)",
+        "[ost]",
         "background music",
         "w/o vocals",
         "without vocals",
@@ -395,9 +455,15 @@ pub fn is_likely_instrumental_metadata(title: &str, album: &str, file_path: &str
         "(piano ver.)",
         "(piano ver)",
         "(piano version)",
+        "(orchestral)",
+        "[orchestral]",
         "(orchestral ver.)",
         "(orchestral ver)",
         "(orchestral version)",
+        "(acoustic inst)",
+        "[acoustic inst]",
+        "(acoustic inst.)",
+        "(acoustic instrumental)",
         "(music box)",
         "[music box]",
     ];
@@ -416,17 +482,36 @@ pub fn is_likely_instrumental_metadata(title: &str, album: &str, file_path: &str
     // Conservative classical instrumental form detection
     const CLASSICAL_FORMS: &[&str] = &[
         "symphony no.",
+        "symphony in ",
+        "concerto no.",
+        "concerto in ",
         "piano concerto",
         "violin concerto",
         "cello concerto",
+        "sonata no.",
+        "sonata in ",
         "piano sonata",
         "violin sonata",
+        "cello sonata",
         "string quartet",
+        "nocturne no.",
         "nocturne in ",
+        "nocturne op.",
+        "etude no.",
+        "etude in ",
         "etude op.",
+        "étude no.",
+        "étude in ",
         "étude op.",
+        "prelude no.",
+        "prelude in ",
         "prelude op.",
+        "prélude no.",
+        "prélude in ",
         "prélude op.",
+        "waltz no.",
+        "waltz in ",
+        "waltz op.",
         "ballade no.",
         "mazurka op.",
         "impromptu op.",
@@ -437,12 +522,12 @@ pub fn is_likely_instrumental_metadata(title: &str, album: &str, file_path: &str
         }
     }
 
-    // Catalog number (BWV / KV / Op.) paired with classical movement/tempo markers
-    let combined = format!("{norm_title} {norm_album}");
-    let has_catalog = combined.contains("bwv ")
-        || combined.contains("kv ")
-        || combined.contains("op. ")
-        || combined.contains("op.");
+    // Catalog number (BWV / KV / Op.) paired with classical form/movement markers
+    let combined = format!(" {norm_title} {norm_album} ");
+    let has_catalog = combined.contains(" bwv ")
+        || combined.contains(" kv ")
+        || combined.contains(" op. ")
+        || combined.contains(" op.");
     if has_catalog {
         const CLASSICAL_MOVEMENTS: &[&str] = &[
             "allegro",
@@ -460,9 +545,12 @@ pub fn is_likely_instrumental_metadata(title: &str, album: &str, file_path: &str
             "concerto",
             "symphony",
             "prelude",
+            "prélude",
             "fugue",
             "nocturne",
             "etude",
+            "étude",
+            "waltz",
         ];
         if CLASSICAL_MOVEMENTS.iter().any(|m| combined.contains(m)) {
             return true;
@@ -502,29 +590,63 @@ pub fn get_lyrics(
     allow_network: bool,
     force_refresh: bool,
 ) -> Result<Option<LyricsResult>, String> {
+    get_lyrics_internal(db_path, track_id, allow_network, force_refresh, None)
+}
+
+fn get_lyrics_internal(
+    db_path: String,
+    track_id: i64,
+    allow_network: bool,
+    force_refresh: bool,
+    cancel_flag: Option<&AtomicBool>,
+) -> Result<Option<LyricsResult>, String> {
     let conn = get_connection(&db_path)?;
 
+    let track_sql = format!("{} WHERE t.id = ?1", crate::api::library::TRACK_SELECT);
     let track: Track = conn
-        .query_row(
-            "SELECT t.id,t.path,t.title,t.artist,t.album,t.album_artist,t.duration_ms,t.track_no,t.year,t.format,t.bitrate,t.sample_rate,t.bit_depth,t.channels,t.cover_path,t.file_modified,t.added_at,COALESCE(p.play_count,0),p.last_played,t.replaygain_track_gain,t.replaygain_album_gain,t.replaygain_track_peak FROM tracks t LEFT JOIN play_stats p ON p.track_id=t.id WHERE t.id=?1",
-            [track_id],
-            crate::api::library::map_track,
-        )
+        .query_row(&track_sql, [track_id], crate::api::library::map_track)
         .map_err(|e| e.to_string())?;
 
-    // Read existing cached lyrics once so we can serve immediately (when !force_refresh)
-    // OR safely preserve them if a force-refresh upgrade encounters a transient failure.
+    // Read existing cached lyrics once so we can serve immediately (when !force_refresh),
+    // enforce the 7-day negative-cache TTL on `not_found` rows, OR safely preserve
+    // previously cached lyrics if a force-refresh encounters a transient failure.
+    let mut negative_cache_fresh = false;
     let existing_cached: Option<LyricsResult> = {
-        let cached: Option<(String, Option<String>, Option<String>, String)> = conn
+        struct CachedLyricsRow {
+            source: String,
+            synced_lrc: Option<String>,
+            plain: Option<String>,
+            status: String,
+            last_checked_at: i64,
+            last_attempt_at: i64,
+        }
+        let cached: Option<CachedLyricsRow> = conn
             .query_row(
-                "SELECT source, synced_lrc, plain, status FROM lyrics WHERE track_id = ?1",
+                "SELECT source, synced_lrc, plain, status, last_checked_at, last_attempt_at FROM lyrics WHERE track_id = ?1",
                 [track_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| {
+                    Ok(CachedLyricsRow {
+                        source: r.get(0)?,
+                        synced_lrc: r.get(1)?,
+                        plain: r.get(2)?,
+                        status: r.get(3)?,
+                        last_checked_at: r.get(4)?,
+                        last_attempt_at: r.get(5)?,
+                    })
+                },
             )
             .optional()
             .map_err(|e| e.to_string())?;
 
-        cached.and_then(|(source, synced_lrc, plain, status)| {
+        cached.and_then(|row| {
+            let CachedLyricsRow {
+                source,
+                synced_lrc,
+                plain,
+                status,
+                last_checked_at,
+                last_attempt_at,
+            } = row;
             if status == "instrumental" {
                 return Some(LyricsResult {
                     track_id,
@@ -534,6 +656,11 @@ pub fn get_lyrics(
                     is_instrumental: true,
                     source,
                 });
+            }
+            if status == "not_found" {
+                negative_cache_fresh =
+                    is_negative_cache_fresh(last_checked_at, last_attempt_at, now_ts());
+                return None;
             }
             if status != "found" {
                 return None;
@@ -593,11 +720,12 @@ pub fn get_lyrics(
         ) {
             let now = now_ts();
             let _ = conn.execute(
-                "INSERT INTO lyrics(track_id, source, synced_lrc, plain, status, fetched_at, last_attempt_at)
-                 VALUES(?1, 'heuristic', NULL, NULL, 'instrumental', ?2, ?2)
+                "INSERT INTO lyrics(track_id, source, synced_lrc, plain, status, fetched_at, last_attempt_at, last_checked_at)
+                 VALUES(?1, 'heuristic', NULL, NULL, 'instrumental', ?2, ?2, ?2)
                  ON CONFLICT(track_id) DO UPDATE SET
                      source='heuristic', synced_lrc=NULL, plain=NULL,
-                     status='instrumental', fetched_at=excluded.fetched_at, last_attempt_at=excluded.last_attempt_at",
+                     status='instrumental', fetched_at=excluded.fetched_at,
+                     last_attempt_at=excluded.last_attempt_at, last_checked_at=excluded.last_checked_at",
                 params![track_id, now],
             );
             return Ok(Some(LyricsResult {
@@ -611,16 +739,25 @@ pub fn get_lyrics(
         }
     }
 
-    if !allow_network {
+    if !allow_network || is_cancelled(cancel_flag) {
         return Ok(existing_cached);
     }
 
-    // Stages 1-3: Fast-path LRCLIB exact -> Parallel 4-provider race -> Parallel plain fallback
+    // Stage 0d: 7-day negative-cache TTL skips automatic re-fetching on `not_found` rows.
+    // Manual Retry (`force_refresh: true`) and manual Search always bypass TTL.
+    if !force_refresh && negative_cache_fresh {
+        return Ok(None);
+    }
+
+    // Stages 1-2: Fast-path LRCLIB exact -> Parallel JSON synced race (LRCLIB, KuGou, NetEase, QQ Music, Musixmatch)
     log::debug!(
-        "[Lyrics] Running parallel synced-first cascade for track #{}",
+        "[Lyrics] Running fast JSON synced-first cascade for track #{}",
         track.id
     );
-    let fetched = fetch_six_provider_lyrics(&track)?;
+    let fetched = fetch_synced_provider_lyrics(&track, cancel_flag)?;
+    if is_cancelled(cancel_flag) && fetched.is_none() {
+        return Ok(existing_cached);
+    }
     let now = now_ts();
 
     if let Some(best) = fetched {
@@ -632,11 +769,12 @@ pub fn get_lyrics(
                 }
             }
             conn.execute(
-                "INSERT INTO lyrics(track_id, source, synced_lrc, plain, status, fetched_at, last_attempt_at)
-                 VALUES(?1, ?2, NULL, NULL, 'instrumental', ?3, ?3)
+                "INSERT INTO lyrics(track_id, source, synced_lrc, plain, status, fetched_at, last_attempt_at, last_checked_at)
+                 VALUES(?1, ?2, NULL, NULL, 'instrumental', ?3, ?3, ?3)
                  ON CONFLICT(track_id) DO UPDATE SET
                      source=excluded.source, synced_lrc=NULL, plain=NULL,
-                     status='instrumental', fetched_at=excluded.fetched_at, last_attempt_at=excluded.last_attempt_at",
+                     status='instrumental', fetched_at=excluded.fetched_at,
+                     last_attempt_at=excluded.last_attempt_at, last_checked_at=excluded.last_checked_at",
                 params![track_id, best.source, now],
             )
             .map_err(|e| e.to_string())?;
@@ -664,11 +802,12 @@ pub fn get_lyrics(
         let plain_val = best.plain_lyrics.as_deref();
 
         conn.execute(
-            "INSERT INTO lyrics(track_id, source, synced_lrc, plain, status, fetched_at, last_attempt_at)
-             VALUES(?1, ?2, ?3, ?4, 'found', ?5, ?5)
+            "INSERT INTO lyrics(track_id, source, synced_lrc, plain, status, fetched_at, last_attempt_at, last_checked_at)
+             VALUES(?1, ?2, ?3, ?4, 'found', ?5, ?5, ?5)
              ON CONFLICT(track_id) DO UPDATE SET
                  source=excluded.source, synced_lrc=excluded.synced_lrc, plain=excluded.plain,
-                 status='found', fetched_at=excluded.fetched_at, last_attempt_at=excluded.last_attempt_at",
+                 status='found', fetched_at=excluded.fetched_at,
+                 last_attempt_at=excluded.last_attempt_at, last_checked_at=excluded.last_checked_at",
             params![track_id, best.source, synced_val, plain_val, now],
         )
         .map_err(|e| e.to_string())?;
@@ -691,16 +830,16 @@ pub fn get_lyrics(
     } else if existing_cached.is_some() {
         // Preserve already-cached lyrics/instrumental status if force-refresh hits a transient error.
         let _ = conn.execute(
-            "UPDATE lyrics SET last_attempt_at = ?1 WHERE track_id = ?2",
+            "UPDATE lyrics SET last_attempt_at = ?1, last_checked_at = ?1 WHERE track_id = ?2",
             params![now, track_id],
         );
         Ok(existing_cached)
     } else {
         conn.execute(
-            "INSERT INTO lyrics(track_id, source, synced_lrc, plain, status, fetched_at, last_attempt_at)
-             VALUES(?1, 'cascade', NULL, NULL, 'not_found', ?2, ?2)
+            "INSERT INTO lyrics(track_id, source, synced_lrc, plain, status, fetched_at, last_attempt_at, last_checked_at)
+             VALUES(?1, 'cascade', NULL, NULL, 'not_found', ?2, ?2, ?2)
              ON CONFLICT(track_id) DO UPDATE SET
-                 status='not_found', last_attempt_at=excluded.last_attempt_at",
+                 status='not_found', last_attempt_at=excluded.last_attempt_at, last_checked_at=excluded.last_checked_at",
             params![track_id, now],
         )
         .map_err(|e| e.to_string())?;
@@ -709,7 +848,25 @@ pub fn get_lyrics(
     }
 }
 
-/// Bypasses any negative/stale cache and re-runs the full 6-provider online cascade.
+/// Permanently marks [track_id] as an instrumental track (`source = 'manual_instrumental'`),
+/// which is preserved across automatic lyrics cache clears just like custom lyrics.
+pub fn mark_track_instrumental(db_path: String, track_id: i64) -> Result<(), String> {
+    let conn = get_connection(&db_path)?;
+    let now = now_ts();
+    conn.execute(
+        "INSERT INTO lyrics(track_id, source, synced_lrc, plain, status, fetched_at, last_attempt_at, last_checked_at)
+         VALUES(?1, 'manual_instrumental', NULL, NULL, 'instrumental', ?2, ?2, ?2)
+         ON CONFLICT(track_id) DO UPDATE SET
+             source='manual_instrumental', synced_lrc=NULL, plain=NULL,
+             status='instrumental', fetched_at=excluded.fetched_at,
+             last_attempt_at=excluded.last_attempt_at, last_checked_at=excluded.last_checked_at",
+        params![track_id, now],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Bypasses any negative/stale cache and re-runs the online synced-first cascade.
 pub fn refetch_track_lyrics(
     db_path: String,
     track_id: i64,
@@ -717,8 +874,8 @@ pub fn refetch_track_lyrics(
     get_lyrics(db_path, track_id, true, true)
 }
 
-/// Searches LRCLIB, KuGou, NetEase, and Musixmatch and returns deduplicated,
-/// score-sorted candidates for the in-app manual lyrics picker.
+/// Searches LRCLIB, KuGou, NetEase, QQ Music, Musixmatch, and Genius (manual-only)
+/// and returns deduplicated, score-sorted candidates for the in-app manual lyrics picker.
 pub fn search_lyrics_candidates(
     query: String,
     artist: Option<String>,
@@ -738,26 +895,35 @@ pub fn search_lyrics_candidates(
 
     let client = shared_http_client()?;
 
-    // Run all 4 synced-capable providers CONCURRENTLY via std::thread::scope (~1s total)
-    let (lrclib_res, kugou_res, netease_res, mxm_res) = std::thread::scope(|s| {
-        let h_lrc = s.spawn(|| search_lrclib_candidates(client, &dq));
-        let h_kg = s.spawn(|| search_kugou_candidates(client, &dq, 3));
-        let h_ne = s.spawn(|| search_netease_candidates(client, &dq, 3));
-        let h_mxm = s.spawn(|| fetch_musixmatch_candidate(client, &dq));
-        (
-            h_lrc.join().unwrap_or_default(),
-            h_kg.join().unwrap_or_default(),
-            h_ne.join().unwrap_or_default(),
-            h_mxm.join().ok().flatten(),
-        )
-    });
+    // Run all synced JSON providers + manual-only Genius CONCURRENTLY via std::thread::scope
+    let (lrclib_res, kugou_res, netease_res, qq_res, mxm_res, genius_res) =
+        std::thread::scope(|s| {
+            let h_lrc = s.spawn(|| search_lrclib_candidates(client, &dq, None));
+            let h_kg = s.spawn(|| search_kugou_candidates(client, &dq, 3, None));
+            let h_ne = s.spawn(|| search_netease_candidates(client, &dq, 3, None));
+            let h_qq = s.spawn(|| search_qq_music_candidates(client, &dq, 3, None));
+            let h_mxm = s.spawn(|| fetch_musixmatch_candidate(client, &dq, None));
+            let h_gen = s.spawn(|| fetch_genius_lyrics(client, &dq));
+            (
+                h_lrc.join().unwrap_or_default(),
+                h_kg.join().unwrap_or_default(),
+                h_ne.join().unwrap_or_default(),
+                h_qq.join().unwrap_or_default(),
+                h_mxm.join().ok().flatten(),
+                h_gen.join().ok().flatten(),
+            )
+        });
 
     let mut candidates = Vec::new();
     candidates.extend(lrclib_res);
     candidates.extend(kugou_res);
     candidates.extend(netease_res);
+    candidates.extend(qq_res);
     if let Some(mxm) = mxm_res {
         candidates.push(mxm);
+    }
+    if let Some(gen) = genius_res {
+        candidates.push(gen);
     }
 
     // Manual picker shows singable lyrics candidates (exclude instrumental-only markers)
@@ -846,11 +1012,12 @@ pub fn save_custom_lyrics(
     let conn = get_connection(&db_path)?;
     let now = now_ts();
     conn.execute(
-        "INSERT INTO lyrics(track_id, source, synced_lrc, plain, status, fetched_at, last_attempt_at)
-         VALUES(?1, ?2, ?3, ?4, 'found', ?5, ?5)
+        "INSERT INTO lyrics(track_id, source, synced_lrc, plain, status, fetched_at, last_attempt_at, last_checked_at)
+         VALUES(?1, ?2, ?3, ?4, 'found', ?5, ?5, ?5)
          ON CONFLICT(track_id) DO UPDATE SET
              source=excluded.source, synced_lrc=excluded.synced_lrc, plain=excluded.plain,
-             status='found', fetched_at=excluded.fetched_at, last_attempt_at=excluded.last_attempt_at",
+             status='found', fetched_at=excluded.fetched_at,
+             last_attempt_at=excluded.last_attempt_at, last_checked_at=excluded.last_checked_at",
         params![
             track_id,
             final_source,
@@ -936,8 +1103,36 @@ struct NeteaseLyricBody {
 }
 
 #[derive(Deserialize)]
-struct LyricsOvhResponse {
-    lyrics: Option<String>,
+struct QqSearchRoot {
+    data: Option<QqSearchData>,
+}
+
+#[derive(Deserialize)]
+struct QqSearchData {
+    song: Option<QqSongPage>,
+}
+
+#[derive(Deserialize)]
+struct QqSongPage {
+    list: Option<Vec<QqSongItem>>,
+}
+
+#[derive(Deserialize)]
+struct QqSongItem {
+    songmid: Option<String>,
+    songname: Option<String>,
+    singer: Option<Vec<QqSinger>>,
+    interval: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct QqSinger {
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct QqLyricRoot {
+    lyric: Option<String>,
 }
 
 fn shared_http_client() -> Result<&'static reqwest::blocking::Client, String> {
@@ -948,22 +1143,6 @@ fn shared_http_client() -> Result<&'static reqwest::blocking::Client, String> {
                 .timeout(Duration::from_millis(REQUEST_TIMEOUT_MS))
                 .https_only(true)
                 .pool_max_idle_per_host(8)
-                .user_agent(SONEA_USER_AGENT)
-                .build()
-                .map_err(|e| e.to_string())
-        })
-        .as_ref()
-        .map_err(Clone::clone)
-}
-
-fn shared_plain_fallback_client() -> Result<&'static reqwest::blocking::Client, String> {
-    PLAIN_FALLBACK_HTTP_CLIENT
-        .get_or_init(|| {
-            reqwest::blocking::Client::builder()
-                .connect_timeout(Duration::from_millis(CONNECT_TIMEOUT_MS))
-                .timeout(Duration::from_millis(PLAIN_FALLBACK_TIMEOUT_MS))
-                .https_only(true)
-                .pool_max_idle_per_host(6)
                 .user_agent(SONEA_USER_AGENT)
                 .build()
                 .map_err(|e| e.to_string())
@@ -2209,8 +2388,10 @@ fn fetch_lrclib_exact(
     artist: &str,
     album: &str,
     dq: &DecomposedQuery,
+    cancel_flag: Option<&AtomicBool>,
 ) -> Option<ScoredCandidate> {
-    if is_provider_in_cooldown(ProviderId::Lrclib)
+    if is_cancelled(cancel_flag)
+        || is_provider_in_cooldown(ProviderId::Lrclib)
         || title.is_empty()
         || artist.is_empty()
         || dq.duration_secs <= 0.0
@@ -2234,7 +2415,13 @@ fn fetch_lrclib_exact(
         )
     };
 
-    let resp = client.get(&url).send().ok()?;
+    let resp = match client.get(&url).send() {
+        Ok(r) => r,
+        Err(_) => {
+            record_provider_failure(ProviderId::Lrclib);
+            return None;
+        }
+    };
     note_http_status(ProviderId::Lrclib, resp.status());
     let data = read_bounded_json::<LrclibResponse>(resp)?;
     extract_lrclib_candidate(data, dq)
@@ -2243,8 +2430,9 @@ fn fetch_lrclib_exact(
 fn search_lrclib_candidates(
     client: &reqwest::blocking::Client,
     dq: &DecomposedQuery,
+    cancel_flag: Option<&AtomicBool>,
 ) -> Vec<ScoredCandidate> {
-    if is_provider_in_cooldown(ProviderId::Lrclib) {
+    if is_cancelled(cancel_flag) || is_provider_in_cooldown(ProviderId::Lrclib) {
         return Vec::new();
     }
 
@@ -2268,17 +2456,22 @@ fn search_lrclib_candidates(
 
     let mut out = Vec::new();
     for url in urls {
-        if is_provider_in_cooldown(ProviderId::Lrclib) {
+        if is_cancelled(cancel_flag) || is_provider_in_cooldown(ProviderId::Lrclib) {
             return out;
         }
-        if let Ok(resp) = client.get(&url).send() {
-            note_http_status(ProviderId::Lrclib, resp.status());
-            if let Some(items) = read_bounded_json::<Vec<LrclibResponse>>(resp) {
-                for item in items.into_iter().take(12) {
-                    if let Some(cand) = extract_lrclib_candidate(item, dq) {
-                        out.push(cand);
+        match client.get(&url).send() {
+            Ok(resp) => {
+                note_http_status(ProviderId::Lrclib, resp.status());
+                if let Some(items) = read_bounded_json::<Vec<LrclibResponse>>(resp) {
+                    for item in items.into_iter().take(12) {
+                        if let Some(cand) = extract_lrclib_candidate(item, dq) {
+                            out.push(cand);
+                        }
                     }
                 }
+            }
+            Err(_) => {
+                record_provider_failure(ProviderId::Lrclib);
             }
         }
         if out
@@ -2291,18 +2484,26 @@ fn search_lrclib_candidates(
 
     // Fallback: title-only search + CJK/Romaji variants (critical when artist tag is a channel/wrong)
     for variant in dq.title_variants.iter().take(3) {
-        if variant.is_empty() || is_provider_in_cooldown(ProviderId::Lrclib) {
+        if variant.is_empty()
+            || is_cancelled(cancel_flag)
+            || is_provider_in_cooldown(ProviderId::Lrclib)
+        {
             continue;
         }
         let q_url = format!("https://lrclib.net/api/search?q={}", urlencode(variant));
-        if let Ok(resp) = client.get(&q_url).send() {
-            note_http_status(ProviderId::Lrclib, resp.status());
-            if let Some(items) = read_bounded_json::<Vec<LrclibResponse>>(resp) {
-                for item in items.into_iter().take(10) {
-                    if let Some(cand) = extract_lrclib_candidate(item, dq) {
-                        out.push(cand);
+        match client.get(&q_url).send() {
+            Ok(resp) => {
+                note_http_status(ProviderId::Lrclib, resp.status());
+                if let Some(items) = read_bounded_json::<Vec<LrclibResponse>>(resp) {
+                    for item in items.into_iter().take(10) {
+                        if let Some(cand) = extract_lrclib_candidate(item, dq) {
+                            out.push(cand);
+                        }
                     }
                 }
+            }
+            Err(_) => {
+                record_provider_failure(ProviderId::Lrclib);
             }
         }
         if out
@@ -2324,8 +2525,9 @@ fn search_kugou_candidates(
     client: &reqwest::blocking::Client,
     dq: &DecomposedQuery,
     max_downloads: usize,
+    cancel_flag: Option<&AtomicBool>,
 ) -> Vec<ScoredCandidate> {
-    if is_provider_in_cooldown(ProviderId::Kugou) {
+    if is_cancelled(cancel_flag) || is_provider_in_cooldown(ProviderId::Kugou) {
         return Vec::new();
     }
 
@@ -2345,7 +2547,7 @@ fn search_kugou_candidates(
 
     let mut out = Vec::new();
     for keyword in keywords {
-        if is_provider_in_cooldown(ProviderId::Kugou) {
+        if is_cancelled(cancel_flag) || is_provider_in_cooldown(ProviderId::Kugou) {
             return out;
         }
         let url = if dq.duration_ms > 0 {
@@ -2361,12 +2563,16 @@ fn search_kugou_candidates(
             )
         };
 
-        let Ok(resp) = client
+        let resp = match client
             .get(&url)
             .header("User-Agent", BROWSER_USER_AGENT)
             .send()
-        else {
-            continue;
+        {
+            Ok(r) => r,
+            Err(_) => {
+                record_provider_failure(ProviderId::Kugou);
+                continue;
+            }
         };
         note_http_status(ProviderId::Kugou, resp.status());
         let Some(root) = read_bounded_json::<KugouSearchRoot>(resp) else {
@@ -2412,7 +2618,10 @@ fn search_kugou_candidates(
         for (meta_score, id, accesskey, song, singer, dur_secs) in
             ranked.into_iter().take(max_downloads)
         {
-            if meta_score < 12.0 || is_provider_in_cooldown(ProviderId::Kugou) {
+            if meta_score < 12.0
+                || is_cancelled(cancel_flag)
+                || is_provider_in_cooldown(ProviderId::Kugou)
+            {
                 continue;
             }
             let dl_url = format!(
@@ -2420,12 +2629,16 @@ fn search_kugou_candidates(
                 urlencode(&id),
                 urlencode(&accesskey)
             );
-            let Ok(dl_resp) = client
+            let dl_resp = match client
                 .get(&dl_url)
                 .header("User-Agent", BROWSER_USER_AGENT)
                 .send()
-            else {
-                continue;
+            {
+                Ok(r) => r,
+                Err(_) => {
+                    record_provider_failure(ProviderId::Kugou);
+                    continue;
+                }
             };
             note_http_status(ProviderId::Kugou, dl_resp.status());
             let Some(dl_root) = read_bounded_json::<KugouDownloadRoot>(dl_resp) else {
@@ -2516,8 +2729,9 @@ fn search_netease_candidates(
     client: &reqwest::blocking::Client,
     dq: &DecomposedQuery,
     max_lyric_fetches: usize,
+    cancel_flag: Option<&AtomicBool>,
 ) -> Vec<ScoredCandidate> {
-    if is_provider_in_cooldown(ProviderId::Netease) {
+    if is_cancelled(cancel_flag) || is_provider_in_cooldown(ProviderId::Netease) {
         return Vec::new();
     }
 
@@ -2542,7 +2756,7 @@ fn search_netease_candidates(
     let mut fetched_song_ids = HashSet::new();
 
     for query in queries {
-        if is_provider_in_cooldown(ProviderId::Netease) {
+        if is_cancelled(cancel_flag) || is_provider_in_cooldown(ProviderId::Netease) {
             return out;
         }
         let form_body = format!("s={}&type=1&limit=8&offset=0", urlencode(&query));
@@ -2556,7 +2770,10 @@ fn search_netease_candidates(
             .send()
         {
             Ok(r) => r,
-            Err(_) => continue,
+            Err(_) => {
+                record_provider_failure(ProviderId::Netease);
+                continue;
+            }
         };
         note_http_status(ProviderId::Netease, resp.status());
 
@@ -2608,6 +2825,7 @@ fn search_netease_candidates(
         {
             if meta_score < 12.0
                 || !fetched_song_ids.insert(song_id)
+                || is_cancelled(cancel_flag)
                 || is_provider_in_cooldown(ProviderId::Netease)
             {
                 continue;
@@ -2615,14 +2833,18 @@ fn search_netease_candidates(
             let lyric_url = format!(
                 "https://music.163.com/api/song/lyric?id={song_id}&lv=1&kv=1&tv=-1"
             );
-            let Ok(lresp) = client
+            let lresp = match client
                 .get(&lyric_url)
                 .header("Referer", NETEASE_REFERER)
                 .header("User-Agent", BROWSER_USER_AGENT)
                 .header("Cookie", "os=pc")
                 .send()
-            else {
-                continue;
+            {
+                Ok(r) => r,
+                Err(_) => {
+                    record_provider_failure(ProviderId::Netease);
+                    continue;
+                }
             };
             note_http_status(ProviderId::Netease, lresp.status());
             let Some(lroot) = read_bounded_json::<NeteaseLyricRoot>(lresp) else {
@@ -2733,6 +2955,228 @@ fn search_netease_candidates(
 }
 
 // ============================================================================
+// Stage 4b: QQ Music (Fast JSON Search + Synced LRC with Referer: https://y.qq.com/)
+// ============================================================================
+
+/// Decodes a QQ Music lyric field (supports both `nobase64=1` plain LRC and
+/// Base64-encoded LRC fallback) and decodes HTML entities.
+fn decode_qq_music_lyric_text(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let decoded_utf8 = if !trimmed.contains('[') && !trimmed.contains('\n') {
+        if let Some(bytes) = decode_base64(trimmed) {
+            String::from_utf8(bytes).ok()?
+        } else {
+            trimmed.to_string()
+        }
+    } else {
+        trimmed.to_string()
+    };
+    let no_bom = decoded_utf8
+        .strip_prefix('\u{FEFF}')
+        .unwrap_or(&decoded_utf8);
+    let cleaned = decode_html_entities(no_bom).trim().to_string();
+    if cleaned.is_empty() || cleaned.len() > MAX_LRC_BYTES {
+        None
+    } else {
+        Some(cleaned)
+    }
+}
+
+fn search_qq_music_candidates(
+    client: &reqwest::blocking::Client,
+    dq: &DecomposedQuery,
+    max_downloads: usize,
+    cancel_flag: Option<&AtomicBool>,
+) -> Vec<ScoredCandidate> {
+    if is_cancelled(cancel_flag) || is_provider_in_cooldown(ProviderId::QqMusic) {
+        return Vec::new();
+    }
+
+    let mut queries = Vec::new();
+    let primary = format!("{} {}", dq.clean_title, dq.clean_artist)
+        .trim()
+        .to_string();
+    if !primary.is_empty() {
+        queries.push(primary);
+    }
+    for v in dq.title_variants.iter().skip(1).take(2) {
+        let alt = format!("{v} {}", dq.clean_artist).trim().to_string();
+        if !alt.is_empty() && !queries.contains(&alt) {
+            queries.push(alt);
+        }
+    }
+    if queries.is_empty() {
+        return Vec::new();
+    }
+
+    let mut out = Vec::new();
+    let mut fetched_mids = HashSet::new();
+
+    for query in queries {
+        if is_cancelled(cancel_flag) || is_provider_in_cooldown(ProviderId::QqMusic) {
+            return out;
+        }
+        let search_url = format!(
+            "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?w={}&p=1&n=6&format=json",
+            urlencode(&query)
+        );
+        let resp = match client
+            .get(&search_url)
+            .header("Referer", QQ_MUSIC_REFERER)
+            .header("User-Agent", BROWSER_USER_AGENT)
+            .send()
+        {
+            Ok(r) => r,
+            Err(_) => {
+                record_provider_failure(ProviderId::QqMusic);
+                continue;
+            }
+        };
+        note_http_status(ProviderId::QqMusic, resp.status());
+        let Some(root) = read_bounded_json::<QqSearchRoot>(resp) else {
+            continue;
+        };
+        let list = root
+            .data
+            .and_then(|d| d.song)
+            .and_then(|s| s.list)
+            .unwrap_or_default();
+        if list.is_empty() {
+            continue;
+        }
+
+        let mut ranked: Vec<(f64, String, String, String, Option<u32>)> = list
+            .into_iter()
+            .filter_map(|song| {
+                let mid = song.songmid?.trim().to_string();
+                let name = song.songname?.trim().to_string();
+                if mid.is_empty() || name.is_empty() {
+                    return None;
+                }
+                let artist_str = song
+                    .singer
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|s| s.name)
+                    .map(|n| n.trim().to_string())
+                    .filter(|n| !n.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let dur_secs = song.interval.filter(|s| *s > 0);
+                let sim = best_title_similarity(&name, &dq.title_variants);
+                let meta_score = score_candidate_with_sim(
+                    sim,
+                    &artist_str,
+                    dur_secs,
+                    false,
+                    &dq.clean_artist,
+                    dq.duration_secs,
+                );
+                Some((meta_score, mid, name, artist_str, dur_secs))
+            })
+            .collect();
+
+        ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+
+        for (meta_score, mid, title, artist, dur_secs) in
+            ranked.into_iter().take(max_downloads)
+        {
+            if meta_score < 12.0
+                || !fetched_mids.insert(mid.clone())
+                || is_cancelled(cancel_flag)
+                || is_provider_in_cooldown(ProviderId::QqMusic)
+            {
+                continue;
+            }
+            let lyric_url = format!(
+                "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid={}&format=json&nobase64=1",
+                urlencode(&mid)
+            );
+            let lresp = match client
+                .get(&lyric_url)
+                .header("Referer", QQ_MUSIC_REFERER)
+                .header("User-Agent", BROWSER_USER_AGENT)
+                .send()
+            {
+                Ok(r) => r,
+                Err(_) => {
+                    record_provider_failure(ProviderId::QqMusic);
+                    continue;
+                }
+            };
+            note_http_status(ProviderId::QqMusic, lresp.status());
+            let Some(lroot) = read_bounded_json::<QqLyricRoot>(lresp) else {
+                continue;
+            };
+            let Some(raw_lyric) = lroot.lyric.as_deref() else {
+                continue;
+            };
+            let Some(lrc) = decode_qq_music_lyric_text(raw_lyric) else {
+                continue;
+            };
+            if is_instrumental_placeholder(&lrc) {
+                let sim = best_title_similarity(&title, &dq.title_variants);
+                let score = score_candidate_with_sim(
+                    sim,
+                    &artist,
+                    dur_secs,
+                    false,
+                    &dq.clean_artist,
+                    dq.duration_secs,
+                );
+                out.push(ScoredCandidate {
+                    source: "qq_music".to_string(),
+                    title,
+                    artist,
+                    duration_secs: dur_secs,
+                    synced_lrc: None,
+                    plain_lyrics: None,
+                    is_synced: false,
+                    is_instrumental: true,
+                    score,
+                });
+                continue;
+            }
+            if !is_usable_synced_lrc(&lrc) {
+                continue;
+            }
+            let sim = best_title_similarity(&title, &dq.title_variants);
+            let final_score = score_candidate_with_sim(
+                sim,
+                &artist,
+                dur_secs,
+                true,
+                &dq.clean_artist,
+                dq.duration_secs,
+            );
+            out.push(ScoredCandidate {
+                source: "qq_music".to_string(),
+                title,
+                artist,
+                duration_secs: dur_secs,
+                synced_lrc: Some(lrc),
+                plain_lyrics: None,
+                is_synced: true,
+                is_instrumental: false,
+                score: final_score,
+            });
+        }
+
+        if out
+            .iter()
+            .any(|c| c.is_synced && c.score >= HIGH_CONFIDENCE_SYNCED_SCORE)
+        {
+            break;
+        }
+    }
+
+    out
+}
+
+// ============================================================================
 // Stage 5: Musixmatch Public Desktop API (Cached Token + Synced/Plain)
 // ============================================================================
 
@@ -2754,20 +3198,24 @@ fn get_musixmatch_token(client: &reqwest::blocking::Client, force_refresh: bool)
     let url = format!(
         "https://apic-desktop.musixmatch.com/ws/1.1/token.get?app_id={MUSIXMATCH_APP_ID}"
     );
-    let resp = client
+    let resp = match client
         .get(&url)
         .header("User-Agent", BROWSER_USER_AGENT)
         .header("Cookie", "AWSELB=unknown")
         .send()
-        .ok()?;
+    {
+        Ok(r) => r,
+        Err(_) => {
+            record_provider_failure(ProviderId::Musixmatch);
+            return None;
+        }
+    };
     note_http_status(ProviderId::Musixmatch, resp.status());
     let json: serde_json::Value = read_bounded_json(resp)?;
     let status = json.pointer("/message/header/status_code")?.as_i64()?;
-    if status == 429 {
-        note_http_status(
-            ProviderId::Musixmatch,
-            reqwest::StatusCode::TOO_MANY_REQUESTS,
-        );
+    if status == 429 || status == 401 || status == 402 {
+        // 401/402/429 in Musixmatch header indicates captcha or rate-limit
+        record_provider_failure(ProviderId::Musixmatch);
         return None;
     }
     if status != 200 {
@@ -2779,12 +3227,14 @@ fn get_musixmatch_token(client: &reqwest::blocking::Client, force_refresh: bool)
         .trim()
         .to_string();
     if token.is_empty() || token.eq_ignore_ascii_case("UpgradeOnlyUpgradeOnlyUpgradeOnlyUpgradeOnly") {
+        record_provider_failure(ProviderId::Musixmatch);
         return None;
     }
 
     if let Ok(mut guard) = lock.lock() {
         *guard = Some((token.clone(), Instant::now()));
     }
+    record_provider_success(ProviderId::Musixmatch);
     Some(token)
 }
 
@@ -2801,8 +3251,9 @@ fn query_musixmatch_endpoint(
     endpoint: &str,
     token: &str,
     dq: &DecomposedQuery,
+    cancel_flag: Option<&AtomicBool>,
 ) -> Option<(i64, serde_json::Value)> {
-    if is_provider_in_cooldown(ProviderId::Musixmatch) {
+    if is_cancelled(cancel_flag) || is_provider_in_cooldown(ProviderId::Musixmatch) {
         return None;
     }
     let mut url = format!(
@@ -2823,23 +3274,28 @@ fn query_musixmatch_endpoint(
         }
     }
 
-    let resp = client
+    let resp = match client
         .get(&url)
         .header("User-Agent", BROWSER_USER_AGENT)
         .header("Cookie", "AWSELB=unknown")
         .send()
-        .ok()?;
+    {
+        Ok(r) => r,
+        Err(_) => {
+            record_provider_failure(ProviderId::Musixmatch);
+            return None;
+        }
+    };
     note_http_status(ProviderId::Musixmatch, resp.status());
     let json: serde_json::Value = read_bounded_json(resp)?;
     let status = json
         .pointer("/message/header/status_code")
         .and_then(serde_json::Value::as_i64)
         .unwrap_or(0);
-    if status == 429 {
-        note_http_status(
-            ProviderId::Musixmatch,
-            reqwest::StatusCode::TOO_MANY_REQUESTS,
-        );
+    if status == 429 || status == 402 {
+        record_provider_failure(ProviderId::Musixmatch);
+    } else if status == 200 || status == 404 {
+        record_provider_success(ProviderId::Musixmatch);
     }
     Some((status, json))
 }
@@ -2847,20 +3303,28 @@ fn query_musixmatch_endpoint(
 fn fetch_musixmatch_candidate(
     client: &reqwest::blocking::Client,
     dq: &DecomposedQuery,
+    cancel_flag: Option<&AtomicBool>,
 ) -> Option<ScoredCandidate> {
-    if dq.clean_title.is_empty() || is_provider_in_cooldown(ProviderId::Musixmatch) {
+    if dq.clean_title.is_empty()
+        || is_cancelled(cancel_flag)
+        || is_provider_in_cooldown(ProviderId::Musixmatch)
+    {
         return None;
     }
 
     for attempt in 0..2 {
+        if is_cancelled(cancel_flag) {
+            return None;
+        }
         let token = get_musixmatch_token(client, attempt > 0)?;
 
         // 1. Try synced LRC subtitle
         if let Some((status, json)) =
-            query_musixmatch_endpoint(client, "matcher.subtitle.get", &token, dq)
+            query_musixmatch_endpoint(client, "matcher.subtitle.get", &token, dq, cancel_flag)
         {
             if status == 401 {
                 invalidate_musixmatch_token();
+                record_provider_failure(ProviderId::Musixmatch);
                 continue;
             }
             if status == 200 {
@@ -2900,10 +3364,11 @@ fn fetch_musixmatch_candidate(
 
         // 2. Fallback to plain lyrics
         if let Some((status, json)) =
-            query_musixmatch_endpoint(client, "matcher.lyrics.get", &token, dq)
+            query_musixmatch_endpoint(client, "matcher.lyrics.get", &token, dq, cancel_flag)
         {
             if status == 401 {
                 invalidate_musixmatch_token();
+                record_provider_failure(ProviderId::Musixmatch);
                 continue;
             }
             if status == 200 {
@@ -2941,45 +3406,8 @@ fn fetch_musixmatch_candidate(
 }
 
 // ============================================================================
-// Stage 6: Plain-Text Fallbacks (Lyrics.ovh + Genius Public Search)
+// Manual-Only Fallback: Genius Public Search (Excluded from Auto-Fetch)
 // ============================================================================
-
-fn fetch_lyrics_ovh(
-    client: &reqwest::blocking::Client,
-    dq: &DecomposedQuery,
-) -> Option<ScoredCandidate> {
-    if is_provider_in_cooldown(ProviderId::LyricsOvh)
-        || dq.clean_artist.is_empty()
-        || is_unknown_artist(&dq.clean_artist)
-        || dq.clean_title.is_empty()
-    {
-        return None;
-    }
-    let url = format!(
-        "https://api.lyrics.ovh/v1/{}/{}",
-        urlencode(&dq.clean_artist),
-        urlencode(&dq.clean_title)
-    );
-    let resp = client.get(&url).send().ok()?;
-    note_http_status(ProviderId::LyricsOvh, resp.status());
-    let data = read_bounded_json::<LyricsOvhResponse>(resp)?;
-    let plain = data
-        .lyrics
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty() && s.len() <= MAX_LRC_BYTES)?;
-
-    Some(ScoredCandidate {
-        source: "lyrics_ovh".to_string(),
-        title: dq.clean_title.clone(),
-        artist: dq.clean_artist.clone(),
-        duration_secs: None,
-        synced_lrc: None,
-        plain_lyrics: Some(plain),
-        is_synced: false,
-        is_instrumental: false,
-        score: 42.0,
-    })
-}
 
 fn decode_html_entities(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
@@ -3159,11 +3587,17 @@ fn fetch_genius_lyrics(
         "https://genius.com/api/search/song?q={}&per_page=5",
         urlencode(&query)
     );
-    let resp = client
+    let resp = match client
         .get(&search_url)
         .header("User-Agent", BROWSER_USER_AGENT)
         .send()
-        .ok()?;
+    {
+        Ok(r) => r,
+        Err(_) => {
+            record_provider_failure(ProviderId::Genius);
+            return None;
+        }
+    };
     note_http_status(ProviderId::Genius, resp.status());
     let json: serde_json::Value = read_bounded_json(resp)?;
 
@@ -3218,11 +3652,17 @@ fn fetch_genius_lyrics(
     if is_provider_in_cooldown(ProviderId::Genius) {
         return None;
     }
-    let page_resp = client
+    let page_resp = match client
         .get(page_url)
         .header("User-Agent", BROWSER_USER_AGENT)
         .send()
-        .ok()?;
+    {
+        Ok(r) => r,
+        Err(_) => {
+            record_provider_failure(ProviderId::Genius);
+            return None;
+        }
+    };
     note_http_status(ProviderId::Genius, page_resp.status());
     let bytes = read_bounded_bytes(page_resp)?;
     let html = String::from_utf8_lossy(&bytes);
@@ -3301,7 +3741,13 @@ fn select_best_synced_first(
     None
 }
 
-fn fetch_six_provider_lyrics(track: &Track) -> Result<Option<ScoredCandidate>, String> {
+fn fetch_synced_provider_lyrics(
+    track: &Track,
+    cancel_flag: Option<&AtomicBool>,
+) -> Result<Option<ScoredCandidate>, String> {
+    if is_cancelled(cancel_flag) {
+        return Ok(None);
+    }
     let client = shared_http_client()?;
     let dq = decompose_query_parts(
         &track.title,
@@ -3322,7 +3768,14 @@ fn fetch_six_provider_lyrics(track: &Track) -> Result<Option<ScoredCandidate>, S
     // Stage 1 (~200ms fast path): LRCLIB exact /api/get lookup.
     // Returns immediately ONLY on verified synced LRC or confirmed instrumental:true.
     // Never short-circuits on plain-only matches so Stage 2 can still find synced LRC.
-    if let Some(exact) = fetch_lrclib_exact(client, &dq.raw_title, &dq.raw_artist, &dq.album, &dq) {
+    if let Some(exact) = fetch_lrclib_exact(
+        client,
+        &dq.raw_title,
+        &dq.raw_artist,
+        &dq.album,
+        &dq,
+        cancel_flag,
+    ) {
         if (exact.is_synced || exact.is_instrumental) && passes_auto_match_gates(&exact, &dq) {
             return Ok(Some(exact));
         }
@@ -3334,9 +3787,17 @@ fn fetch_six_provider_lyrics(track: &Track) -> Result<Option<ScoredCandidate>, S
             &mut best_plain_fallback,
         );
     }
-    if dq.clean_title != dq.raw_title || dq.clean_artist != dq.raw_artist {
-        if let Some(exact) = fetch_lrclib_exact(client, &dq.clean_title, &dq.clean_artist, "", &dq)
-        {
+    if !is_cancelled(cancel_flag)
+        && (dq.clean_title != dq.raw_title || dq.clean_artist != dq.raw_artist)
+    {
+        if let Some(exact) = fetch_lrclib_exact(
+            client,
+            &dq.clean_title,
+            &dq.clean_artist,
+            "",
+            &dq,
+            cancel_flag,
+        ) {
             if (exact.is_synced || exact.is_instrumental) && passes_auto_match_gates(&exact, &dq) {
                 return Ok(Some(exact));
             }
@@ -3350,18 +3811,25 @@ fn fetch_six_provider_lyrics(track: &Track) -> Result<Option<ScoredCandidate>, S
         }
     }
 
-    // Stage 2 (~0.8-1.5s parallel race): Query LRCLIB Search, KuGou, NetEase, and Musixmatch
-    // CONCURRENTLY via std::thread::scope so worst-case latency is max(provider) instead of sum.
-    let (lrclib_list, kugou_list, netease_list, mxm_opt) = std::thread::scope(|s| {
-        let t_lrc = s.spawn(|| search_lrclib_candidates(client, &dq));
-        let t_kg = s.spawn(|| search_kugou_candidates(client, &dq, 2));
-        let t_ne = s.spawn(|| search_netease_candidates(client, &dq, 3));
-        let t_mxm = s.spawn(|| fetch_musixmatch_candidate(client, &dq));
+    if is_cancelled(cancel_flag) {
+        return Ok(None);
+    }
+
+    // Stage 2 (fast JSON-only parallel race): Query LRCLIB Search, KuGou, NetEase,
+    // QQ Music, and Musixmatch CONCURRENTLY via std::thread::scope.
+    // Slow full-HTML scraping (Genius) is intentionally excluded from background auto-fetch.
+    let (lrclib_list, kugou_list, netease_list, qq_list, mxm_opt) = std::thread::scope(|s| {
+        let t_lrc = s.spawn(|| search_lrclib_candidates(client, &dq, cancel_flag));
+        let t_kg = s.spawn(|| search_kugou_candidates(client, &dq, 2, cancel_flag));
+        let t_ne = s.spawn(|| search_netease_candidates(client, &dq, 3, cancel_flag));
+        let t_qq = s.spawn(|| search_qq_music_candidates(client, &dq, 2, cancel_flag));
+        let t_mxm = s.spawn(|| fetch_musixmatch_candidate(client, &dq, cancel_flag));
 
         (
             t_lrc.join().unwrap_or_default(),
             t_kg.join().unwrap_or_default(),
             t_ne.join().unwrap_or_default(),
+            t_qq.join().unwrap_or_default(),
             t_mxm.join().unwrap_or(None),
         )
     });
@@ -3370,6 +3838,7 @@ fn fetch_six_provider_lyrics(track: &Track) -> Result<Option<ScoredCandidate>, S
         .into_iter()
         .chain(kugou_list)
         .chain(netease_list)
+        .chain(qq_list)
         .chain(mxm_opt)
     {
         record_candidate(
@@ -3381,38 +3850,10 @@ fn fetch_six_provider_lyrics(track: &Track) -> Result<Option<ScoredCandidate>, S
         );
     }
 
-    // Synced ALWAYS beats plain; confirmed instrumental prevents falling through to plain scrapers.
-    if let Some(chosen) =
-        select_best_synced_first(best_synced, best_instrumental, best_plain_fallback)
-    {
-        return Ok(Some(chosen));
-    }
-
-    // Stage 3 (parallel plain fallback, 3.5s timeout): Only runs if Stage 2 produced nothing.
-    let fallback_client = shared_plain_fallback_client()?;
-    let (ovh_opt, genius_opt) = std::thread::scope(|s| {
-        let t_ovh = s.spawn(|| fetch_lyrics_ovh(fallback_client, &dq));
-        let t_gen = s.spawn(|| fetch_genius_lyrics(fallback_client, &dq));
-        (t_ovh.join().unwrap_or(None), t_gen.join().unwrap_or(None))
-    });
-
-    let mut stage3_synced: Option<ScoredCandidate> = None;
-    let mut stage3_inst: Option<ScoredCandidate> = None;
-    let mut stage3_plain: Option<ScoredCandidate> = None;
-    for cand in ovh_opt.into_iter().chain(genius_opt) {
-        record_candidate(
-            cand,
-            &dq,
-            &mut stage3_synced,
-            &mut stage3_inst,
-            &mut stage3_plain,
-        );
-    }
-
     Ok(select_best_synced_first(
-        stage3_synced,
-        stage3_inst,
-        stage3_plain,
+        best_synced,
+        best_instrumental,
+        best_plain_fallback,
     ))
 }
 
@@ -3469,17 +3910,23 @@ pub fn bulk_download_lyrics(
 ) -> Result<(), String> {
     CANCEL_BULK_DOWNLOAD.store(false, Ordering::SeqCst);
 
-    // Selects all tracks without synced lyrics and not already confirmed instrumental
-    // (retrying 'not_found' AND upgrading previously cached plain-only tracks to synced LRC).
+    // Selects tracks without synced lyrics, not confirmed instrumental, and not
+    // within the 7-day negative-cache TTL on `not_found` rows (still upgrades plain-only tracks).
+    let fresh_cutoff = now_ts().saturating_sub(NEGATIVE_CACHE_TTL_SECS);
     let tracks: Vec<Track> = {
         let conn = get_connection(&db_path)?;
         let sql = format!(
-            "{} WHERE t.unreadable = 0 AND t.id NOT IN (SELECT track_id FROM lyrics WHERE (status = 'found' AND synced_lrc IS NOT NULL) OR status = 'instrumental')",
+            "{} WHERE t.unreadable = 0 AND t.id NOT IN (
+                SELECT track_id FROM lyrics
+                WHERE (status = 'found' AND synced_lrc IS NOT NULL)
+                   OR status = 'instrumental'
+                   OR (status = 'not_found' AND COALESCE(NULLIF(last_checked_at, 0), last_attempt_at) > ?1)
+            )",
             crate::api::library::TRACK_SELECT
         );
         let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map([], crate::api::library::map_track)
+            .query_map([fresh_cutoff], crate::api::library::map_track)
             .map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?
@@ -3540,7 +3987,17 @@ pub fn bulk_download_lyrics(
 
                 // force_refresh=true lets plain-only cached tracks upgrade to synced LRC while
                 // safely preserving existing plain lyrics if no synced match is found.
-                match get_lyrics(db_path_ref.clone(), track.id, true, true) {
+                let res = get_lyrics_internal(
+                    db_path_ref.clone(),
+                    track.id,
+                    true,
+                    true,
+                    Some(&CANCEL_BULK_DOWNLOAD),
+                );
+                if CANCEL_BULK_DOWNLOAD.load(Ordering::SeqCst) {
+                    break;
+                }
+                match res {
                     Ok(Some(r)) if r.is_synced => {
                         synced_ref.fetch_add(1, Ordering::Relaxed);
                     }
@@ -3599,13 +4056,14 @@ pub fn clear_all_lyrics(db_path: String) -> Result<(), String> {
 }
 
 /// Deletes auto-fetched cached lyrics (including `not_found` entries) while
-/// preserving user-saved custom/manual lyrics. Returns the count cleared.
+/// preserving user-saved custom/manual lyrics and manually marked instrumental tracks.
+/// Returns the count cleared.
 pub fn clear_auto_lyrics_cache(db_path: String) -> Result<u32, String> {
     let conn = get_connection(&db_path)?;
     let deleted = conn
         .execute(
             "DELETE FROM lyrics
-             WHERE LOWER(source) NOT IN ('custom', 'manual')
+             WHERE LOWER(source) NOT IN ('custom', 'manual', 'manual_instrumental')
                AND LOWER(source) NOT LIKE 'custom:%'
                AND LOWER(source) NOT LIKE 'manual:%'",
             [],
@@ -4163,21 +4621,213 @@ mod tests {
         PROVIDER_COOLDOWN_UNTIL[ProviderId::Genius as usize].store(0, Ordering::Relaxed);
         assert!(!is_provider_in_cooldown_at(ProviderId::Genius, base_now));
 
-        trigger_provider_cooldown_at(ProviderId::Genius, base_now, RATE_LIMIT_COOLDOWN_SECS);
+        trigger_provider_cooldown_at(
+            ProviderId::Genius,
+            base_now,
+            CIRCUIT_BREAKER_COOLDOWN_SECS,
+        );
         assert!(is_provider_in_cooldown_at(ProviderId::Genius, base_now));
         assert!(is_provider_in_cooldown_at(
             ProviderId::Genius,
-            base_now + RATE_LIMIT_COOLDOWN_SECS - 1
+            base_now + CIRCUIT_BREAKER_COOLDOWN_SECS - 1
         ));
         assert!(!is_provider_in_cooldown_at(
             ProviderId::Genius,
-            base_now + RATE_LIMIT_COOLDOWN_SECS
+            base_now + CIRCUIT_BREAKER_COOLDOWN_SECS
         ));
         assert!(!is_provider_in_cooldown_at(
             ProviderId::Genius,
-            base_now + RATE_LIMIT_COOLDOWN_SECS + 5
+            base_now + CIRCUIT_BREAKER_COOLDOWN_SECS + 5
         ));
         // Clean up global slot so other tests are unaffected
         PROVIDER_COOLDOWN_UNTIL[ProviderId::Genius as usize].store(0, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn test_provider_circuit_breaker_three_strikes_and_reset() {
+        let base_now: u64 = 1_750_000_000;
+        let idx = ProviderId::QqMusic as usize;
+        PROVIDER_COOLDOWN_UNTIL[idx].store(0, Ordering::Relaxed);
+        PROVIDER_FAILURE_STREAK[idx].store(0, Ordering::Relaxed);
+
+        // Strike 1 & 2 do NOT trip cooldown yet
+        assert!(!record_provider_failure_at(ProviderId::QqMusic, base_now));
+        assert!(!is_provider_in_cooldown_at(ProviderId::QqMusic, base_now));
+        assert!(!record_provider_failure_at(ProviderId::QqMusic, base_now));
+        assert!(!is_provider_in_cooldown_at(ProviderId::QqMusic, base_now));
+
+        // Healthy response resets streak back to 0
+        record_provider_success(ProviderId::QqMusic);
+        assert_eq!(PROVIDER_FAILURE_STREAK[idx].load(Ordering::Relaxed), 0);
+
+        // Now 3 consecutive failures trip the 5-minute (300s) cooldown
+        assert!(!record_provider_failure_at(ProviderId::QqMusic, base_now));
+        assert!(!record_provider_failure_at(ProviderId::QqMusic, base_now));
+        assert!(record_provider_failure_at(ProviderId::QqMusic, base_now));
+        assert!(is_provider_in_cooldown_at(ProviderId::QqMusic, base_now));
+        assert!(is_provider_in_cooldown_at(
+            ProviderId::QqMusic,
+            base_now + CIRCUIT_BREAKER_COOLDOWN_SECS - 1
+        ));
+        assert!(!is_provider_in_cooldown_at(
+            ProviderId::QqMusic,
+            base_now + CIRCUIT_BREAKER_COOLDOWN_SECS
+        ));
+
+        PROVIDER_COOLDOWN_UNTIL[idx].store(0, Ordering::Relaxed);
+        PROVIDER_FAILURE_STREAK[idx].store(0, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn test_negative_cache_ttl_seven_days_skips_auto_refetch() {
+        let now = now_ts();
+        assert!(is_negative_cache_fresh(now - 60, 0, now));
+        assert!(is_negative_cache_fresh(
+            now - NEGATIVE_CACHE_TTL_SECS + 1,
+            0,
+            now
+        ));
+        assert!(!is_negative_cache_fresh(
+            now - NEGATIVE_CACHE_TTL_SECS,
+            0,
+            now
+        ));
+        assert!(!is_negative_cache_fresh(0, 0, now));
+
+        let dir = std::env::temp_dir().join(format!("sonea_neg_ttl_{now}"));
+        fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("test.sqlite3").to_string_lossy().to_string();
+        crate::api::library::initialize_database(db.clone()).unwrap();
+
+        {
+            let conn = get_connection(&db).unwrap();
+            conn.execute_batch(&format!(
+                "INSERT INTO tracks(id,path,title,artist,duration_ms,file_modified,added_at)
+                 VALUES (1,'/music/rare_song.flac','Rare Unlisted Song','Unknown Indie',210000,1,1);
+                 INSERT INTO lyrics(track_id,source,synced_lrc,plain,status,fetched_at,last_attempt_at,last_checked_at)
+                 VALUES (1,'cascade',NULL,NULL,'not_found',{now},{now},{now});"
+            ))
+            .unwrap();
+        }
+
+        // Fresh negative cache must return Ok(None) immediately with 0 network calls
+        let start = Instant::now();
+        let res = get_lyrics(db.clone(), 1, true, false).unwrap();
+        assert!(res.is_none());
+        assert!(
+            start.elapsed() < Duration::from_millis(200),
+            "expected instant negative-cache short-circuit without network call"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_qq_music_lyric_decoding_and_instrumental_detection() {
+        // 1. Plain nobase64=1 JSON lyric with HTML entities
+        let plain_qq = "[00:01.00]I&apos;m standing &amp; singing\n[00:05.00]Line two\n[00:09.00]Line three";
+        let decoded_plain = decode_qq_music_lyric_text(plain_qq).expect("decoded plain QQ LRC");
+        assert!(decoded_plain.contains("I'm standing & singing"));
+        assert!(is_usable_synced_lrc(&decoded_plain));
+
+        // 2. Base64-encoded QQ Music LRC fallback
+        let b64 = "WzAwOjAxLjAwXUZpcnN0IGxpbmUKWzAwOjA1LjAwXVNlY29uZCBsaW5lClswMDowOS4wMF1UaGlyZCBsaW5l";
+        let decoded_b64 = decode_qq_music_lyric_text(b64).expect("decoded base64 QQ LRC");
+        assert!(is_usable_synced_lrc(&decoded_b64));
+
+        // 3. QQ Music pure-music instrumental placeholder
+        let inst_qq = "[00:00.00]此歌曲为没有填词的纯音乐，请您欣赏";
+        let decoded_inst = decode_qq_music_lyric_text(inst_qq).expect("decoded inst");
+        assert!(is_instrumental_placeholder(&decoded_inst));
+        assert!(!is_usable_synced_lrc(&decoded_inst));
+    }
+
+    #[test]
+    fn test_mark_track_instrumental_persists_and_survives_clear_auto_cache() {
+        let dir = std::env::temp_dir().join(format!("sonea_manual_inst_{}", now_ts()));
+        fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("test.sqlite3").to_string_lossy().to_string();
+        crate::api::library::initialize_database(db.clone()).unwrap();
+
+        {
+            let conn = get_connection(&db).unwrap();
+            conn.execute_batch(
+                "INSERT INTO tracks(id,path,title,artist,duration_ms,file_modified,added_at) VALUES
+                    (1,'/music/ambient.flac','Ambient Drift','Artist A',240000,1,1),
+                    (2,'/music/auto.flac','Auto Song','Artist B',200000,1,1);
+                 INSERT INTO lyrics(track_id,source,synced_lrc,plain,status,fetched_at,last_attempt_at,last_checked_at) VALUES
+                    (2,'lrclib','[00:01.00]a\n[00:05.00]b\n[00:09.00]c',NULL,'found',1,1,1);",
+            )
+            .unwrap();
+        }
+
+        mark_track_instrumental(db.clone(), 1).unwrap();
+        let res = get_lyrics(db.clone(), 1, false, false)
+            .unwrap()
+            .expect("manual instrumental row");
+        assert!(res.is_instrumental);
+        assert_eq!(res.source, "manual_instrumental");
+
+        let cleared = clear_auto_lyrics_cache(db.clone()).unwrap();
+        assert_eq!(cleared, 1);
+
+        // Manually marked instrumental MUST survive clear_auto_lyrics_cache
+        let after_clear = get_lyrics(db.clone(), 1, false, false)
+            .unwrap()
+            .expect("manual instrumental must be preserved");
+        assert!(after_clear.is_instrumental);
+        assert_eq!(after_clear.source, "manual_instrumental");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_expanded_instrumental_heuristics() {
+        assert!(is_likely_instrumental_metadata(
+            "Opening Theme (OST)",
+            "Soundtrack",
+            "/music/opening_ost.flac"
+        ));
+        assert!(is_likely_instrumental_metadata(
+            "Main Theme (Orchestral)",
+            "",
+            "/music/main.flac"
+        ));
+        assert!(is_likely_instrumental_metadata(
+            "Sunset (Acoustic Inst)",
+            "",
+            "/music/sunset.mp3"
+        ));
+        assert!(is_likely_instrumental_metadata(
+            "Waltz in C-sharp minor, Op. 64 No. 2",
+            "Chopin",
+            "/music/waltz.flac"
+        ));
+        assert!(is_likely_instrumental_metadata(
+            "Nocturne Op. 9 No. 2",
+            "Chopin",
+            "/music/nocturne.flac"
+        ));
+
+        // Vocal pop tracks with album "(OST)" or single-word title "Symphony" stay false
+        assert!(!is_likely_instrumental_metadata(
+            "GO!!! ~NARUTO OPENING",
+            "Naruto (OST)",
+            "/music/flow_go.flac"
+        ));
+        assert!(!is_likely_instrumental_metadata(
+            "Symphony",
+            "What Is Love?",
+            "/music/clean_bandit_symphony.mp3"
+        ));
+    }
+
+    #[test]
+    fn test_cancel_bulk_lyrics_download_sets_flag() {
+        CANCEL_BULK_DOWNLOAD.store(false, Ordering::SeqCst);
+        assert!(!is_cancelled(Some(&CANCEL_BULK_DOWNLOAD)));
+        cancel_bulk_lyrics_download();
+        assert!(is_cancelled(Some(&CANCEL_BULK_DOWNLOAD)));
+        CANCEL_BULK_DOWNLOAD.store(false, Ordering::SeqCst);
     }
 }

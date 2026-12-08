@@ -190,6 +190,84 @@ void main() {
     );
 
     testWidgets(
+      'keeps active wrapped line centered below top header via ShaderMask and ensureVisible',
+      (tester) async {
+        final lines = List.generate(
+          30,
+          (i) => LyricLine(
+            timeMs: (i + 1) * 4000,
+            text:
+                'Long multi-line wrapped lyric verse number $i that spans across multiple lines cleanly',
+          ),
+        );
+        final track = Track(
+          id: 77,
+          path: '/music/wrapped.flac',
+          title: 'Wrapped Song',
+          artist: 'Tester',
+          fileModified: 1,
+          addedAt: 1,
+          playCount: 0,
+        );
+
+        final fakePlayback = _FakePlaybackController(
+          PlaybackStateData(
+            currentTrack: track,
+            queue: [track],
+            isPlaying: true,
+            position: const Duration(milliseconds: 76000), // line #18
+            duration: const Duration(milliseconds: 140000),
+          ),
+        );
+        final fakeLyrics = _FakeLyricsController(
+          LyricsState(
+            trackId: 77,
+            lyrics: LyricsResult(
+              trackId: 77,
+              isSynced: true,
+              isInstrumental: false,
+              lines: lines,
+              source: 'cache',
+            ),
+          ),
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              playbackControllerProvider.overrideWith(() => fakePlayback),
+              lyricsControllerProvider.overrideWith(() => fakeLyrics),
+            ],
+            child: MaterialApp(
+              theme: SoneaThemePalette.wada255.tokens.toThemeData(),
+              home: const Scaffold(
+                body: SizedBox(
+                  height: 460,
+                  width: 340,
+                  child: SyncedLyricsView(),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.pumpAndSettle();
+
+        expect(find.byType(ShaderMask), findsOneWidget);
+
+        final scrollRect = tester.getRect(find.byType(SingleChildScrollView));
+        final activeFinder = find.text(lines[18].text);
+        expect(activeFinder, findsOneWidget);
+        final activeRect = tester.getRect(activeFinder);
+
+        final relativeCenter =
+            (activeRect.center.dy - scrollRect.top) / scrollRect.height;
+        expect(relativeCenter, greaterThan(0.25));
+        expect(relativeCenter, lessThan(0.65));
+      },
+    );
+
+    testWidgets(
       'opens manual lyrics search sheet from empty state and applies NetEase synced candidate',
       (tester) async {
         final track = Track(
@@ -411,6 +489,161 @@ void main() {
         // Should NOT render the generic empty-state retry button
         expect(find.byKey(const Key('lyrics_retry_empty_btn')), findsNothing);
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Hides Romaji pill on Latin-only lyrics, shows & cycles it on non-Latin lyrics',
+      (tester) async {
+        final trackLatin = Track(
+          id: 902,
+          path: '/music/latin_song.flac',
+          title: 'English Song',
+          artist: 'Artist',
+          album: 'Album',
+          durationMs: 180000,
+          format: 'FLAC',
+          fileSize: 2000000,
+          fileModified: 1000,
+          addedAt: 1000,
+          playCount: 0,
+        );
+        final latinLyrics = LyricsResult(
+          trackId: 902,
+          source: 'lrclib',
+          isSynced: true,
+          isInstrumental: false,
+          lines: const [
+            LyricLine(timeMs: 0, text: 'Hello world in plain English'),
+            LyricLine(timeMs: 3000, text: 'Another Turkish line with şğıöç'),
+          ],
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            key: const ValueKey('latin_scope'),
+            overrides: [
+              playbackControllerProvider.overrideWith(
+                () => _FakePlaybackController(
+                  PlaybackStateData(
+                    currentTrack: trackLatin,
+                    queue: [trackLatin],
+                    currentIndex: 0,
+                    position: Duration.zero,
+                    duration: const Duration(minutes: 3),
+                  ),
+                ),
+              ),
+              lyricsControllerProvider.overrideWith(
+                () => _FakeLyricsController(
+                  LyricsState(trackId: 902, lyrics: latinLyrics),
+                ),
+              ),
+            ],
+            child: MaterialApp(
+              theme: SoneaThemePalette.wada255.dark.toThemeData(),
+              home: const Scaffold(
+                body: SizedBox(
+                  height: 600,
+                  width: 360,
+                  child: SyncedLyricsView(),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('lyrics_romaji_cycle_btn')), findsNothing);
+        expect(find.byKey(const Key('lyrics_retry_header_btn')), findsOneWidget);
+        expect(find.byKey(const Key('lyrics_search_header_btn')), findsOneWidget);
+
+        // Non-Latin Japanese lyrics show the cycle pill and cycle off -> under -> latin -> off.
+        final trackJp = Track(
+          id: 903,
+          path: '/music/jp_song.flac',
+          title: 'Tokyo',
+          artist: 'Artist',
+          album: 'Album',
+          durationMs: 180000,
+          format: 'FLAC',
+          fileSize: 2000000,
+          fileModified: 1000,
+          addedAt: 1000,
+          playCount: 0,
+        );
+        final jpLyrics = LyricsResult(
+          trackId: 903,
+          source: 'netease',
+          isSynced: true,
+          isInstrumental: false,
+          lines: const [
+            LyricLine(
+              timeMs: 0,
+              text: '東京の夜',
+              transliterated: 'Tokyo no yoru',
+            ),
+          ],
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            key: const ValueKey('jp_scope'),
+            overrides: [
+              playbackControllerProvider.overrideWith(
+                () => _FakePlaybackController(
+                  PlaybackStateData(
+                    currentTrack: trackJp,
+                    queue: [trackJp],
+                    currentIndex: 0,
+                    position: Duration.zero,
+                    duration: const Duration(minutes: 3),
+                  ),
+                ),
+              ),
+              lyricsControllerProvider.overrideWith(
+                () => _FakeLyricsController(
+                  LyricsState(
+                    trackId: 903,
+                    lyrics: jpLyrics,
+                    mode: TransliterationMode.off,
+                  ),
+                ),
+              ),
+            ],
+            child: MaterialApp(
+              theme: SoneaThemePalette.wada255.dark.toThemeData(),
+              home: const Scaffold(
+                body: SizedBox(
+                  height: 600,
+                  width: 360,
+                  child: SyncedLyricsView(),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final romajiBtn = find.byKey(const Key('lyrics_romaji_cycle_btn'));
+        expect(romajiBtn, findsOneWidget);
+        expect(find.text('Aあ'), findsOneWidget);
+
+        // off -> under
+        await tester.tap(romajiBtn);
+        await tester.pumpAndSettle();
+        expect(find.text('Tokyo no yoru'), findsOneWidget);
+
+        // under -> latin
+        await tester.tap(romajiBtn);
+        await tester.pumpAndSettle();
+        expect(find.text('Aa'), findsOneWidget);
+        expect(find.text('東京の夜'), findsNothing);
+
+        // latin -> off
+        await tester.tap(romajiBtn);
+        await tester.pumpAndSettle();
+        expect(find.text('東京の夜'), findsOneWidget);
       },
     );
   });

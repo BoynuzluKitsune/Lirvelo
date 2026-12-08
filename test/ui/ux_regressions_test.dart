@@ -203,7 +203,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // SettingsTab is compact: no inline 10-theme grid, shows brightness bar & active theme card.
+      // Hub is compact: open Appearance & Themes sub-screen.
+      await tester.tap(find.byKey(const Key('settings_hub_appearance')));
+      await tester.pumpAndSettle();
+
+      // AppearanceSettingsScreen is compact: no inline 10-theme grid, shows brightness bar & active theme card.
       expect(find.byKey(const Key('wada_theme_gallery_grid')), findsNothing);
       expect(find.byKey(const Key('theme_mode_selector_bar')), findsOneWidget);
       expect(find.byKey(const Key('settings_open_theme_gallery_card')), findsOneWidget);
@@ -297,12 +301,15 @@ void main() {
       await container.read(appSettingsProvider.notifier).setJapaneseTransliteration(false);
       await tester.pumpAndSettle();
 
-      // Scroll to bottom and trigger Reset to Recommended Defaults.
+      // Navigate to Backup & Setup sub-screen and trigger Reset to Recommended Defaults.
+      await tester.tap(find.byKey(const Key('settings_hub_backup')));
+      await tester.pumpAndSettle();
+
       final resetTile = find.byKey(const Key('settings_reset_defaults_tile'));
       await tester.scrollUntilVisible(
         resetTile,
         350,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: find.byType(Scrollable).last,
       );
       await tester.ensureVisible(resetTile);
       await tester.pumpAndSettle();

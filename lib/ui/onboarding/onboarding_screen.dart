@@ -219,84 +219,109 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                 // Bottom Navigation Controls
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 8, 20, 18),
-                  child: Row(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (_step > 0)
-                        OutlinedButton(
-                          key: const Key('onboarding_back_btn'),
-                          style: OutlinedButton.styleFrom(
-                            side: BorderSide(color: tokens.borderColor),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 12,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius:
-                                  BorderRadius.circular(tokens.radiusMd),
-                            ),
-                          ),
-                          onPressed: () => _goToStep(_step - 1),
-                          child: Text(strings.onboardingBack),
-                        )
-                      else
-                        const SizedBox.shrink(),
-                      const SizedBox(width: 10),
-                      const Spacer(),
-                      if (!isLastStep)
-                        FilledButton.icon(
-                          key: const Key('onboarding_next_btn'),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: tokens.accentColor,
-                            foregroundColor: tokens.onAccentColor,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 20,
-                              vertical: 13,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius:
-                                  BorderRadius.circular(tokens.radiusMd),
-                            ),
-                          ),
-                          onPressed: () => _goToStep(_step + 1),
-                          icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-                          label: Text(
-                            strings.onboardingContinue,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                        )
-                      else
-                        Flexible(
-                          child: FilledButton.icon(
-                            key: const Key('onboarding_finish_btn'),
-                            style: FilledButton.styleFrom(
-                              backgroundColor: tokens.accentColor,
-                              foregroundColor: tokens.onAccentColor,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 18,
-                                vertical: 13,
+                      Row(
+                        children: [
+                          if (_step > 0)
+                            OutlinedButton(
+                              key: const Key('onboarding_back_btn'),
+                              style: OutlinedButton.styleFrom(
+                                side: BorderSide(color: tokens.borderColor),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 12,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius:
+                                      BorderRadius.circular(tokens.radiusMd),
+                                ),
                               ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius:
-                                    BorderRadius.circular(tokens.radiusMd),
+                              onPressed: () => _goToStep(_step - 1),
+                              child: Text(strings.onboardingBack),
+                            )
+                          else
+                            const SizedBox.shrink(),
+                          const SizedBox(width: 10),
+                          const Spacer(),
+                          if (!isLastStep)
+                            FilledButton.icon(
+                              key: const Key('onboarding_next_btn'),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: tokens.accentColor,
+                                foregroundColor: tokens.onAccentColor,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 20,
+                                  vertical: 13,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius:
+                                      BorderRadius.circular(tokens.radiusMd),
+                                ),
+                              ),
+                              onPressed: () => _goToStep(_step + 1),
+                              icon: const Icon(
+                                Icons.arrow_forward_rounded,
+                                size: 18,
+                              ),
+                              label: Text(
+                                strings.onboardingContinue,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            )
+                          else
+                            Flexible(
+                              child: FilledButton.icon(
+                                key: const Key('onboarding_finish_btn'),
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: tokens.accentColor,
+                                  foregroundColor: tokens.onAccentColor,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 18,
+                                    vertical: 13,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius:
+                                        BorderRadius.circular(tokens.radiusMd),
+                                  ),
+                                ),
+                                onPressed: () => _finish(triggerScan: true),
+                                icon: Icon(
+                                  (libraryState?.tracks.isNotEmpty ?? false)
+                                      ? Icons.play_arrow_rounded
+                                      : Icons.library_music_rounded,
+                                  size: 19,
+                                ),
+                                label: Text(
+                                  (libraryState?.tracks.isNotEmpty ?? false)
+                                      ? strings.onboardingStartListening
+                                      : strings.onboardingScanAndStart,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
                               ),
                             ),
-                            onPressed: () => _finish(triggerScan: true),
-                            icon: Icon(
-                              (libraryState?.tracks.isNotEmpty ?? false)
-                                  ? Icons.play_arrow_rounded
-                                  : Icons.library_music_rounded,
-                              size: 19,
-                            ),
-                            label: Text(
-                              (libraryState?.tracks.isNotEmpty ?? false)
-                                  ? strings.onboardingStartListening
-                                  : strings.onboardingScanAndStart,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontWeight: FontWeight.w600),
-                            ),
+                        ],
+                      ),
+                      if (isLastStep) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          strings.onboardingSupportFootnote,
+                          key: const Key('onboarding_support_footnote'),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 12,
+                            height: 1.35,
+                            color: tokens.subtextColor.withValues(alpha: 0.75),
                           ),
                         ),
+                      ],
                     ],
                   ),
                 ),

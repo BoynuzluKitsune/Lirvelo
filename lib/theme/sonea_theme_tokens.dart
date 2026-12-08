@@ -130,7 +130,6 @@ class SoneaThemePalette {
       displayFontFamily: 'Plus Jakarta Sans',
       bodyFontFamily: 'Plus Jakarta Sans',
       cornerRadius: 16.0,
-      dockBlurSigma: 12.0,
       isLight: false,
     ),
     light: SoneaThemeTokens(
@@ -155,7 +154,6 @@ class SoneaThemePalette {
       displayFontFamily: 'Plus Jakarta Sans',
       bodyFontFamily: 'Plus Jakarta Sans',
       cornerRadius: 16.0,
-      dockBlurSigma: 10.0,
       isLight: true,
     ),
   );
@@ -194,7 +192,6 @@ class SoneaThemePalette {
       displayFontFamily: 'Space Grotesk',
       bodyFontFamily: 'Inter',
       cornerRadius: 12.0,
-      dockBlurSigma: 10.0,
       isLight: false,
     ),
     light: SoneaThemeTokens(
@@ -219,7 +216,6 @@ class SoneaThemePalette {
       displayFontFamily: 'Space Grotesk',
       bodyFontFamily: 'Inter',
       cornerRadius: 12.0,
-      dockBlurSigma: 10.0,
       isLight: true,
     ),
   );
@@ -258,7 +254,6 @@ class SoneaThemePalette {
       displayFontFamily: 'IBM Plex Sans',
       bodyFontFamily: 'IBM Plex Sans',
       cornerRadius: 10.0,
-      dockBlurSigma: 10.0,
       isLight: false,
     ),
     light: SoneaThemeTokens(
@@ -283,7 +278,6 @@ class SoneaThemePalette {
       displayFontFamily: 'IBM Plex Sans',
       bodyFontFamily: 'IBM Plex Sans',
       cornerRadius: 10.0,
-      dockBlurSigma: 10.0,
       isLight: true,
     ),
   );
@@ -322,7 +316,6 @@ class SoneaThemePalette {
       displayFontFamily: 'Newsreader',
       bodyFontFamily: 'Inter',
       cornerRadius: 16.0,
-      dockBlurSigma: 10.0,
       isLight: false,
     ),
     light: SoneaThemeTokens(
@@ -347,7 +340,6 @@ class SoneaThemePalette {
       displayFontFamily: 'Newsreader',
       bodyFontFamily: 'Inter',
       cornerRadius: 16.0,
-      dockBlurSigma: 10.0,
       isLight: true,
     ),
   );
@@ -386,7 +378,6 @@ class SoneaThemePalette {
       displayFontFamily: 'Outfit',
       bodyFontFamily: 'Outfit',
       cornerRadius: 18.0,
-      dockBlurSigma: 12.0,
       isLight: false,
     ),
     light: SoneaThemeTokens(
@@ -411,7 +402,6 @@ class SoneaThemePalette {
       displayFontFamily: 'Outfit',
       bodyFontFamily: 'Outfit',
       cornerRadius: 18.0,
-      dockBlurSigma: 10.0,
       isLight: true,
     ),
   );
@@ -450,7 +440,6 @@ class SoneaThemePalette {
       displayFontFamily: 'DM Sans',
       bodyFontFamily: 'DM Sans',
       cornerRadius: 16.0,
-      dockBlurSigma: 10.0,
       isLight: false,
     ),
     light: SoneaThemeTokens(
@@ -475,7 +464,6 @@ class SoneaThemePalette {
       displayFontFamily: 'DM Sans',
       bodyFontFamily: 'DM Sans',
       cornerRadius: 16.0,
-      dockBlurSigma: 10.0,
       isLight: true,
     ),
   );
@@ -514,7 +502,6 @@ class SoneaThemePalette {
       displayFontFamily: 'Fraunces',
       bodyFontFamily: 'Inter',
       cornerRadius: 18.0,
-      dockBlurSigma: 12.0,
       isLight: false,
     ),
     light: SoneaThemeTokens(
@@ -539,7 +526,6 @@ class SoneaThemePalette {
       displayFontFamily: 'Fraunces',
       bodyFontFamily: 'Inter',
       cornerRadius: 18.0,
-      dockBlurSigma: 10.0,
       isLight: true,
     ),
   );
@@ -578,7 +564,6 @@ class SoneaThemePalette {
       displayFontFamily: 'Manrope',
       bodyFontFamily: 'Manrope',
       cornerRadius: 14.0,
-      dockBlurSigma: 10.0,
       isLight: false,
     ),
     light: SoneaThemeTokens(
@@ -603,7 +588,6 @@ class SoneaThemePalette {
       displayFontFamily: 'Manrope',
       bodyFontFamily: 'Manrope',
       cornerRadius: 14.0,
-      dockBlurSigma: 10.0,
       isLight: true,
     ),
   );
@@ -642,7 +626,6 @@ class SoneaThemePalette {
       displayFontFamily: 'Playfair Display',
       bodyFontFamily: 'Inter',
       cornerRadius: 16.0,
-      dockBlurSigma: 10.0,
       isLight: false,
     ),
     light: SoneaThemeTokens(
@@ -667,7 +650,6 @@ class SoneaThemePalette {
       displayFontFamily: 'Playfair Display',
       bodyFontFamily: 'Inter',
       cornerRadius: 16.0,
-      dockBlurSigma: 10.0,
       isLight: true,
     ),
   );
@@ -706,7 +688,6 @@ class SoneaThemePalette {
       displayFontFamily: 'Lora',
       bodyFontFamily: 'IBM Plex Sans',
       cornerRadius: 14.0,
-      dockBlurSigma: 10.0,
       isLight: false,
     ),
     light: SoneaThemeTokens(
@@ -731,7 +712,6 @@ class SoneaThemePalette {
       displayFontFamily: 'Lora',
       bodyFontFamily: 'IBM Plex Sans',
       cornerRadius: 14.0,
-      dockBlurSigma: 10.0,
       isLight: true,
     ),
   );
@@ -777,7 +757,6 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
     required this.displayFontFamily,
     required this.bodyFontFamily,
     required this.cornerRadius,
-    required this.dockBlurSigma,
     required this.isLight,
     this.onAccentColorOverride,
     this.themeMode = ThemeMode.system,
@@ -788,6 +767,7 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
     this.compactListMode = false,
     this.showAlphabetScroller = true,
     this.startupTab = 1,
+    this.reduceMotion = false,
   });
 
   final String packId;
@@ -806,7 +786,6 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
   final String displayFontFamily;
   final String bodyFontFamily;
   final double cornerRadius;
-  final double dockBlurSigma;
   final bool isLight;
 
   final ThemeMode themeMode;
@@ -817,6 +796,7 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
   final bool compactListMode;
   final bool showAlphabetScroller;
   final int startupTab; // 0 = Library, 1 = Playlists (Home), 2 = Files
+  final bool reduceMotion;
 
   double get listDensityHeight => compactListMode ? 52.0 : 64.0;
   bool get isDark => !isLight;
@@ -894,6 +874,7 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
       compactListMode: compactListMode,
       showAlphabetScroller: showAlphabetScroller,
       startupTab: startupTab,
+      reduceMotion: reduceMotion,
     );
   }
 
@@ -969,7 +950,6 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
     String? displayFontFamily,
     String? bodyFontFamily,
     double? cornerRadius,
-    double? dockBlurSigma,
     bool? isLight,
     ThemeMode? themeMode,
     ProgressBarStyle? progressBarStyle,
@@ -979,6 +959,7 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
     bool? compactListMode,
     bool? showAlphabetScroller,
     int? startupTab,
+    bool? reduceMotion,
   }) {
     return SoneaThemeTokens(
       packId: packId ?? this.packId,
@@ -998,7 +979,6 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
       displayFontFamily: displayFontFamily ?? this.displayFontFamily,
       bodyFontFamily: bodyFontFamily ?? this.bodyFontFamily,
       cornerRadius: cornerRadius ?? this.cornerRadius,
-      dockBlurSigma: dockBlurSigma ?? this.dockBlurSigma,
       isLight: isLight ?? this.isLight,
       themeMode: themeMode ?? this.themeMode,
       progressBarStyle: progressBarStyle ?? this.progressBarStyle,
@@ -1008,6 +988,7 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
       compactListMode: compactListMode ?? this.compactListMode,
       showAlphabetScroller: showAlphabetScroller ?? this.showAlphabetScroller,
       startupTab: startupTab ?? this.startupTab,
+      reduceMotion: reduceMotion ?? this.reduceMotion,
     );
   }
 
@@ -1035,7 +1016,6 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
       displayFontFamily: t < 0.5 ? displayFontFamily : other.displayFontFamily,
       bodyFontFamily: t < 0.5 ? bodyFontFamily : other.bodyFontFamily,
       cornerRadius: lerpDouble(cornerRadius, other.cornerRadius, t)!,
-      dockBlurSigma: lerpDouble(dockBlurSigma, other.dockBlurSigma, t)!,
       isLight: t < 0.5 ? isLight : other.isLight,
       themeMode: t < 0.5 ? themeMode : other.themeMode,
       progressBarStyle: t < 0.5 ? progressBarStyle : other.progressBarStyle,
@@ -1047,6 +1027,7 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
       showAlphabetScroller:
           t < 0.5 ? showAlphabetScroller : other.showAlphabetScroller,
       startupTab: t < 0.5 ? startupTab : other.startupTab,
+      reduceMotion: t < 0.5 ? reduceMotion : other.reduceMotion,
     );
   }
 
@@ -1226,7 +1207,77 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
           borderRadius: BorderRadius.vertical(top: Radius.circular(radiusLg)),
         ),
       ),
+      pageTransitionsTheme: PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: reduceMotion
+              ? const _InstantPageTransitionsBuilder()
+              : const SoneaCupertinoPageTransitionsBuilder(),
+          TargetPlatform.iOS: reduceMotion
+              ? const _InstantPageTransitionsBuilder()
+              : const SoneaCupertinoPageTransitionsBuilder(),
+        },
+      ),
       extensions: [this],
     );
   }
+}
+
+class SoneaCupertinoPageTransitionsBuilder extends PageTransitionsBuilder {
+  const SoneaCupertinoPageTransitionsBuilder();
+
+  static final Animatable<Offset> _primaryLinearTween = Tween<Offset>(
+    begin: const Offset(1.0, 0.0),
+    end: Offset.zero,
+  );
+
+  static final Animatable<Offset> _primaryCurvedTween = Tween<Offset>(
+    begin: const Offset(1.0, 0.0),
+    end: Offset.zero,
+  ).chain(CurveTween(curve: Curves.easeOutCubic));
+
+  static final Animatable<Offset> _secondaryLinearTween = Tween<Offset>(
+    begin: Offset.zero,
+    end: const Offset(-0.28, 0.0),
+  );
+
+  static final Animatable<Offset> _secondaryCurvedTween = Tween<Offset>(
+    begin: Offset.zero,
+    end: const Offset(-0.28, 0.0),
+  ).chain(CurveTween(curve: Curves.easeOutCubic));
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final isGesture = route.popGestureInProgress;
+    return SlideTransition(
+      position: secondaryAnimation.drive(
+        isGesture ? _secondaryLinearTween : _secondaryCurvedTween,
+      ),
+      child: SlideTransition(
+        position: animation.drive(
+          isGesture ? _primaryLinearTween : _primaryCurvedTween,
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
+class _InstantPageTransitionsBuilder extends PageTransitionsBuilder {
+  const _InstantPageTransitionsBuilder();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) =>
+      child;
 }

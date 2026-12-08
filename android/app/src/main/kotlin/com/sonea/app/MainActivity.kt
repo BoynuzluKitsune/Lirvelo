@@ -61,6 +61,22 @@ class MainActivity : AudioServiceActivity() {
                     )
                     result.success(null)
                 }
+                "openExternalUrl" -> {
+                    val rawUrl = call.argument<String>("url")
+                    if (!isAllowedExternalUrl(rawUrl)) {
+                        result.error("invalid_url", "URL is not in Sonea's HTTPS allowlist", null)
+                    } else {
+                        try {
+                            val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl)).apply {
+                                addCategory(Intent.CATEGORY_BROWSABLE)
+                            }
+                            startActivity(viewIntent)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("open_url_failed", e.message, null)
+                        }
+                    }
+                }
                 "pickPlaylistCoverImage" -> {
                     val outputPath = call.argument<String>("outputPath")
                     val validated = validatePlaylistCoverOutputPath(outputPath)
@@ -113,6 +129,34 @@ class MainActivity : AudioServiceActivity() {
 
         if (!SoneaWidgetBridgePlugin.tryDispatchLive(payload)) {
             SoneaWidgetBridgePlugin.queuePendingAction(payload)
+        }
+    }
+
+    /**
+     * Restricts external browser launches strictly to Sonea's HTTPS GitHub repository
+     * and optional developer support links.
+     */
+    private fun isAllowedExternalUrl(rawUrl: String?): Boolean {
+        if (rawUrl.isNullOrBlank()) return false
+        val uri = try {
+            Uri.parse(rawUrl)
+        } catch (_: Exception) {
+            return false
+        }
+        val scheme = uri.scheme?.lowercase() ?: return false
+        val host = uri.host?.lowercase() ?: return false
+        val path = uri.path ?: return false
+        if (scheme != "https" || !uri.userInfo.isNullOrEmpty()) return false
+        return when (host) {
+            "github.com" ->
+                path == "/BoynuzluKitsune/Sonea" ||
+                    path == "/BoynuzluKitsune/Sonea/" ||
+                    path.startsWith("/BoynuzluKitsune/Sonea/") ||
+                    path == "/sponsors/BoynuzluKitsune" ||
+                    path == "/sponsors/BoynuzluKitsune/"
+            "buymeacoffee.com" ->
+                path == "/kitsunerei" || path == "/kitsunerei/"
+            else -> false
         }
     }
 

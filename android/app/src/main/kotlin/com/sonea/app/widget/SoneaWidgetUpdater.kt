@@ -14,15 +14,12 @@ import java.util.concurrent.Executors
 object SoneaWidgetUpdater {
     private const val TAG = "SoneaWidgetUpdater"
     private const val MAX_CACHE_ENTRIES = 8
-    private const val MAX_BITMAP_DIM_PX = 256
+    const val MAX_BITMAP_DIM_PX = 192
     private const val MAX_COVER_FILE_BYTES = 16L * 1024L * 1024L
     private val executor = Executors.newSingleThreadExecutor()
 
     private val bitmapLock = Any()
     private val bitmapCache = LinkedHashMap<String, Bitmap>(MAX_CACHE_ENTRIES, 0.75f, true)
-
-    @Volatile
-    private var lastRenderedKey: String? = null
 
     private val allProviders: List<SoneaWidgetBase> = listOf(
         SoneaMicroPillWidget(),
@@ -32,14 +29,14 @@ object SoneaWidgetUpdater {
         SoneaQuickMixDockWidget()
     )
 
-    fun refreshAllAsync(context: Context, force: Boolean = false) {
+    fun refreshAllAsync(context: Context, force: Boolean = true) {
         val appCtx = context.applicationContext
         executor.execute {
             refreshAllBlocking(appCtx, force = force)
         }
     }
 
-    fun refreshAllBlocking(context: Context, force: Boolean = false) {
+    fun refreshAllBlocking(context: Context, @Suppress("UNUSED_PARAMETER") force: Boolean = true) {
         val appCtx = context.applicationContext
         val snapshot = try {
             SoneaWidgetStore.read(appCtx)
@@ -58,22 +55,68 @@ object SoneaWidgetUpdater {
         val totalActive = activeIdsByProvider.sumOf { it.second.size }
         if (totalActive == 0) return
 
-        val idsSig = activeIdsByProvider.joinToString(",") { (_, ids) -> ids.joinToString(".") }
-        val renderKey = "${snapshot.fingerprint()}#$idsSig"
-        if (!force && renderKey == lastRenderedKey) {
-            return
-        }
-        lastRenderedKey = renderKey
+        // Decode & scale cover artwork ONCE per update pass (<= 192x192 RGB_565)
+        // to eliminate Binder TransactionTooLargeException across all 5 widgets.
+        val sharedCoverBitmap = decodeCachedCover(appCtx, snapshot.coverPath, MAX_BITMAP_DIM_PX)
 
         for ((provider, ids) in activeIdsByProvider) {
             if (ids.isEmpty()) continue
-            try {
-                val views = provider.buildRemoteViews(appCtx, snapshot)
-                for (id in ids) {
-                    manager.updateAppWidget(id, views)
+            for (appWidgetId in ids) {
+                try {
+                    val views = provider.buildRemoteViews(
+                        appCtx,
+                        appWidgetId,
+                        snapshot,
+                        sharedCoverBitmap
+                    )
+                    manager.updateAppWidget(appWidgetId, views)
+                } catch (t: Throwable) {
+                    Log.e(
+                        TAG,
+                        "Failed to update ${provider::class.java.simpleName} #$appWidgetId",
+                        t
+                    )
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to update ${provider::class.java.simpleName}", e)
+            }
+        }
+    }
+
+    fun refreshSingleBlocking(
+        context: Context,
+        provider: SoneaWidgetBase,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int
+    ) {
+        val appCtx = context.applicationContext
+        val snapshot = try {
+            SoneaWidgetStore.read(appCtx)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to read snapshot for #$appWidgetId", e)
+            SoneaWidgetStore.defaultSnapshot()
+        }
+        val sharedCoverBitmap = decodeCachedCover(appCtx, snapshot.coverPath, MAX_BITMAP_DIM_PX)
+        try {
+            val views = provider.buildRemoteViews(
+                appCtx,
+                appWidgetId,
+                snapshot,
+                sharedCoverBitmap
+            )
+            appWidgetManager.updateAppWidget(appWidgetId, views)
+        } catch (t: Throwable) {
+            Log.e(
+                TAG,
+                "Widget render failed for #$appWidgetId (${provider::class.java.simpleName})",
+                t
+            )
+            try {
+                val fallback = RemoteViews(appCtx.packageName, R.layout.sonea_widget_micro_pill)
+                fallback.setTextViewText(R.id.sw_title, "Sonea")
+                fallback.setTextViewText(R.id.sw_artist, "Tap to open")
+                provider.attachFallbackOpenApp(appCtx, fallback, R.id.sw_root, appWidgetId)
+                appWidgetManager.updateAppWidget(appWidgetId, fallback)
+            } catch (fallbackErr: Throwable) {
+                Log.e(TAG, "Fallback render failed for #$appWidgetId", fallbackErr)
             }
         }
     }
@@ -83,10 +126,15 @@ object SoneaWidgetUpdater {
         views: RemoteViews,
         viewId: Int,
         coverPath: String?,
-        maxDimPx: Int
+        maxDimPx: Int,
+        predecodedBitmap: Bitmap? = null
     ) {
-        val bitmap = decodeCachedCover(context, coverPath, maxDimPx)
-        if (bitmap != null) {
+        val bitmap = if (predecodedBitmap != null && !predecodedBitmap.isRecycled) {
+            predecodedBitmap
+        } else {
+            decodeCachedCover(context, coverPath, maxDimPx)
+        }
+        if (bitmap != null && !bitmap.isRecycled) {
             views.setImageViewBitmap(viewId, bitmap)
         } else {
             views.setImageViewResource(viewId, R.drawable.sonea_w_placeholder)
@@ -138,7 +186,7 @@ object SoneaWidgetUpdater {
             val canonical = candidate.path
             val insideAppDir = allowedRoots.any { canonical.startsWith(it) }
             if (!insideAppDir) null else candidate
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             Log.w(TAG, "Rejected cover path validation")
             null
         }

@@ -69,43 +69,54 @@ class ReplayGainController extends Notifier<ReplayGainState> {
   }
 
   Future<void> _loadFromPrefs() async {
-    final prefs = await SharedPreferences.getInstance();
-    final modeIdx = prefs.getInt(_kModeKey) ?? ReplayGainMode.track.index;
-    final preAmp = prefs.getDouble(_kPreAmpKey) ?? 0.0;
-    final clipping = prefs.getBool(_kClippingKey) ?? true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (!ref.mounted) return;
+      final modeIdx = prefs.getInt(_kModeKey) ?? ReplayGainMode.track.index;
+      final preAmp = prefs.getDouble(_kPreAmpKey) ?? 0.0;
+      final clipping = prefs.getBool(_kClippingKey) ?? true;
 
-    state = ReplayGainState(
-      mode: ReplayGainMode.values[modeIdx.clamp(0, ReplayGainMode.values.length - 1)],
-      preAmpGainDb: preAmp,
-      preventClipping: clipping,
-    );
+      state = ReplayGainState(
+        mode: ReplayGainMode.values[modeIdx.clamp(0, ReplayGainMode.values.length - 1)],
+        preAmpGainDb: preAmp,
+        preventClipping: clipping,
+      );
+    } catch (_) {}
   }
 
   Future<void> setMode(ReplayGainMode mode) async {
     state = state.copyWith(mode: mode);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_kModeKey, mode.index);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_kModeKey, mode.index);
+    } catch (_) {}
   }
 
   Future<void> setPreAmpGainDb(double gainDb) async {
     state = state.copyWith(preAmpGainDb: gainDb.clamp(-6.0, 6.0));
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setDouble(_kPreAmpKey, state.preAmpGainDb);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setDouble(_kPreAmpKey, state.preAmpGainDb);
+    } catch (_) {}
   }
 
   Future<void> setPreventClipping(bool prevent) async {
     state = state.copyWith(preventClipping: prevent);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_kClippingKey, prevent);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_kClippingKey, prevent);
+    } catch (_) {}
   }
 
   Future<void> resetToDefaults() async {
     state = const ReplayGainState();
-    final prefs = await SharedPreferences.getInstance();
-    await Future.wait([
-      prefs.remove(_kModeKey),
-      prefs.remove(_kPreAmpKey),
-      prefs.remove(_kClippingKey),
-    ]);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await Future.wait([
+        prefs.remove(_kModeKey),
+        prefs.remove(_kPreAmpKey),
+        prefs.remove(_kClippingKey),
+      ]);
+    } catch (_) {}
   }
 }

@@ -61,7 +61,6 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 val coverPath = call.argument<String>("coverPath")
                 val isPlaying = call.argument<Boolean>("isPlaying") ?: false
                 val isShuffleEnabled = call.argument<Boolean>("isShuffleEnabled") ?: false
-                val force = call.argument<Boolean>("force") ?: false
                 val upNext = (call.argument<List<*>>("upNext") ?: emptyList<Any>())
                     .mapNotNull { it as? Map<String, Any?> }
 
@@ -77,7 +76,7 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                     isShuffleEnabled = isShuffleEnabled,
                     upNext = upNext
                 )
-                SoneaWidgetUpdater.refreshAllAsync(ctx, force = force || !isPlaying)
+                SoneaWidgetUpdater.refreshAllAsync(ctx, force = true)
                 result.success(null)
             }
 
@@ -97,7 +96,7 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                     borderColor = call.argument<Number>("borderColor")?.toInt(),
                     isLight = call.argument<Boolean>("isLight")
                 )
-                SoneaWidgetUpdater.refreshAllAsync(ctx)
+                SoneaWidgetUpdater.refreshAllAsync(ctx, force = true)
                 result.success(null)
             }
 
@@ -110,7 +109,6 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 val coverPath = call.argument<String>("coverPath")
                 val isPlaying = call.argument<Boolean>("isPlaying") ?: false
                 val isShuffleEnabled = call.argument<Boolean>("isShuffleEnabled") ?: false
-                val force = call.argument<Boolean>("force") ?: false
                 val upNext = (call.argument<List<*>>("upNext") ?: emptyList<Any>())
                     .mapNotNull { it as? Map<String, Any?> }
                 val playlists = (call.argument<List<*>>("playlists") ?: emptyList<Any>())
@@ -138,15 +136,16 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                     borderColor = call.argument<Number>("borderColor")?.toInt(),
                     isLight = call.argument<Boolean>("isLight")
                 )
-                SoneaWidgetUpdater.refreshAllAsync(ctx, force = force)
+                SoneaWidgetUpdater.refreshAllAsync(ctx, force = true)
                 result.success(null)
             }
 
             "getPendingWidgetAction" -> {
                 dartReady = true
-                val queued = pendingAction
+                val inMemory = pendingAction
                 pendingAction = null
-                result.success(queued)
+                val persisted = SoneaWidgetStore.consumePendingAction(ctx)
+                result.success(inMemory ?: persisted)
             }
 
             else -> result.notImplemented()

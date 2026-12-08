@@ -17,8 +17,10 @@ class JustAudioBackend implements PlaybackBackend {
         androidNotificationChannelId: 'com.sonea.app.playback',
         androidNotificationChannelName: 'Sonea Playback Controls',
         androidNotificationIcon: 'drawable/ic_stat_sonea',
-        androidNotificationOngoing: true,
-        androidStopForegroundOnPause: true,
+        androidNotificationOngoing: false,
+        androidStopForegroundOnPause: false,
+        artDownscaleWidth: 256,
+        artDownscaleHeight: 256,
       ),
     );
     handler.setDbPath(dbPath);

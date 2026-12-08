@@ -55,6 +55,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   Timer? _widgetThemeDebounceTimer;
   bool _disposed = false;
   bool _initialized = false;
+  bool _sessionRestored = false;
 
   String? _lastWidgetFingerprint;
   List<WidgetPlaylistShortcut> _cachedWidgetPlaylists = const [];
@@ -95,6 +96,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   Future<PlaybackStateData> build() async {
     _disposed = false;
     _initialized = false;
+    _sessionRestored = false;
     ref.onDispose(() {
       _disposed = true;
       _initialized = false;
@@ -120,14 +122,48 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
 
     await _applyInitialPersistedRepeatAndSettings();
     await _refreshWidgetPlaylists();
+    await restoreLastSession();
+
+    _initialized = true;
+    final current = _backend!.currentState;
+    _updateWidgetDataIfNeeded(current, force: true);
+    unawaited(_consumePendingWidgetAction());
+    return current;
+  }
+
+  /// Restores the last saved queue and position AT MOST ONCE per cold start,
+  /// and never interrupts or overwrites an already-playing or non-empty session.
+  @visibleForTesting
+  Future<void> restoreLastSession() async {
+    if (_sessionRestored || _disposed || _backend == null || _dbPath == null) {
+      return;
+    }
+    if (_backend!.currentState.isPlaying ||
+        _backend!.currentState.queue.isNotEmpty) {
+      _sessionRestored = true;
+      return;
+    }
+    _sessionRestored = true;
 
     try {
       final prefs = await SharedPreferences.getInstance();
       final wasShuffled = prefs.getBool(_kSessionShuffleKey) ?? false;
       final saved = await loadSavedSessionFromStore(_dbPath!);
+      if (_disposed ||
+          _backend == null ||
+          _backend!.currentState.isPlaying ||
+          _backend!.currentState.queue.isNotEmpty) {
+        return;
+      }
       if (saved != null && saved.queueTrackIds.isNotEmpty) {
         final rawIds = saved.queueTrackIds.map((id) => id.toInt()).toList();
         final tracks = await resolveSessionTracks(_dbPath!, rawIds);
+        if (_disposed ||
+            _backend == null ||
+            _backend!.currentState.isPlaying ||
+            _backend!.currentState.queue.isNotEmpty) {
+          return;
+        }
         if (tracks.isNotEmpty) {
           final safeIndex = saved.currentIndex.clamp(0, tracks.length - 1);
           final safePosMs = saved.positionMs.toInt().clamp(0, 86400000);
@@ -144,12 +180,6 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     } catch (e, st) {
       appLog('PlaybackController', 'Failed to restore playback state: $e\n$st');
     }
-
-    _initialized = true;
-    final current = _backend!.currentState;
-    _updateWidgetDataIfNeeded(current, force: true);
-    unawaited(_consumePendingWidgetAction());
-    return current;
   }
 
   void _initLifecycleFlush() {
@@ -336,17 +366,21 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
 
   void _applyReplayGain() {
     if (_disposed || _backend == null) return;
-    final track = state.value?.currentTrack;
-    if (track == null) return;
+    try {
+      final track = state.value?.currentTrack;
+      if (track == null) return;
 
-    final rgState = ref.read(replayGainControllerProvider);
-    final multiplier = rgState.computeVolumeMultiplier(
-      trackGainDb: track.replaygainTrackGain,
-      albumGainDb: track.replaygainAlbumGain,
-      trackPeak: track.replaygainTrackPeak,
-    );
+      final rgState = ref.read(replayGainControllerProvider);
+      final multiplier = rgState.computeVolumeMultiplier(
+        trackGainDb: track.replaygainTrackGain,
+        albumGainDb: track.replaygainAlbumGain,
+        trackPeak: track.replaygainTrackPeak,
+      );
 
-    unawaited(_backend!.setReplayGainMultiplier(multiplier));
+      unawaited(_backend!.setReplayGainMultiplier(multiplier));
+    } catch (e, st) {
+      appLog('PlaybackController', '_applyReplayGain failed: $e\n$st');
+    }
   }
 
   void _initWidgetChannel() {
@@ -376,7 +410,13 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
         await previous();
         break;
       case 'com.sonea.app.WIDGET_PLAY_PAUSE':
-        await togglePlayPause();
+        final hasQueue = (state.value?.queue.isNotEmpty ?? false) ||
+            (_backend?.currentState.queue.isNotEmpty ?? false);
+        if (hasQueue) {
+          await togglePlayPause();
+        } else {
+          await _playAllLibraryShuffled();
+        }
         break;
       case 'com.sonea.app.WIDGET_NEXT':
         await next();
