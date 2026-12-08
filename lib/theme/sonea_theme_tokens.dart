@@ -34,6 +34,12 @@ bool get _isFlutterTestEnv {
   }
 }
 
+/// Ensures bundled fonts (`Plus Jakarta Sans` & `Inter`) never trigger
+/// runtime `fonts.gstatic.com` network calls on cold start.
+void configureSoneaOfflineFonts() {
+  GoogleFonts.config.allowRuntimeFetching = false;
+}
+
 /// Resolves a curated font family into a [TextStyle] with bundled & multi-script fallbacks.
 /// Never throws when offline or inside Flutter widget/unit tests.
 TextStyle resolveSoneaFont(

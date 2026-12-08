@@ -1198,6 +1198,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                 : const Duration(milliseconds: 220),
             curve: Curves.easeOutCubic,
             child: ArtworkThumbnail(
+              key: ValueKey('$trackId:$coverPath'),
               coverPath: coverPath,
               size: artworkSize,
               tokens: tokens,

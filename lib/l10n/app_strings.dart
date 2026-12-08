@@ -442,6 +442,9 @@ class AppStrings {
       isTurkish ? 'MusicBrainz Sonuçları' : 'MusicBrainz Results';
   String get metadataUpdated =>
       isTurkish ? 'Şarkı bilgileri güncellendi' : 'Track metadata updated';
+  String get metadataLocalOnlyNotice => isTurkish
+      ? 'Değişiklikler yalnızca Sonea kütüphanesine kaydedilir; orijinal ses dosyası değiştirilmez.'
+      : "Changes are saved to Sonea's library only; the original audio file is not modified.";
 
   // Files Tab & Folder Actions
   String folderTrackCount(int count) => trackCountLabel(count);
@@ -707,8 +710,8 @@ class AppStrings {
   String get autoFetchLyricsTitle =>
       isTurkish ? 'Sözleri Otomatik İndir' : 'Auto-Fetch Synced Lyrics';
   String get autoFetchLyricsSubtitle => isTurkish
-      ? 'Çalınan parçalar için zaman damgalı sözleri indir'
-      : 'Fetch time-synced lyrics for playing tracks';
+      ? 'İsteğe bağlı: yalnızca parça adı ve sanatçıyı HTTPS üzerinden göndererek zaman damgalı sözleri indirir'
+      : 'Optional: sends only track title and artist over HTTPS to fetch time-synced lyrics';
   String get romajiTranslitTitle =>
       isTurkish ? 'Romaji / Latin Okunuş' : 'Romaji Transliteration';
   String get romajiTranslitSubtitle => isTurkish
@@ -948,7 +951,7 @@ class AppStrings {
   String get settingsBackupSummary => isTurkish
       ? 'JSON yedekleme, önbellek ve kurulum'
       : 'JSON backup, cache & setup';
-  String get settingsAboutSummary => 'Sonea v1.2.0 · GPL-3.0';
+  String get settingsAboutSummary => 'Sonea v1.2.1 · GPL-3.0';
   String get settingsNoMatches => isTurkish
       ? 'Eşleşen ayar bulunamadı'
       : 'No matching settings';
@@ -969,7 +972,7 @@ class AppStrings {
   String get settingsGroupSetup =>
       isTurkish ? 'Kurulum ve Sıfırlama' : 'Setup & Reset';
   String get aboutVersion =>
-      isTurkish ? 'Sürüm 1.2.0' : 'Version 1.2.0';
+      isTurkish ? 'Sürüm 1.2.1' : 'Version 1.2.1';
   String get aboutDescription => isTurkish
       ? 'Çevrimdışı odaklı, sade ve stüdyo kalitesinde yerel müzik çalar.'
       : 'Minimalist, offline-first audiophile local music player.';

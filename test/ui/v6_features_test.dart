@@ -238,7 +238,7 @@ void main() {
 
         final initialSettings = container.read(appSettingsProvider);
         expect(initialSettings.gaplessPlayback, isTrue);
-        expect(initialSettings.autoFetchLyrics, isTrue);
+        expect(initialSettings.autoFetchLyrics, isFalse);
         expect(initialSettings.japaneseTransliteration, isTrue);
 
         // Step 1: Welcome, Language & Appearance (Skip visible)

@@ -297,7 +297,7 @@ void main() {
       await container.read(libraryFilterProvider.notifier).setMinDurationSec(0);
       await container.read(replayGainControllerProvider.notifier).setMode(ReplayGainMode.off);
       await container.read(appSettingsProvider.notifier).setGaplessPlayback(false);
-      await container.read(appSettingsProvider.notifier).setAutoFetchLyrics(false);
+      await container.read(appSettingsProvider.notifier).setAutoFetchLyrics(true);
       await container.read(appSettingsProvider.notifier).setJapaneseTransliteration(false);
       await tester.pumpAndSettle();
 
@@ -328,7 +328,7 @@ void main() {
       expect(container.read(libraryFilterProvider).minTrackDurationSec, 30);
       expect(container.read(replayGainControllerProvider).mode, ReplayGainMode.track);
       expect(container.read(appSettingsProvider).gaplessPlayback, isTrue);
-      expect(container.read(appSettingsProvider).autoFetchLyrics, isTrue);
+      expect(container.read(appSettingsProvider).autoFetchLyrics, isFalse);
       expect(container.read(appSettingsProvider).japaneseTransliteration, isTrue);
 
       // Tap Re-run Setup Wizard and confirm OnboardingScreen opens cleanly.

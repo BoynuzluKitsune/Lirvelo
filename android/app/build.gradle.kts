@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.gradle.api.GradleException
 
 plugins {
     id("com.android.application")
@@ -25,6 +26,17 @@ val hasReleaseSigning = releaseStoreFile != null &&
     !keystoreProperties.getProperty("keyAlias").isNullOrBlank() &&
     !keystoreProperties.getProperty("keyPassword").isNullOrBlank() &&
     !keystoreProperties.getProperty("storePassword").isNullOrBlank()
+val requireReleaseSigning =
+    (project.findProperty("requireReleaseSigning") as? String)?.equals("true", ignoreCase = true) == true
+if (!hasReleaseSigning) {
+    val msg =
+        "android/key.properties is absent or incomplete — release APK will be signed with the debug keystore. Pass -PrequireReleaseSigning=true to enforce release signing."
+    if (requireReleaseSigning) {
+        throw GradleException("Release signing required (-PrequireReleaseSigning=true), but $msg")
+    } else {
+        logger.warn("WARNING: $msg")
+    }
+}
 
 android {
     namespace = "com.sonea.app"

@@ -8,7 +8,8 @@ import 'library.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `now`, `sanitize_single_line`
+// These functions are ignored because they are not marked as `pub`: `extract_xml_tag_value`, `match_entry_to_track`, `normalize_match_text`, `normalize_slash_path`, `now`, `parse_artist_title_pair`, `parse_playlist_entries`, `parse_xspf_entries`, `percent_decode_uri`, `sanitize_single_line`, `token_jaccard`, `tokenize`, `unescape_xml_entities`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `LibraryCandidate`, `ParsedPlaylistEntry`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`
 
 Future<Playlist> createPlaylist({

@@ -27,7 +27,7 @@ const MIN_AUTO_MATCH_SCORE: f64 = 38.0;
 const HIGH_CONFIDENCE_SYNCED_SCORE: f64 = 72.0;
 const MUSIXMATCH_TOKEN_TTL_SECS: u64 = 20 * 60;
 
-const SONEA_USER_AGENT: &str = "Sonea/1.2 (https://github.com/sonea-player/sonea)";
+const SONEA_USER_AGENT: &str = "Sonea/1.2.1 (https://github.com/BoynuzluKitsune/Sonea)";
 const BROWSER_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 const NETEASE_REFERER: &str = "https://music.163.com/";

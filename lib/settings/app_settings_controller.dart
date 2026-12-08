@@ -30,7 +30,7 @@ class AppSettings {
     this.autoContinue = true,
     this.repeatMode = RepeatMode.off,
     this.autoScanOnStartup = true,
-    this.autoFetchLyrics = true,
+    this.autoFetchLyrics = false,
     this.lyricsFontSize = LyricsFontSize.medium,
     this.lyricsAlignment = LyricsAlignment.center,
     this.lyricsAutoScroll = true,
@@ -232,7 +232,7 @@ class AppSettingsController extends Notifier<AppSettings> {
           (prefs.getInt(_kRepeatMode) ?? RepeatMode.off.index)
               .clamp(0, RepeatMode.values.length - 1)],
       autoScanOnStartup: prefs.getBool(_kAutoScanOnStartup) ?? true,
-      autoFetchLyrics: prefs.getBool(_kAutoFetchLyrics) ?? true,
+      autoFetchLyrics: prefs.getBool(_kAutoFetchLyrics) ?? false,
       lyricsFontSize: LyricsFontSize.values[
           (prefs.getInt(_kLyricsFontSize) ?? LyricsFontSize.medium.index)
               .clamp(0, LyricsFontSize.values.length - 1)],

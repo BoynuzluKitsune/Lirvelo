@@ -11,6 +11,7 @@ use std::time::Duration;
 
 const MAX_COVER_DOWNLOAD_BYTES: u64 = 10 * 1024 * 1024; // 10 MiB
 const MAX_MB_SEARCH_RESPONSE_BYTES: u64 = 2 * 1024 * 1024; // 2 MiB
+const SONEA_USER_AGENT: &str = "Sonea/1.2.1 (https://github.com/BoynuzluKitsune/Sonea)";
 static COVER_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 static MB_HTTP_CLIENT: OnceLock<Result<reqwest::blocking::Client, String>> = OnceLock::new();
 static COVER_HTTP_CLIENT: OnceLock<Result<reqwest::blocking::Client, String>> = OnceLock::new();
@@ -24,7 +25,7 @@ fn shared_mb_client() -> Result<&'static reqwest::blocking::Client, String> {
                 .https_only(true)
                 .pool_max_idle_per_host(2)
                 .redirect(reqwest::redirect::Policy::none())
-                .user_agent("Sonea/1.0 (https://github.com/sonea-player/sonea)")
+                .user_agent(SONEA_USER_AGENT)
                 .build()
                 .map_err(|e| e.to_string())
         })
@@ -51,7 +52,7 @@ fn shared_cover_client() -> Result<&'static reqwest::blocking::Client, String> {
                 .https_only(true)
                 .pool_max_idle_per_host(2)
                 .redirect(redirect_policy)
-                .user_agent("Sonea/1.0 (https://github.com/sonea-player/sonea)")
+                .user_agent(SONEA_USER_AGENT)
                 .build()
                 .map_err(|e| e.to_string())
         })

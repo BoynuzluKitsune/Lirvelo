@@ -1,8 +1,9 @@
 use crate::api::library::{
-    escape_like_pattern, get_connection, map_track, validate_safe_file_path, Track, TRACK_SELECT,
+    get_connection, map_track, normalize_for_search, validate_safe_file_path, Track, TRACK_SELECT,
 };
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -409,6 +410,492 @@ pub fn reorder_playlist_track(
     Ok(())
 }
 
+fn unescape_xml_entities(input: &str) -> String {
+    if !input.contains('&') {
+        return input.to_string();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0;
+    while cursor < input.len() {
+        let rest = &input[cursor..];
+        let Some(amp_rel) = rest.find('&') else {
+            out.push_str(rest);
+            break;
+        };
+        out.push_str(&rest[..amp_rel]);
+        let amp_idx = cursor + amp_rel;
+        if let Some(semi_rel) = input[amp_idx + 1..].find(';') {
+            if semi_rel <= 10 {
+                let entity = &input[amp_idx + 1..amp_idx + 1 + semi_rel];
+                let decoded: Option<char> = match entity {
+                    "amp" => Some('&'),
+                    "lt" => Some('<'),
+                    "gt" => Some('>'),
+                    "quot" => Some('"'),
+                    "apos" => Some('\''),
+                    _ if entity.starts_with("#x") || entity.starts_with("#X") => {
+                        u32::from_str_radix(&entity[2..], 16)
+                            .ok()
+                            .and_then(char::from_u32)
+                    }
+                    _ if entity.starts_with('#') => entity[1..]
+                        .parse::<u32>()
+                        .ok()
+                        .and_then(char::from_u32),
+                    _ => None,
+                };
+                if let Some(ch) = decoded {
+                    out.push(ch);
+                    cursor = amp_idx + 1 + semi_rel + 1;
+                    continue;
+                }
+            }
+        }
+        out.push('&');
+        cursor = amp_idx + 1;
+    }
+    out
+}
+
+fn percent_decode_uri(input: &str) -> String {
+    let trimmed = input.trim();
+    let stripped = if let Some(rest) = trimmed.strip_prefix("file://localhost") {
+        rest
+    } else if let Some(rest) = trimmed.strip_prefix("file://") {
+        rest
+    } else {
+        trimmed
+    };
+
+    if !stripped.contains('%') {
+        return stripped.to_string();
+    }
+    let bytes = stripped.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    decoded.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        decoded.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&decoded).to_string()
+}
+
+struct ParsedPlaylistEntry {
+    raw_label: String,
+    location: Option<String>,
+    title: Option<String>,
+    artist: Option<String>,
+    album: Option<String>,
+}
+
+fn extract_xml_tag_value(block: &str, block_lower: &str, tag: &str) -> Option<String> {
+    let open_exact = format!("<{tag}>");
+    let open_prefix = format!("<{tag} ");
+    let close_tag = format!("</{tag}>");
+    let open_start = block_lower
+        .find(&open_exact)
+        .or_else(|| block_lower.find(&open_prefix))?;
+    let after_lt = &block[open_start..];
+    let gt_rel = after_lt.find('>')?;
+    let val_start = open_start + gt_rel + 1;
+    let close_rel = block_lower[val_start..].find(&close_tag)?;
+    let raw = block[val_start..val_start + close_rel].trim();
+    let unescaped = unescape_xml_entities(raw).trim().to_string();
+    if unescaped.is_empty() {
+        None
+    } else {
+        Some(unescaped)
+    }
+}
+
+fn parse_xspf_entries(content: &str) -> Vec<ParsedPlaylistEntry> {
+    let lower = content.to_ascii_lowercase();
+    let mut entries = Vec::new();
+    let mut cursor = 0usize;
+
+    while entries.len() < MAX_PLAYLIST_IMPORT_ENTRIES {
+        let Some(rel_start) = lower[cursor..]
+            .find("<track>")
+            .or_else(|| lower[cursor..].find("<track "))
+        else {
+            break;
+        };
+        let block_start = cursor + rel_start;
+        let Some(rel_end) = lower[block_start..].find("</track>") else {
+            break;
+        };
+        let block_end = block_start + rel_end + "</track>".len();
+        let block = &content[block_start..block_end];
+        let block_lower = &lower[block_start..block_end];
+
+        let raw_loc = extract_xml_tag_value(block, block_lower, "location")
+            .map(|l| percent_decode_uri(&l))
+            .filter(|l| !l.is_empty());
+        let title = extract_xml_tag_value(block, block_lower, "title");
+        let artist = extract_xml_tag_value(block, block_lower, "creator");
+        let album = extract_xml_tag_value(block, block_lower, "album");
+
+        if raw_loc.is_some() || title.is_some() {
+            let raw_label = raw_loc
+                .clone()
+                .or_else(|| match (&artist, &title) {
+                    (Some(a), Some(t)) => Some(format!("{a} - {t}")),
+                    (_, Some(t)) => Some(t.clone()),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            if !raw_label.is_empty() {
+                entries.push(ParsedPlaylistEntry {
+                    raw_label,
+                    location: raw_loc,
+                    title,
+                    artist,
+                    album,
+                });
+            }
+        }
+        cursor = block_end;
+    }
+
+    // Fallback for flat <location>...</location> lists without <track> wrappers
+    if entries.is_empty() {
+        let mut loc_cursor = 0usize;
+        while entries.len() < MAX_PLAYLIST_IMPORT_ENTRIES {
+            let Some(rel_open) = lower[loc_cursor..].find("<location>") else {
+                break;
+            };
+            let val_start = loc_cursor + rel_open + "<location>".len();
+            let Some(rel_close) = lower[val_start..].find("</location>") else {
+                break;
+            };
+            let val_end = val_start + rel_close;
+            let decoded = percent_decode_uri(&unescape_xml_entities(content[val_start..val_end].trim()));
+            if !decoded.is_empty() {
+                entries.push(ParsedPlaylistEntry {
+                    raw_label: decoded.clone(),
+                    location: Some(decoded),
+                    title: None,
+                    artist: None,
+                    album: None,
+                });
+            }
+            loc_cursor = val_end + "</location>".len();
+        }
+    }
+
+    entries
+}
+
+fn parse_artist_title_pair(raw: &str) -> (Option<String>, Option<String>) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return (None, None);
+    }
+    if let Some((a, t)) = trimmed.split_once(" - ") {
+        let artist = a.trim();
+        let title = t.trim();
+        if !artist.is_empty() && !title.is_empty() {
+            return (Some(artist.to_string()), Some(title.to_string()));
+        }
+    }
+    (None, Some(trimmed.to_string()))
+}
+
+fn parse_playlist_entries(content: &str, ext_lower: &str) -> Vec<ParsedPlaylistEntry> {
+    let lower_sample = content.chars().take(2048).collect::<String>().to_ascii_lowercase();
+    if ext_lower == "xspf"
+        || lower_sample.contains("<playlist")
+        || lower_sample.contains("<tracklist")
+        || lower_sample.contains("<location>")
+    {
+        return parse_xspf_entries(content);
+    }
+
+    let is_pls = ext_lower == "pls"
+        || content
+            .lines()
+            .take(10)
+            .any(|l| l.trim().eq_ignore_ascii_case("[playlist]"));
+    if is_pls {
+        let mut files: HashMap<String, String> = HashMap::new();
+        let mut titles: HashMap<String, String> = HashMap::new();
+        let mut order: Vec<String> = Vec::new();
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('[') {
+                continue;
+            }
+            let Some((key, val)) = trimmed.split_once('=') else {
+                continue;
+            };
+            let key_lower = key.trim().to_ascii_lowercase();
+            let val_trimmed = val.trim();
+            if val_trimmed.is_empty() {
+                continue;
+            }
+            if let Some(idx) = key_lower.strip_prefix("file") {
+                if !idx.is_empty() && idx.chars().all(|c| c.is_ascii_digit()) {
+                    if !files.contains_key(idx) {
+                        order.push(idx.to_string());
+                    }
+                    files.insert(idx.to_string(), percent_decode_uri(val_trimmed));
+                }
+            } else if let Some(idx) = key_lower.strip_prefix("title") {
+                if !idx.is_empty() && idx.chars().all(|c| c.is_ascii_digit()) {
+                    titles.insert(idx.to_string(), val_trimmed.to_string());
+                }
+            }
+        }
+        return order
+            .into_iter()
+            .take(MAX_PLAYLIST_IMPORT_ENTRIES)
+            .filter_map(|idx| {
+                let path = files.remove(&idx)?;
+                let (artist, title) = titles
+                    .get(&idx)
+                    .map(|t| parse_artist_title_pair(t))
+                    .unwrap_or((None, None));
+                Some(ParsedPlaylistEntry {
+                    raw_label: path.clone(),
+                    location: Some(path),
+                    title,
+                    artist,
+                    album: None,
+                })
+            })
+            .collect();
+    }
+
+    let mut entries = Vec::new();
+    let mut pending_extinf: (Option<String>, Option<String>) = (None, None);
+    for line in content.lines() {
+        if entries.len() >= MAX_PLAYLIST_IMPORT_ENTRIES {
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with("#EXTINF:") || trimmed.starts_with("#extinf:") {
+            if let Some((_, meta_part)) = trimmed.split_once(',') {
+                pending_extinf = parse_artist_title_pair(meta_part);
+            }
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        let decoded = percent_decode_uri(trimmed);
+        let (artist, title) = pending_extinf;
+        pending_extinf = (None, None);
+        entries.push(ParsedPlaylistEntry {
+            raw_label: trimmed.to_string(),
+            location: Some(decoded),
+            title,
+            artist,
+            album: None,
+        });
+    }
+    entries
+}
+
+struct LibraryCandidate {
+    id: i64,
+    norm_path: String,
+    filename_lower: String,
+    stem_tokens: HashSet<String>,
+    norm_stem: String,
+    norm_title: String,
+    title_tokens: HashSet<String>,
+    norm_artist: String,
+    artist_tokens: HashSet<String>,
+    norm_album: String,
+    album_tokens: HashSet<String>,
+}
+
+fn normalize_match_text(input: &str) -> String {
+    normalize_for_search(input)
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn tokenize(norm: &str) -> HashSet<String> {
+    norm.split_whitespace()
+        .filter(|w| w.chars().count() >= 2)
+        .map(str::to_string)
+        .collect()
+}
+
+fn token_jaccard(a: &HashSet<String>, b: &HashSet<String>) -> f64 {
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    let inter = a.intersection(b).count() as f64;
+    let union = a.union(b).count() as f64;
+    if union > 0.0 {
+        inter / union
+    } else {
+        0.0
+    }
+}
+
+fn normalize_slash_path(raw: &str) -> String {
+    raw.trim().replace('\\', "/")
+}
+
+fn match_entry_to_track(
+    entry: &ParsedPlaylistEntry,
+    candidates: &[LibraryCandidate],
+) -> Option<i64> {
+    // 1. Exact path match or unique relative path suffix
+    if let Some(loc) = entry.location.as_deref() {
+        let norm_loc = normalize_slash_path(loc);
+        if !norm_loc.is_empty() {
+            if let Some(exact) = candidates.iter().find(|c| c.norm_path == norm_loc) {
+                return Some(exact.id);
+            }
+            let suffix = format!("/{}", norm_loc.trim_start_matches('/'));
+            let suffix_matches: Vec<&LibraryCandidate> = candidates
+                .iter()
+                .filter(|c| c.norm_path.ends_with(&suffix))
+                .collect();
+            if suffix_matches.len() == 1 {
+                return Some(suffix_matches[0].id);
+            }
+        }
+    }
+
+    let entry_filename = entry
+        .location
+        .as_deref()
+        .and_then(|l| Path::new(l).file_name())
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    let entry_stem = entry
+        .location
+        .as_deref()
+        .and_then(|l| Path::new(l).file_stem())
+        .and_then(|s| s.to_str())
+        .map(normalize_match_text)
+        .unwrap_or_default();
+    let entry_stem_tokens = tokenize(&entry_stem);
+
+    let entry_title = entry
+        .title
+        .as_deref()
+        .map(normalize_match_text)
+        .unwrap_or_default();
+    let entry_title_tokens = tokenize(&entry_title);
+
+    let entry_artist = entry
+        .artist
+        .as_deref()
+        .map(normalize_match_text)
+        .unwrap_or_default();
+    let entry_artist_tokens = tokenize(&entry_artist);
+
+    let entry_album = entry
+        .album
+        .as_deref()
+        .map(normalize_match_text)
+        .unwrap_or_default();
+    let entry_album_tokens = tokenize(&entry_album);
+
+    // 2. Exact filename match (unique, or disambiguated by metadata)
+    if !entry_filename.is_empty() {
+        let file_matches: Vec<&LibraryCandidate> = candidates
+            .iter()
+            .filter(|c| c.filename_lower == entry_filename)
+            .collect();
+        if file_matches.len() == 1 {
+            return Some(file_matches[0].id);
+        }
+    }
+
+    // 3. Scored metadata + stem fallback with strict threshold & ambiguity margin
+    let mut scored: Vec<(i64, f64)> = Vec::new();
+    for cand in candidates {
+        let mut score = 0.0;
+
+        if !entry_filename.is_empty() && cand.filename_lower == entry_filename {
+            score += 45.0;
+        }
+
+        if !entry_title.is_empty() {
+            if cand.norm_title == entry_title {
+                score += 60.0;
+            } else {
+                let sim = token_jaccard(&entry_title_tokens, &cand.title_tokens);
+                if sim > 0.0 {
+                    score += sim * 50.0;
+                }
+            }
+        } else if !entry_stem.is_empty() {
+            if cand.norm_title == entry_stem || cand.norm_stem == entry_stem {
+                score += 60.0;
+            } else {
+                let sim = token_jaccard(&entry_stem_tokens, &cand.title_tokens)
+                    .max(token_jaccard(&entry_stem_tokens, &cand.stem_tokens));
+                if sim > 0.0 {
+                    score += sim * 45.0;
+                }
+            }
+        }
+
+        if !entry_artist.is_empty() {
+            if cand.norm_artist == entry_artist {
+                score += 35.0;
+            } else {
+                let sim = token_jaccard(&entry_artist_tokens, &cand.artist_tokens);
+                if sim > 0.0 {
+                    score += sim * 28.0;
+                } else if !cand.norm_artist.is_empty() {
+                    score -= 35.0;
+                }
+            }
+        }
+
+        if !entry_album.is_empty() {
+            if cand.norm_album == entry_album {
+                score += 15.0;
+            } else {
+                let sim = token_jaccard(&entry_album_tokens, &cand.album_tokens);
+                if sim > 0.0 {
+                    score += sim * 10.0;
+                }
+            }
+        }
+
+        if score >= 60.0 {
+            scored.push((cand.id, score));
+        }
+    }
+
+    if scored.is_empty() {
+        return None;
+    }
+    scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    if scored.len() >= 2 && (scored[0].1 - scored[1].1) < 5.0 {
+        return None;
+    }
+    Some(scored[0].0)
+}
+
 pub fn import_playlist_file(
     db_path: String,
     file_path: String,
@@ -429,48 +916,13 @@ pub fn import_playlist_file(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("Imported Playlist");
+    let ext_lower = validated_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
 
-    let mut total_entries = 0;
-    let mut matched_count = 0;
-    let mut unmatched_entries = Vec::new();
-    let mut lines_to_process = Vec::new();
-
-    // Parse format specific entries safely without panicking on malformed tags
-    for line in content.lines() {
-        if lines_to_process.len() >= MAX_PLAYLIST_IMPORT_ENTRIES {
-            break;
-        }
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-
-        // PLS File1=...
-        if trimmed.len() >= 5
-            && trimmed.as_bytes()[..4].eq_ignore_ascii_case(b"file")
-            && trimmed.contains('=')
-        {
-            if let Some((_, val)) = trimmed.split_once('=') {
-                let candidate = val.trim();
-                if !candidate.is_empty() {
-                    lines_to_process.push(candidate.to_string());
-                }
-            }
-        }
-        // XSPF <location>...</location> (order-safe slice)
-        else if let Some(start_idx) = trimmed.find("<location>") {
-            let after_open = &trimmed[start_idx + "<location>".len()..];
-            if let Some(rel_end) = after_open.find("</location>") {
-                let loc = after_open[..rel_end].trim();
-                let cleaned = loc.strip_prefix("file://").unwrap_or(loc);
-                if !cleaned.is_empty() {
-                    lines_to_process.push(cleaned.to_string());
-                }
-            }
-        } else {
-            lines_to_process.push(trimmed.to_string());
-        }
-    }
+    let parsed_entries = parse_playlist_entries(&content, &ext_lower);
 
     let conn = get_connection(&db_path)?;
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
@@ -482,48 +934,81 @@ pub fn import_playlist_file(
     .map_err(|e| e.to_string())?;
     let playlist_id = tx.last_insert_rowid();
 
-    let mut next_pos: u32 = 0;
-    for entry in lines_to_process {
-        total_entries += 1;
-
-        let escaped_entry = escape_like_pattern(&entry);
-        // Step 1: Exact path match
-        let mut found_id: Option<i64> = tx
-            .query_row(
-                "SELECT id FROM tracks WHERE path = ?1 OR path LIKE ?2 ESCAPE '\\'",
-                params![&entry, format!("%/{escaped_entry}")],
-                |r| r.get(0),
-            )
-            .ok();
-
-        // Step 2: Fallback to normalized title/filename search
-        if found_id.is_none() {
-            let filename = Path::new(&entry)
+    let library_candidates: Vec<LibraryCandidate> = {
+        let mut stmt = tx
+            .prepare("SELECT id, path, title, artist, album FROM tracks WHERE unreadable = 0")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut items = Vec::new();
+        for row in rows {
+            let (id, path, title, artist, album) = row.map_err(|e| e.to_string())?;
+            let norm_path = normalize_slash_path(&path);
+            let filename_lower = Path::new(&path)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            let norm_stem = Path::new(&path)
                 .file_stem()
                 .and_then(|s| s.to_str())
-                .unwrap_or(&entry);
-            let norm = escape_like_pattern(&crate::api::library::normalize_for_search(filename));
-            if !norm.is_empty() {
-                found_id = tx
-                    .query_row(
-                        "SELECT id FROM tracks WHERE search_text LIKE ?1 ESCAPE '\\' LIMIT 1",
-                        params![format!("%{norm}%")],
-                        |r| r.get(0),
-                    )
-                    .ok();
-            }
+                .map(normalize_match_text)
+                .unwrap_or_default();
+            let norm_title = normalize_match_text(&title);
+            let norm_artist = artist
+                .as_deref()
+                .map(normalize_match_text)
+                .unwrap_or_default();
+            let norm_album = album
+                .as_deref()
+                .map(normalize_match_text)
+                .unwrap_or_default();
+            items.push(LibraryCandidate {
+                id,
+                norm_path,
+                filename_lower,
+                stem_tokens: tokenize(&norm_stem),
+                norm_stem,
+                title_tokens: tokenize(&norm_title),
+                norm_title,
+                artist_tokens: tokenize(&norm_artist),
+                norm_artist,
+                album_tokens: tokenize(&norm_album),
+                norm_album,
+            });
         }
+        items
+    };
 
-        if let Some(track_id) = found_id {
-            tx.execute(
-                "INSERT INTO playlist_entries(playlist_id, position, track_id) VALUES(?1, ?2, ?3)",
-                params![playlist_id, next_pos, track_id],
-            )
-            .map_err(|e| e.to_string())?;
-            next_pos = next_pos.saturating_add(1);
+    let mut total_entries = 0;
+    let mut matched_count = 0;
+    let mut unmatched_entries = Vec::new();
+    let mut seen_track_ids = HashSet::new();
+    let mut next_pos: u32 = 0;
+
+    for entry in parsed_entries {
+        total_entries += 1;
+        if let Some(track_id) = match_entry_to_track(&entry, &library_candidates) {
+            if seen_track_ids.insert(track_id) {
+                tx.execute(
+                    "INSERT INTO playlist_entries(playlist_id, position, track_id) VALUES(?1, ?2, ?3)",
+                    params![playlist_id, next_pos, track_id],
+                )
+                .map_err(|e| e.to_string())?;
+                next_pos = next_pos.saturating_add(1);
+            }
             matched_count += 1;
         } else {
-            unmatched_entries.push(entry);
+            unmatched_entries.push(entry.raw_label);
         }
     }
 
@@ -720,6 +1205,71 @@ mod tests {
         fs::write(&bad_xspf, "</location><location>broken\n").unwrap();
         let report = import_playlist_file(db, bad_xspf.to_string_lossy().to_string()).unwrap();
         assert_eq!(report.total_entries, 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_playlist_import_multiline_xspf_entities_and_scored_matching() {
+        let dir = std::env::temp_dir().join(format!(
+            "sonea_xspf_scored_{}",
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("test.db").to_string_lossy().to_string();
+        crate::api::library::initialize_database(db.clone()).unwrap();
+
+        let conn = get_connection(&db).unwrap();
+        conn.execute(
+            "INSERT INTO tracks(id,path,title,artist,album,file_modified,added_at,unreadable) VALUES
+             (1,'/storage/emulated/0/Music/Rock & Roll.flac','Rock & Roll','Led Zeppelin','IV',1,1,0),
+             (2,'/storage/emulated/0/Music/A/SameSong.mp3','SameSong','Artist One','Album 1',1,1,0),
+             (3,'/storage/emulated/0/Music/B/SameSong.mp3','SameSong','Artist Two','Album 2',1,1,0),
+             (4,'/storage/emulated/0/Music/Another Love.flac','Another Love','Tom Odell','Long Way Down',1,1,0)",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+
+        let xspf_path = dir.join("mix.xspf");
+        let xspf = r#"<?xml version="1.0" encoding="UTF-8"?>
+<playlist version="1" xmlns="http://xspf.org/ns/0/">
+  <trackList>
+    <track>
+      <location>file:///other/drive/Rock%20%26%20Roll.flac</location>
+      <title>Rock &amp; Roll</title>
+      <creator>Led Zeppelin</creator>
+      <album>IV</album>
+    </track>
+    <track>
+      <location>file:///other/SameSong.mp3</location>
+      <title>SameSong</title>
+      <creator>Artist Two</creator>
+      <album>Album 2</album>
+    </track>
+    <track>
+      <location>file:///other/NonExistent.mp3</location>
+      <title>Love</title>
+      <creator>Completely Unknown</creator>
+    </track>
+  </trackList>
+</playlist>"#;
+        fs::write(&xspf_path, xspf).unwrap();
+
+        let report =
+            import_playlist_file(db.clone(), xspf_path.to_string_lossy().to_string()).unwrap();
+        assert_eq!(report.total_entries, 3);
+        assert_eq!(report.matched_count, 2);
+        assert_eq!(report.unmatched_entries.len(), 1);
+
+        let imported = get_playlist_tracks(db, report.playlist_id).unwrap();
+        assert_eq!(
+            imported.iter().map(|t| t.id).collect::<Vec<_>>(),
+            vec![1, 3]
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

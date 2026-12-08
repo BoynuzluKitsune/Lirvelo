@@ -1,17 +1,77 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sonea/core/app_logger.dart';
 import 'package:sonea/l10n/app_strings.dart';
 import 'package:sonea/theme/sonea_theme_tokens.dart';
 import 'package:sonea/ui/components/sonea_logo_mark.dart';
 
+const String kSoneaVersionFull = '1.2.1+4';
 const String kSoneaGithubRepoUrl = 'https://github.com/BoynuzluKitsune/Sonea';
 const String kSoneaGithubIssuesUrl =
     'https://github.com/BoynuzluKitsune/Sonea/issues/new/choose';
+const String kSoneaGithubNewBugBaseUrl =
+    'https://github.com/BoynuzluKitsune/Sonea/issues/new';
 const String kSoneaGithubSponsorsUrl =
     'https://github.com/sponsors/BoynuzluKitsune';
 const String kSoneaBuyMeACoffeeUrl = 'https://buymeacoffee.com/kitsunerei';
 
 const MethodChannel _soneaLinkChannel = MethodChannel('com.sonea.app/library');
+
+Future<Map<String, String>> fetchDeviceDiagnostics() async {
+  try {
+    final raw = await _soneaLinkChannel.invokeMapMethod<String, String>(
+      'getDeviceDiagnostics',
+    );
+    if (raw != null) return raw;
+  } catch (_) {
+    // Ignored in tests or unsupported platforms.
+  }
+  return const {};
+}
+
+String buildPreFilledBugReportUrl({
+  required SoneaThemeTokens tokens,
+  String? androidVersion,
+  String? deviceModel,
+  List<String>? recentErrors,
+}) {
+  final modeLabel = tokens.themeMode.name;
+  final themeSummary = '${tokens.packId} ($modeLabel)';
+  final errors = recentErrors ?? AppLogger.recentDiagnosticErrors(maxEntries: 5);
+  final diagLines = errors.isEmpty
+      ? '- None'
+      : errors.map((e) => '- ${AppLogger.sanitizeDiagnosticLine(e)}').join('\n');
+
+  final rawBody = '''
+**Description**
+What went wrong?
+
+**Steps to reproduce**
+1. 
+2. 
+
+**Expected behavior**
+What should have happened?
+
+**Environment**
+- Sonea version: $kSoneaVersionFull
+- Android version: ${androidVersion?.isNotEmpty == true ? androidVersion : 'Unknown'}
+- Device model: ${deviceModel?.isNotEmpty == true ? deviceModel : 'Unknown'}
+- Theme: $themeSummary
+
+**Recent diagnostics (privacy-safe)**
+$diagLines
+''';
+  final body = rawBody.length > 1500 ? rawBody.substring(0, 1500) : rawBody;
+  return Uri.parse(kSoneaGithubNewBugBaseUrl)
+      .replace(
+        queryParameters: <String, String>{
+          'template': 'bug_report.md',
+          'body': body,
+        },
+      )
+      .toString();
+}
 
 Future<bool> openSoneaExternalUrl(String url) async {
   try {
@@ -412,8 +472,13 @@ Future<void> showAboutSoneaDialog(
                     label: strings.aboutReportIssue,
                     tokens: tokens,
                     onTap: () async {
-                      final opened =
-                          await openSoneaExternalUrl(kSoneaGithubIssuesUrl);
+                      final diag = await fetchDeviceDiagnostics();
+                      final url = buildPreFilledBugReportUrl(
+                        tokens: tokens,
+                        androidVersion: diag['androidVersion'],
+                        deviceModel: diag['deviceModel'],
+                      );
+                      final opened = await openSoneaExternalUrl(url);
                       if (!opened && context.mounted) {
                         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
                           SnackBar(content: Text(strings.openLinkFailed)),

@@ -1,0 +1,6 @@
+Sonea v1.2.1:
+- Fixed gapless auto-advance so the mini player, library highlight, notification, and widgets always update to the next track and clear old artwork
+- Fixed multi-volume SD card scanning and protected unmounted SD card tracks during library scans
+- Clear persisted playback queue when emptied and prevent auto-continue from queuing missing files
+- Made online lyrics strictly opt-in (off by default), kept startup fonts 100% offline, and added pre-filled diagnostic bug reports
+- Improved backup restore merging/portability and multi-line XSPF playlist imports

@@ -147,6 +147,7 @@ class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
                           child: Row(
                             children: [
                               ArtworkThumbnail(
+                                key: ValueKey('${track?.id}:${track?.coverPath}'),
                                 coverPath: track?.coverPath,
                                 size: 44,
                                 tokens: tokens,
