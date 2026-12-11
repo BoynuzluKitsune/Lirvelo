@@ -1,20 +1,20 @@
-package com.sonea.app.widget
+package com.lirvelo.app.widget
 
 import android.content.Context
 import android.graphics.Bitmap
 import android.view.View
 import android.widget.RemoteViews
-import com.sonea.app.R
+import com.lirvelo.app.R
 
-class SoneaQuickMixDockWidget : SoneaWidgetBase() {
+class LirveloQuickMixDockWidget : LirveloWidgetBase() {
 
     override fun buildRemoteViews(
         context: Context,
         appWidgetId: Int,
-        snapshot: SoneaWidgetSnapshot,
+        snapshot: LirveloWidgetSnapshot,
         sharedCoverBitmap: Bitmap?
     ): RemoteViews {
-        val views = RemoteViews(context.packageName, R.layout.sonea_widget_quick_mix_dock)
+        val views = RemoteViews(context.packageName, R.layout.lirvelo_widget_quick_mix_dock)
 
         views.setInt(R.id.sw_bg, "setColorFilter", snapshot.surfaceColor)
 
@@ -32,7 +32,7 @@ class SoneaQuickMixDockWidget : SoneaWidgetBase() {
 
         // Left Bottom: Quick Play/Pause + Live Playing Wave
         views.setInt(R.id.sw_btn_play_bg, "setColorFilter", snapshot.elevatedColor)
-        val playIcon = if (snapshot.isPlaying) R.drawable.sonea_w_ic_pause else R.drawable.sonea_w_ic_play
+        val playIcon = if (snapshot.isPlaying) R.drawable.lirvelo_w_ic_pause else R.drawable.lirvelo_w_ic_play
         views.setImageViewResource(R.id.sw_btn_play, playIcon)
         views.setInt(R.id.sw_btn_play, "setColorFilter", snapshot.accentColor)
         applyEqualizerIndicator(views, snapshot)
@@ -73,7 +73,7 @@ class SoneaQuickMixDockWidget : SoneaWidgetBase() {
                     views.setViewVisibility(rowIds[i], View.VISIBLE)
                     views.setInt(bgIds[i], "setColorFilter", snapshot.elevatedColor)
 
-                    val customBmp = SoneaWidgetUpdater.decodeCachedCover(
+                    val customBmp = LirveloWidgetUpdater.decodeCachedCover(
                         context,
                         pl.coverPath,
                         maxDimPx = 96
@@ -82,7 +82,7 @@ class SoneaQuickMixDockWidget : SoneaWidgetBase() {
                         views.setInt(iconIds[i], "setColorFilter", 0)
                         views.setImageViewBitmap(iconIds[i], customBmp)
                     } else {
-                        views.setImageViewResource(iconIds[i], R.drawable.sonea_w_ic_playlist)
+                        views.setImageViewResource(iconIds[i], R.drawable.lirvelo_w_ic_playlist)
                         views.setInt(iconIds[i], "setColorFilter", snapshot.accentColor)
                     }
 

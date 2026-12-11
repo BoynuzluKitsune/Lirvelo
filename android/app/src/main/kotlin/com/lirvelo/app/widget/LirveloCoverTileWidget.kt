@@ -1,27 +1,27 @@
-package com.sonea.app.widget
+package com.lirvelo.app.widget
 
 import android.content.Context
 import android.graphics.Bitmap
 import android.widget.RemoteViews
-import com.sonea.app.R
+import com.lirvelo.app.R
 
-class SoneaCoverTileWidget : SoneaWidgetBase() {
+class LirveloCoverTileWidget : LirveloWidgetBase() {
 
     override fun buildRemoteViews(
         context: Context,
         appWidgetId: Int,
-        snapshot: SoneaWidgetSnapshot,
+        snapshot: LirveloWidgetSnapshot,
         sharedCoverBitmap: Bitmap?
     ): RemoteViews {
-        val views = RemoteViews(context.packageName, R.layout.sonea_widget_cover_tile)
+        val views = RemoteViews(context.packageName, R.layout.lirvelo_widget_cover_tile)
 
         views.setInt(R.id.sw_bg, "setColorFilter", snapshot.bgColor)
-        SoneaWidgetUpdater.bindCoverOrPlaceholder(
+        LirveloWidgetUpdater.bindCoverOrPlaceholder(
             context = context,
             views = views,
             viewId = R.id.sw_cover,
             coverPath = snapshot.coverPath,
-            maxDimPx = SoneaWidgetUpdater.MAX_BITMAP_DIM_PX,
+            maxDimPx = LirveloWidgetUpdater.MAX_BITMAP_DIM_PX,
             predecodedBitmap = sharedCoverBitmap
         )
 

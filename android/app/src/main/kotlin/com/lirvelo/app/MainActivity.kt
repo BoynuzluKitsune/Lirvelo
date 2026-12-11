@@ -1,4 +1,4 @@
-package com.sonea.app
+package com.lirvelo.app
 
 import android.Manifest
 import android.app.Activity
@@ -7,29 +7,39 @@ import android.content.pm.PackageManager
 import android.database.Cursor
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import androidx.exifinterface.media.ExifInterface
 import com.ryanheise.audioservice.AudioServiceActivity
-import com.sonea.app.widget.SoneaWidgetBase
-import com.sonea.app.widget.SoneaWidgetBridgePlugin
+import com.lirvelo.app.widget.LirveloWidgetBase
+import com.lirvelo.app.widget.LirveloWidgetBridgePlugin
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
+import java.util.UUID
 
 class MainActivity : AudioServiceActivity() {
-    private val channelName = "com.sonea.app/library"
+    private val channelName = "com.lirvelo.app/library"
     private val audioRequestCode = 7301
     private val notifRequestCode = 7302
     private val pickCoverRequestCode = 7303
+    private val pickPlaylistRequestCode = 7304
+    private val playlistExtensions = setOf("csv", "m3u", "m3u8", "xspf", "jspf")
+    private val maxPlaylistBytes = 10 * 1024 * 1024L
 
     private var pendingAudioResult: MethodChannel.Result? = null
     private var pendingNotifResult: MethodChannel.Result? = null
     private var pendingCoverResult: MethodChannel.Result? = null
+    private var pendingPlaylistResult: MethodChannel.Result? = null
     private var pendingCoverOutputPath: String? = null
+    private val allowedCoverDirs = setOf("playlist_covers", "track_covers")
 
     private val audioPermission: String
         get() = if (Build.VERSION.SDK_INT >= 33) {
@@ -43,11 +53,12 @@ class MainActivity : AudioServiceActivity() {
 
         // Attach the engine-scoped widget bridge so background AudioService playback
         // keeps updating all 5 home-screen widgets even if MainActivity is destroyed.
-        SoneaWidgetBridgePlugin.ensureAttached(flutterEngine)
+        LirveloWidgetBridgePlugin.ensureAttached(flutterEngine)
 
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
+                "pickPlaylistFile" -> launchPlaylistPicker(result)
                 "permissionStatus" -> result.success(permissionStatus())
                 "requestAudioPermission" -> requestAudioPermission(result)
                 "notificationPermissionStatus" -> result.success(notificationPermissionStatus())
@@ -79,7 +90,7 @@ class MainActivity : AudioServiceActivity() {
                 "openExternalUrl" -> {
                     val rawUrl = call.argument<String>("url")
                     if (!isAllowedExternalUrl(rawUrl)) {
-                        result.error("invalid_url", "URL is not in Sonea's HTTPS allowlist", null)
+                        result.error("invalid_url", "URL is not in Lirvelo's HTTPS allowlist", null)
                     } else {
                         try {
                             val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl)).apply {
@@ -94,9 +105,19 @@ class MainActivity : AudioServiceActivity() {
                 }
                 "pickPlaylistCoverImage" -> {
                     val outputPath = call.argument<String>("outputPath")
-                    val validated = validatePlaylistCoverOutputPath(outputPath)
+                    val targetDir = call.argument<String>("targetDir") ?: "playlist_covers"
+                    val validated = validateCoverOutputPath(outputPath, targetDir)
                     if (validated == null) {
                         result.error("invalid_arg", "Invalid playlist cover destination path", null)
+                    } else {
+                        launchCoverPicker(validated.absolutePath, result)
+                    }
+                }
+                "pickTrackCoverImage" -> {
+                    val outputPath = call.argument<String>("outputPath")
+                    val validated = validateCoverOutputPath(outputPath, "track_covers")
+                    if (validated == null) {
+                        result.error("invalid_arg", "Invalid track cover destination path", null)
                     } else {
                         launchCoverPicker(validated.absolutePath, result)
                     }
@@ -132,23 +153,23 @@ class MainActivity : AudioServiceActivity() {
 
     private fun handleWidgetIntent(intent: Intent?) {
         val safeIntent = intent ?: return
-        val rawAction = safeIntent.getStringExtra(SoneaWidgetBase.EXTRA_WIDGET_ACTION)
+        val rawAction = safeIntent.getStringExtra(LirveloWidgetBase.EXTRA_WIDGET_ACTION)
             ?: safeIntent.action
-        val action = rawAction?.takeIf { SoneaWidgetBase.isAllowedWidgetAction(it) } ?: return
+        val action = rawAction?.takeIf { LirveloWidgetBase.isAllowedWidgetAction(it) } ?: return
 
-        val payload = SoneaWidgetBase.buildValidatedActionPayload(action, safeIntent)
-        safeIntent.removeExtra(SoneaWidgetBase.EXTRA_WIDGET_ACTION)
-        safeIntent.removeExtra(SoneaWidgetBase.EXTRA_QUEUE_INDEX)
-        safeIntent.removeExtra(SoneaWidgetBase.EXTRA_PLAYLIST_ID)
+        val payload = LirveloWidgetBase.buildValidatedActionPayload(action, safeIntent)
+        safeIntent.removeExtra(LirveloWidgetBase.EXTRA_WIDGET_ACTION)
+        safeIntent.removeExtra(LirveloWidgetBase.EXTRA_QUEUE_INDEX)
+        safeIntent.removeExtra(LirveloWidgetBase.EXTRA_PLAYLIST_ID)
         if (payload == null) return
 
-        if (!SoneaWidgetBridgePlugin.tryDispatchLive(payload)) {
-            SoneaWidgetBridgePlugin.queuePendingAction(payload)
+        if (!LirveloWidgetBridgePlugin.tryDispatchLive(payload)) {
+            LirveloWidgetBridgePlugin.queuePendingAction(payload)
         }
     }
 
     /**
-     * Restricts external browser launches strictly to Sonea's HTTPS GitHub repository
+     * Restricts external browser launches strictly to Lirvelo's HTTPS GitHub repository
      * and optional developer support links.
      */
     private fun isAllowedExternalUrl(rawUrl: String?): Boolean {
@@ -165,9 +186,9 @@ class MainActivity : AudioServiceActivity() {
         if (scheme != "https" || !uri.userInfo.isNullOrEmpty() || path.contains("..")) return false
         return when (host) {
             "github.com" ->
-                path == "/BoynuzluKitsune/Sonea" ||
-                    path == "/BoynuzluKitsune/Sonea/" ||
-                    path.startsWith("/BoynuzluKitsune/Sonea/") ||
+                path == "/BoynuzluKitsune/Lirvelo" ||
+                    path == "/BoynuzluKitsune/Lirvelo/" ||
+                    path.startsWith("/BoynuzluKitsune/Lirvelo/") ||
                     path == "/sponsors/BoynuzluKitsune" ||
                     path == "/sponsors/BoynuzluKitsune/"
             "buymeacoffee.com" ->
@@ -177,21 +198,13 @@ class MainActivity : AudioServiceActivity() {
     }
 
     /**
-     * Ensures playlist cover output stays strictly within Sonea's own playlist_covers
-     * directory (CWE-22 path traversal prevention).
+     * Ensures cover output stays strictly within an allowlisted cover directory
+     * inside filesDir (CWE-22 path traversal prevention).
      */
-    private fun validatePlaylistCoverOutputPath(rawPath: String?): File? {
-        if (rawPath.isNullOrBlank() || rawPath.contains('\u0000')) return null
-        return try {
-            val allowedDir = File(applicationContext.filesDir, "playlist_covers").canonicalFile
-            val allowedPrefix = allowedDir.path + File.separator
-            val candidate = File(rawPath).canonicalFile
-            val validExt = candidate.name.endsWith(".jpg", ignoreCase = true) ||
-                candidate.name.endsWith(".jpeg", ignoreCase = true)
-            if (validExt && candidate.path.startsWith(allowedPrefix)) candidate else null
-        } catch (_: Exception) {
-            null
-        }
+    private fun validateCoverOutputPath(rawPath: String?, targetDir: String): File? {
+        if (targetDir !in allowedCoverDirs) return null
+        val allowedDir = File(applicationContext.filesDir, targetDir)
+        return PathSecurity.validateCoverOutputPath(rawPath, allowedDir)
     }
 
     private fun launchCoverPicker(outputPath: String, result: MethodChannel.Result) {
@@ -221,10 +234,87 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
+    private fun launchPlaylistPicker(result: MethodChannel.Result) {
+        if (pendingPlaylistResult != null) {
+            result.error("picker_busy", null, null)
+            return
+        }
+        pendingPlaylistResult = result
+        try {
+            // Document providers can give the same playlist extension different MIME types.
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                type = "*/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+                putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, pickPlaylistRequestCode)
+        } catch (e: Exception) {
+            pendingPlaylistResult = null
+            result.error("picker_error", e.message, null)
+        }
+    }
+
+    private fun handlePickedPlaylist(resultCode: Int, uri: Uri?) {
+        val callback = pendingPlaylistResult ?: return
+        pendingPlaylistResult = null
+        if (resultCode != Activity.RESULT_OK || uri == null) {
+            callback.success(null)
+            return
+        }
+        Thread {
+            var errorCode = "playlist_file_read"
+            var directory: File? = null
+            var file: File? = null
+            try {
+                val name = contentResolver.query(
+                    uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
+                )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                val extension = name?.substringAfterLast('.', "")?.lowercase(Locale.ROOT)
+                if (name == null || extension !in playlistExtensions ||
+                    name.any { it == '/' || it == '\\' || it.isISOControl() }) {
+                    runOnUiThread { callback.error("playlist_file_type", null, null) }
+                    return@Thread
+                }
+                val staging = File(cacheDir, "playlist-import-${UUID.randomUUID()}")
+                check(staging.mkdir())
+                directory = staging
+                val target = File(staging, name)
+                file = target
+                val source = checkNotNull(contentResolver.openInputStream(uri))
+                source.use { input ->
+                    target.outputStream().use { output ->
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        var total = 0L
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count == -1) break
+                            total += count
+                            if (total > maxPlaylistBytes) {
+                                errorCode = "playlist_file_size"
+                                error("Playlist file exceeds the import size limit")
+                            }
+                            output.write(buffer, 0, count)
+                        }
+                    }
+                }
+                runOnUiThread { callback.success(target.absolutePath) }
+            } catch (e: Exception) {
+                file?.delete()
+                directory?.delete()
+                runOnUiThread { callback.error(errorCode, e.message, null) }
+            }
+        }.start()
+    }
+
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == pickPlaylistRequestCode) {
+            handlePickedPlaylist(resultCode, data?.data)
+            return
+        }
         if (requestCode != pickCoverRequestCode) return
 
         val callback = pendingCoverResult
@@ -241,12 +331,58 @@ class MainActivity : AudioServiceActivity() {
 
         Thread {
             try {
-                val saved = copyAndResizePickedImage(uri, outPath, maxDimPx = 512)
+                val saved = copyAndResizePickedImage(uri, outPath, maxDimPx = 1024)
                 runOnUiThread { callback.success(saved) }
             } catch (e: Exception) {
                 runOnUiThread { callback.error("cover_save_failed", e.message, null) }
             }
         }.start()
+    }
+
+    private fun readExifOrientation(uri: Uri): Int {
+        return try {
+            contentResolver.openInputStream(uri)?.use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+        } catch (_: Exception) {
+            ExifInterface.ORIENTATION_NORMAL
+        }
+    }
+
+    private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            else -> return bitmap
+        }
+        val transformed = Bitmap.createBitmap(
+            bitmap,
+            0,
+            0,
+            bitmap.width,
+            bitmap.height,
+            matrix,
+            true
+        )
+        if (transformed != bitmap) {
+            bitmap.recycle()
+        }
+        return transformed
     }
 
     private fun copyAndResizePickedImage(uri: Uri, outputPath: String, maxDimPx: Int): String {
@@ -259,6 +395,8 @@ class MainActivity : AudioServiceActivity() {
         if (outW <= 0 || outH <= 0) {
             throw IllegalArgumentException("Selected file is not a valid image")
         }
+
+        val orientation = readExifOrientation(uri)
 
         var inSampleSize = 1
         while ((outW / inSampleSize) > maxDimPx * 2 || (outH / inSampleSize) > maxDimPx * 2) {
@@ -273,15 +411,17 @@ class MainActivity : AudioServiceActivity() {
             BitmapFactory.decodeStream(stream, null, decodeOpts)
         } ?: throw IllegalStateException("Failed to decode picked image")
 
-        val finalBitmap = if (decoded.width > maxDimPx || decoded.height > maxDimPx) {
-            val scale = maxDimPx.toFloat() / maxOf(decoded.width, decoded.height).toFloat()
-            val w = (decoded.width * scale).toInt().coerceAtLeast(1)
-            val h = (decoded.height * scale).toInt().coerceAtLeast(1)
-            val scaled = Bitmap.createScaledBitmap(decoded, w, h, true)
-            if (scaled != decoded) decoded.recycle()
+        val oriented = applyExifOrientation(decoded, orientation)
+
+        val finalBitmap = if (oriented.width > maxDimPx || oriented.height > maxDimPx) {
+            val scale = maxDimPx.toFloat() / maxOf(oriented.width, oriented.height).toFloat()
+            val w = (oriented.width * scale).toInt().coerceAtLeast(1)
+            val h = (oriented.height * scale).toInt().coerceAtLeast(1)
+            val scaled = Bitmap.createScaledBitmap(oriented, w, h, true)
+            if (scaled != oriented) oriented.recycle()
             scaled
         } else {
-            decoded
+            oriented
         }
 
         val targetFile = File(outputPath)
@@ -289,7 +429,7 @@ class MainActivity : AudioServiceActivity() {
         val tmpFile = File("$outputPath.tmp")
         try {
             FileOutputStream(tmpFile).use { fos ->
-                if (!finalBitmap.compress(Bitmap.CompressFormat.JPEG, 82, fos)) {
+                if (!finalBitmap.compress(Bitmap.CompressFormat.JPEG, 92, fos)) {
                     throw IllegalStateException("JPEG compression failed")
                 }
             }

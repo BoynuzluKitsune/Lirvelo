@@ -1,20 +1,20 @@
-package com.sonea.app.widget
+package com.lirvelo.app.widget
 
 import android.content.Context
 import android.graphics.Bitmap
 import android.view.View
 import android.widget.RemoteViews
-import com.sonea.app.R
+import com.lirvelo.app.R
 
-class SoneaUpNextDeskWidget : SoneaWidgetBase() {
+class LirveloUpNextDeskWidget : LirveloWidgetBase() {
 
     override fun buildRemoteViews(
         context: Context,
         appWidgetId: Int,
-        snapshot: SoneaWidgetSnapshot,
+        snapshot: LirveloWidgetSnapshot,
         sharedCoverBitmap: Bitmap?
     ): RemoteViews {
-        val views = RemoteViews(context.packageName, R.layout.sonea_widget_up_next_desk)
+        val views = RemoteViews(context.packageName, R.layout.lirvelo_widget_up_next_desk)
 
         views.setInt(R.id.sw_bg, "setColorFilter", snapshot.surfaceColor)
         views.setInt(R.id.sw_divider, "setColorFilter", snapshot.borderColor)
@@ -28,7 +28,7 @@ class SoneaUpNextDeskWidget : SoneaWidgetBase() {
 
         applyEqualizerIndicator(views, snapshot)
 
-        SoneaWidgetUpdater.bindCoverOrPlaceholder(
+        LirveloWidgetUpdater.bindCoverOrPlaceholder(
             context = context,
             views = views,
             viewId = R.id.sw_cover,

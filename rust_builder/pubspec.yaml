@@ -1,4 +1,4 @@
-name: rust_lib_sonea
+name: rust_lib_lirvelo
 description: "Utility to build Rust code"
 version: 0.0.1
 publish_to: none

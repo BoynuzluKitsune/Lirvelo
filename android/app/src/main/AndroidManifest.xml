@@ -10,12 +10,14 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
-        android:label="Sonea"
+        android:label="Lirvelo"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="false"
         android:usesCleartextTraffic="false"
+        android:appCategory="audio"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:enableOnBackInvokedCallback="true"
         tools:targetApi="33">
         <activity
@@ -60,69 +62,69 @@
             </intent-filter>
         </receiver>
 
-        <!-- 1. Sonea Micro Pill (4x1) -->
+        <!-- 1. Lirvelo Micro Pill (4x1) -->
         <receiver
-            android:name=".widget.SoneaMicroPillWidget"
+            android:name=".widget.LirveloMicroPillWidget"
             android:exported="true"
-            android:label="Sonea Micro Pill">
+            android:label="Lirvelo Micro Pill">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/sonea_widget_micro_pill_info" />
+                android:resource="@xml/lirvelo_widget_micro_pill_info" />
         </receiver>
 
-        <!-- 2. Sonea Studio Card (4x2) -->
+        <!-- 2. Lirvelo Studio Card (4x2) -->
         <receiver
-            android:name=".widget.SoneaStudioCardWidget"
+            android:name=".widget.LirveloStudioCardWidget"
             android:exported="true"
-            android:label="Sonea Studio Card">
+            android:label="Lirvelo Studio Card">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/sonea_widget_studio_card_info" />
+                android:resource="@xml/lirvelo_widget_studio_card_info" />
         </receiver>
 
-        <!-- 3. Sonea Cover Tile (2x2) -->
+        <!-- 3. Lirvelo Cover Tile (2x2) -->
         <receiver
-            android:name=".widget.SoneaCoverTileWidget"
+            android:name=".widget.LirveloCoverTileWidget"
             android:exported="true"
-            android:label="Sonea Cover Tile">
+            android:label="Lirvelo Cover Tile">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/sonea_widget_cover_tile_info" />
+                android:resource="@xml/lirvelo_widget_cover_tile_info" />
         </receiver>
 
-        <!-- 4. Sonea Up Next Desk (4x3) -->
+        <!-- 4. Lirvelo Up Next Desk (4x3) -->
         <receiver
-            android:name=".widget.SoneaUpNextDeskWidget"
+            android:name=".widget.LirveloUpNextDeskWidget"
             android:exported="true"
-            android:label="Sonea Up Next Desk">
+            android:label="Lirvelo Up Next Desk">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/sonea_widget_up_next_desk_info" />
+                android:resource="@xml/lirvelo_widget_up_next_desk_info" />
         </receiver>
 
-        <!-- 5. Sonea Quick Mix Dock (4x2) -->
+        <!-- 5. Lirvelo Quick Mix Dock (4x2) -->
         <receiver
-            android:name=".widget.SoneaQuickMixDockWidget"
+            android:name=".widget.LirveloQuickMixDockWidget"
             android:exported="true"
-            android:label="Sonea Quick Mix Dock">
+            android:label="Lirvelo Quick Mix Dock">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/sonea_widget_quick_mix_dock_info" />
+                android:resource="@xml/lirvelo_widget_quick_mix_dock_info" />
         </receiver>
 
         <meta-data android:name="flutterEmbedding" android:value="2" />

@@ -1,4 +1,4 @@
-package com.sonea.app.widget
+package com.lirvelo.app.widget
 
 import android.app.Activity
 import android.content.Intent
@@ -13,7 +13,7 @@ import io.flutter.embedding.engine.FlutterEngineCache
  *
  * - Warm path: dispatches straight into AudioService / MediaSession (<30ms) and finishes.
  * - Cold path (process killed): satisfies Android 12-15 / Xiaomi HyperOS foreground
- *   start exemptions, persists PendingWidgetAction in SoneaWidgetStore, warms the
+ *   start exemptions, persists PendingWidgetAction in LirveloWidgetStore, warms the
  *   shared AudioService FlutterEngine, wakes AudioService, and immediately finishes()
  *   so no UI window or Recents entry appears.
  */
@@ -35,40 +35,40 @@ class WidgetActionActivity : Activity() {
 
     private fun handleIntent(incoming: Intent?) {
         val safeIntent = incoming ?: return
-        val rawAction = safeIntent.getStringExtra(SoneaWidgetBase.EXTRA_WIDGET_ACTION)
+        val rawAction = safeIntent.getStringExtra(LirveloWidgetBase.EXTRA_WIDGET_ACTION)
             ?: safeIntent.action
-        val action = rawAction?.takeIf { SoneaWidgetBase.isAllowedWidgetAction(it) } ?: return
-        val payload = SoneaWidgetBase.buildValidatedActionPayload(action, safeIntent) ?: return
+        val action = rawAction?.takeIf { LirveloWidgetBase.isAllowedWidgetAction(it) } ?: return
+        val payload = LirveloWidgetBase.buildValidatedActionPayload(action, safeIntent) ?: return
 
         // 1. Warm & Dart-ready path (<30ms).
-        if (SoneaWidgetBridgePlugin.tryDispatchLive(payload)) {
+        if (LirveloWidgetBridgePlugin.tryDispatchLive(payload)) {
             return
         }
 
         val appCtx = applicationContext
         val engineId = AudioServicePlugin.getFlutterEngineId()
         val existingEngine = FlutterEngineCache.getInstance().get(engineId)
-        val keyCode = SoneaWidgetBase.mediaKeyCodeForAction(action)
+        val keyCode = LirveloWidgetBase.mediaKeyCodeForAction(action)
 
         // 2. Warm AudioService engine present -> fast MediaButtonReceiver dispatch for transport keys.
         if (existingEngine != null) {
-            SoneaWidgetBridgePlugin.ensureAttached(existingEngine)
+            LirveloWidgetBridgePlugin.ensureAttached(existingEngine)
             if (keyCode != null) {
-                SoneaWidgetBase.sendMediaButtonKey(appCtx, keyCode)
+                LirveloWidgetBase.sendMediaButtonKey(appCtx, keyCode)
                 return
             }
-            SoneaWidgetStore.savePendingAction(appCtx, payload)
-            SoneaWidgetBridgePlugin.queuePendingAction(payload)
+            LirveloWidgetStore.savePendingAction(appCtx, payload)
+            LirveloWidgetBridgePlugin.queuePendingAction(payload)
             return
         }
 
         // 3. Cold-start path: persist action, warm shared FlutterEngine, and wake AudioService.
-        SoneaWidgetStore.savePendingAction(appCtx, payload)
-        SoneaWidgetBridgePlugin.queuePendingAction(payload)
+        LirveloWidgetStore.savePendingAction(appCtx, payload)
+        LirveloWidgetBridgePlugin.queuePendingAction(payload)
 
         try {
             val engine = AudioServicePlugin.getFlutterEngine(appCtx)
-            SoneaWidgetBridgePlugin.ensureAttached(engine)
+            LirveloWidgetBridgePlugin.ensureAttached(engine)
         } catch (e: Exception) {
             Log.w(TAG, "Warming AudioService FlutterEngine failed", e)
         }

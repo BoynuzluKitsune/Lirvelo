@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Sonea</string>
+    <string name="app_name">Lirvelo</string>
     <string name="widget_tap_to_play">Tap to play</string>
     <string name="widget_shuffle_action">Karıştır</string>
     <string name="widget_up_next_label">Up Next</string>
     <string name="widget_queue_empty">Queue is empty</string>
-    <string name="widget_playlists_empty">Create a playlist in Sonea</string>
+    <string name="widget_playlists_empty">Create a playlist in Lirvelo</string>
     <string name="widget_cd_cover">Album cover</string>
     <string name="widget_cd_prev">Previous track</string>
     <string name="widget_cd_play_pause">Play or pause</string>

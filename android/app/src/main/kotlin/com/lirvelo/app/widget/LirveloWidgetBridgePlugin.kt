@@ -1,4 +1,4 @@
-package com.sonea.app.widget
+package com.lirvelo.app.widget
 
 import android.content.Context
 import android.os.Handler
@@ -16,7 +16,7 @@ import io.flutter.plugin.common.MethodChannel
  * across track advances, pause/resume, lock-screen controls, and theme changes
  * even after MainActivity is closed.
  */
-class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+class LirveloWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
 
     private var appContext: Context? = null
     private var channel: MethodChannel? = null
@@ -54,7 +54,7 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         when (call.method) {
             "syncPlaybackState" -> {
                 val trackId = call.argument<Number>("trackId")?.toLong() ?: -1L
-                val title = call.argument<String>("title") ?: "Sonea"
+                val title = call.argument<String>("title") ?: "Lirvelo"
                 val artist = call.argument<String>("artist") ?: "Tap to play"
                 val album = call.argument<String>("album") ?: ""
                 val format = call.argument<String>("format") ?: ""
@@ -63,8 +63,10 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 val isShuffleEnabled = call.argument<Boolean>("isShuffleEnabled") ?: false
                 val upNext = (call.argument<List<*>>("upNext") ?: emptyList<Any>())
                     .mapNotNull { it as? Map<String, Any?> }
+                val positionMs = call.argument<Number>("positionMs")?.toLong()
+                val durationMs = call.argument<Number>("durationMs")?.toLong()
 
-                SoneaWidgetStore.writePlayback(
+                LirveloWidgetStore.writePlayback(
                     context = ctx,
                     trackId = trackId,
                     title = title,
@@ -74,16 +76,25 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                     coverPath = coverPath,
                     isPlaying = isPlaying,
                     isShuffleEnabled = isShuffleEnabled,
-                    upNext = upNext
+                    upNext = upNext,
+                    positionMs = positionMs,
+                    durationMs = durationMs
                 )
-                SoneaWidgetUpdater.refreshAllAsync(ctx, force = true)
+                LirveloWidgetUpdater.refreshAllAsync(ctx, force = true)
+                result.success(null)
+            }
+
+            "updateWidgetProgress" -> {
+                val positionMs = call.argument<Number>("positionMs")?.toLong() ?: 0L
+                val durationMs = call.argument<Number>("durationMs")?.toLong() ?: 0L
+                LirveloWidgetUpdater.updateMicroPillProgressAsync(ctx, positionMs, durationMs)
                 result.success(null)
             }
 
             "syncThemeAndPlaylists" -> {
                 val playlists = call.argument<List<*>>("playlists")
                     ?.mapNotNull { it as? Map<String, Any?> }
-                SoneaWidgetStore.writeThemeAndPlaylists(
+                LirveloWidgetStore.writeThemeAndPlaylists(
                     context = ctx,
                     playlists = playlists,
                     bgColor = call.argument<Number>("bgColor")?.toInt(),
@@ -96,13 +107,13 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                     borderColor = call.argument<Number>("borderColor")?.toInt(),
                     isLight = call.argument<Boolean>("isLight")
                 )
-                SoneaWidgetUpdater.refreshAllAsync(ctx, force = true)
+                LirveloWidgetUpdater.refreshAllAsync(ctx, force = true)
                 result.success(null)
             }
 
             "syncFullWidgetState" -> {
                 val trackId = call.argument<Number>("trackId")?.toLong() ?: -1L
-                val title = call.argument<String>("title") ?: "Sonea"
+                val title = call.argument<String>("title") ?: "Lirvelo"
                 val artist = call.argument<String>("artist") ?: "Tap to play"
                 val album = call.argument<String>("album") ?: ""
                 val format = call.argument<String>("format") ?: ""
@@ -113,8 +124,10 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                     .mapNotNull { it as? Map<String, Any?> }
                 val playlists = (call.argument<List<*>>("playlists") ?: emptyList<Any>())
                     .mapNotNull { it as? Map<String, Any?> }
+                val positionMs = call.argument<Number>("positionMs")?.toLong()
+                val durationMs = call.argument<Number>("durationMs")?.toLong()
 
-                SoneaWidgetStore.writeFullState(
+                LirveloWidgetStore.writeFullState(
                     context = ctx,
                     trackId = trackId,
                     title = title,
@@ -134,9 +147,11 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                     textColor = call.argument<Number>("textColor")?.toInt(),
                     subtextColor = call.argument<Number>("subtextColor")?.toInt(),
                     borderColor = call.argument<Number>("borderColor")?.toInt(),
-                    isLight = call.argument<Boolean>("isLight")
+                    isLight = call.argument<Boolean>("isLight"),
+                    positionMs = positionMs,
+                    durationMs = durationMs
                 )
-                SoneaWidgetUpdater.refreshAllAsync(ctx, force = true)
+                LirveloWidgetUpdater.refreshAllAsync(ctx, force = true)
                 result.success(null)
             }
 
@@ -144,7 +159,7 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 dartReady = true
                 val inMemory = pendingAction
                 pendingAction = null
-                val persisted = SoneaWidgetStore.consumePendingAction(ctx)
+                val persisted = LirveloWidgetStore.consumePendingAction(ctx)
                 result.success(inMemory ?: persisted)
             }
 
@@ -153,8 +168,8 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     }
 
     companion object {
-        private const val TAG = "SoneaWidgetBridge"
-        const val CHANNEL_NAME = "com.sonea.app/widgets"
+        private const val TAG = "LirveloWidgetBridge"
+        const val CHANNEL_NAME = "com.lirvelo.app/widgets"
 
         @Volatile
         private var activeChannel: MethodChannel? = null
@@ -168,21 +183,21 @@ class SoneaWidgetBridgePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         private val mainHandler = Handler(Looper.getMainLooper())
 
         fun ensureAttached(flutterEngine: FlutterEngine) {
-            if (flutterEngine.plugins.get(SoneaWidgetBridgePlugin::class.java) == null) {
-                flutterEngine.plugins.add(SoneaWidgetBridgePlugin())
+            if (flutterEngine.plugins.get(LirveloWidgetBridgePlugin::class.java) == null) {
+                flutterEngine.plugins.add(LirveloWidgetBridgePlugin())
             }
         }
 
         fun queuePendingAction(payload: Map<String, Any>) {
             val action = payload["action"] as? String
-            if (SoneaWidgetBase.isAllowedWidgetAction(action)) {
+            if (LirveloWidgetBase.isAllowedWidgetAction(action)) {
                 pendingAction = payload
             }
         }
 
         fun tryDispatchLive(payload: Map<String, Any>): Boolean {
             val action = payload["action"] as? String
-            if (!SoneaWidgetBase.isAllowedWidgetAction(action)) return false
+            if (!LirveloWidgetBase.isAllowedWidgetAction(action)) return false
             if (!dartReady) return false
             val ch = activeChannel ?: return false
             mainHandler.post {

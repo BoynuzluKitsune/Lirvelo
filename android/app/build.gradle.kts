@@ -39,7 +39,7 @@ if (!hasReleaseSigning) {
 }
 
 android {
-    namespace = "com.sonea.app"
+    namespace = "com.lirvelo.app"
     compileSdk = 36
     ndkVersion = "28.2.13676358"
 
@@ -54,7 +54,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.sonea.app"
+        applicationId = "com.lirvelo.app"
         minSdk = 26
         targetSdk = 35
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
@@ -95,6 +95,10 @@ android {
         }
     }
 
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -121,4 +125,10 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

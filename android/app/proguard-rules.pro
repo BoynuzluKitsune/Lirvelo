@@ -1,12 +1,12 @@
-# Flutter, AudioService, Media3, Sonea Widgets, Plugins & Rust Bridge keep rules
+# Flutter, AudioService, Media3, Lirvelo Widgets, Plugins & Rust Bridge keep rules
 -keep class com.ryanheise.audioservice.** { *; }
 -keep class com.ryanheise.just_audio.** { *; }
 -keep class androidx.media3.** { *; }
 -keep class androidx.media.** { *; }
--keep class com.sonea.app.** { *; }
--keep class com.sonea.app.widget.** { *; }
+-keep class com.lirvelo.app.** { *; }
+-keep class com.lirvelo.app.widget.** { *; }
 -keep class * extends android.appwidget.AppWidgetProvider { *; }
--keep class * extends com.sonea.app.widget.SoneaWidgetBase { *; }
+-keep class * extends com.lirvelo.app.widget.LirveloWidgetBase { *; }
 
 # Keep RemoteViews / AnimatedVectorDrawable / ViewFlipper reflection targets
 -keep class android.graphics.drawable.AnimatedVectorDrawable { *; }

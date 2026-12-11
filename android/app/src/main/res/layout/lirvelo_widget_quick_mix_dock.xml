@@ -11,7 +11,7 @@
         android:layout_height="match_parent"
         android:contentDescription="@null"
         android:scaleType="fitXY"
-        android:src="@drawable/sonea_w_card_bg" />
+        android:src="@drawable/lirvelo_w_card_bg" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -38,12 +38,12 @@
                     android:layout_height="match_parent"
                     android:contentDescription="@null"
                     android:scaleType="fitXY"
-                    android:src="@drawable/sonea_w_row_bg" />
+                    android:src="@drawable/lirvelo_w_row_bg" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:background="@drawable/sonea_w_ripple_rounded"
+                    android:background="@drawable/lirvelo_w_ripple_rounded"
                     android:gravity="center"
                     android:orientation="vertical"
                     android:padding="6dp">
@@ -53,7 +53,7 @@
                         android:layout_width="22dp"
                         android:layout_height="22dp"
                         android:contentDescription="@string/widget_cd_shuffle"
-                        android:src="@drawable/sonea_w_ic_shuffle" />
+                        android:src="@drawable/lirvelo_w_ic_shuffle" />
 
                     <TextView
                         android:id="@+id/sw_quick_shuffle_label"
@@ -80,13 +80,13 @@
                     android:layout_height="match_parent"
                     android:contentDescription="@null"
                     android:scaleType="fitXY"
-                    android:src="@drawable/sonea_w_row_bg" />
+                    android:src="@drawable/lirvelo_w_row_bg" />
 
                 <LinearLayout
                     android:id="@+id/sw_btn_play_area"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:background="@drawable/sonea_w_ripple_rounded"
+                    android:background="@drawable/lirvelo_w_ripple_rounded"
                     android:gravity="center"
                     android:orientation="horizontal"
                     android:paddingStart="6dp"
@@ -96,11 +96,11 @@
                         android:id="@+id/sw_btn_play"
                         android:layout_width="28dp"
                         android:layout_height="28dp"
-                        android:background="@drawable/sonea_w_ripple_circle"
+                        android:background="@drawable/lirvelo_w_ripple_circle"
                         android:contentDescription="@string/widget_cd_play_pause"
                         android:padding="4dp"
                         android:scaleType="fitCenter"
-                        android:src="@drawable/sonea_w_ic_play" />
+                        android:src="@drawable/lirvelo_w_ic_play" />
 
                     <FrameLayout
                         android:layout_width="14dp"
@@ -112,7 +112,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="match_parent"
                             android:indeterminate="false"
-                            android:indeterminateDrawable="@drawable/sonea_w_eq_avd"
+                            android:indeterminateDrawable="@drawable/lirvelo_w_eq_avd"
                             android:visibility="gone" />
 
                         <ViewFlipper
@@ -128,28 +128,28 @@
                                 android:layout_width="match_parent"
                                 android:layout_height="match_parent"
                                 android:contentDescription="@null"
-                                android:src="@drawable/sonea_w_eq_f0" />
+                                android:src="@drawable/lirvelo_w_eq_f0" />
 
                             <ImageView
                                 android:id="@+id/sw_eq_f1"
                                 android:layout_width="match_parent"
                                 android:layout_height="match_parent"
                                 android:contentDescription="@null"
-                                android:src="@drawable/sonea_w_eq_f1" />
+                                android:src="@drawable/lirvelo_w_eq_f1" />
 
                             <ImageView
                                 android:id="@+id/sw_eq_f2"
                                 android:layout_width="match_parent"
                                 android:layout_height="match_parent"
                                 android:contentDescription="@null"
-                                android:src="@drawable/sonea_w_eq_f2" />
+                                android:src="@drawable/lirvelo_w_eq_f2" />
 
                             <ImageView
                                 android:id="@+id/sw_eq_f3"
                                 android:layout_width="match_parent"
                                 android:layout_height="match_parent"
                                 android:contentDescription="@null"
-                                android:src="@drawable/sonea_w_eq_f3" />
+                                android:src="@drawable/lirvelo_w_eq_f3" />
                         </ViewFlipper>
 
                         <ImageView
@@ -157,7 +157,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="match_parent"
                             android:contentDescription="@null"
-                            android:src="@drawable/sonea_w_eq_static" />
+                            android:src="@drawable/lirvelo_w_eq_static" />
                     </FrameLayout>
                 </LinearLayout>
             </FrameLayout>
@@ -195,12 +195,12 @@
                     android:layout_height="match_parent"
                     android:contentDescription="@null"
                     android:scaleType="fitXY"
-                    android:src="@drawable/sonea_w_row_bg" />
+                    android:src="@drawable/lirvelo_w_row_bg" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:background="@drawable/sonea_w_ripple_rounded"
+                    android:background="@drawable/lirvelo_w_ripple_rounded"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:paddingStart="6dp"
@@ -212,7 +212,7 @@
                         android:layout_height="24dp"
                         android:contentDescription="@null"
                         android:scaleType="centerCrop"
-                        android:src="@drawable/sonea_w_ic_playlist" />
+                        android:src="@drawable/lirvelo_w_ic_playlist" />
 
                     <TextView
                         android:id="@+id/sw_pl_name_0"
@@ -250,12 +250,12 @@
                     android:layout_height="match_parent"
                     android:contentDescription="@null"
                     android:scaleType="fitXY"
-                    android:src="@drawable/sonea_w_row_bg" />
+                    android:src="@drawable/lirvelo_w_row_bg" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:background="@drawable/sonea_w_ripple_rounded"
+                    android:background="@drawable/lirvelo_w_ripple_rounded"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:paddingStart="6dp"
@@ -267,7 +267,7 @@
                         android:layout_height="24dp"
                         android:contentDescription="@null"
                         android:scaleType="centerCrop"
-                        android:src="@drawable/sonea_w_ic_playlist" />
+                        android:src="@drawable/lirvelo_w_ic_playlist" />
 
                     <TextView
                         android:id="@+id/sw_pl_name_1"
@@ -304,12 +304,12 @@
                     android:layout_height="match_parent"
                     android:contentDescription="@null"
                     android:scaleType="fitXY"
-                    android:src="@drawable/sonea_w_row_bg" />
+                    android:src="@drawable/lirvelo_w_row_bg" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:background="@drawable/sonea_w_ripple_rounded"
+                    android:background="@drawable/lirvelo_w_ripple_rounded"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:paddingStart="6dp"
@@ -321,7 +321,7 @@
                         android:layout_height="24dp"
                         android:contentDescription="@null"
                         android:scaleType="centerCrop"
-                        android:src="@drawable/sonea_w_ic_playlist" />
+                        android:src="@drawable/lirvelo_w_ic_playlist" />
 
                     <TextView
                         android:id="@+id/sw_pl_name_2"

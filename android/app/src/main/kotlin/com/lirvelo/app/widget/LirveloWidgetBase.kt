@@ -1,5 +1,6 @@
-package com.sonea.app.widget
+package com.lirvelo.app.widget
 
+import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -15,16 +16,16 @@ import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.widget.RemoteViews
-import com.sonea.app.MainActivity
-import com.sonea.app.R
+import com.lirvelo.app.MainActivity
+import com.lirvelo.app.R
 import io.flutter.embedding.engine.FlutterEngineCache
 
-abstract class SoneaWidgetBase : AppWidgetProvider() {
+abstract class LirveloWidgetBase : AppWidgetProvider() {
 
     abstract fun buildRemoteViews(
         context: Context,
         appWidgetId: Int,
-        snapshot: SoneaWidgetSnapshot,
+        snapshot: LirveloWidgetSnapshot,
         sharedCoverBitmap: Bitmap? = null
     ): RemoteViews
 
@@ -35,15 +36,15 @@ abstract class SoneaWidgetBase : AppWidgetProvider() {
     ) {
         val appCtx = context.applicationContext
         val snapshot = try {
-            SoneaWidgetStore.read(appCtx)
+            LirveloWidgetStore.read(appCtx)
         } catch (e: Exception) {
             Log.e(TAG, "Snapshot read failed", e)
-            SoneaWidgetStore.defaultSnapshot()
+            LirveloWidgetStore.defaultSnapshot()
         }
-        val sharedCoverBitmap = SoneaWidgetUpdater.decodeCachedCover(
+        val sharedCoverBitmap = LirveloWidgetUpdater.decodeCachedCover(
             appCtx,
             snapshot.coverPath,
-            SoneaWidgetUpdater.MAX_BITMAP_DIM_PX
+            LirveloWidgetUpdater.MAX_BITMAP_DIM_PX
         )
         for (appWidgetId in appWidgetIds) {
             try {
@@ -52,8 +53,8 @@ abstract class SoneaWidgetBase : AppWidgetProvider() {
             } catch (t: Throwable) {
                 Log.e(TAG, "Widget render failed for #$appWidgetId (${this::class.java.simpleName})", t)
                 try {
-                    val fallback = RemoteViews(appCtx.packageName, R.layout.sonea_widget_micro_pill)
-                    fallback.setTextViewText(R.id.sw_title, "Sonea")
+                    val fallback = RemoteViews(appCtx.packageName, R.layout.lirvelo_widget_micro_pill)
+                    fallback.setTextViewText(R.id.sw_title, "Lirvelo")
                     fallback.setTextViewText(R.id.sw_artist, "Tap to open")
                     attachFallbackOpenApp(appCtx, fallback, R.id.sw_root, appWidgetId)
                     appWidgetManager.updateAppWidget(appWidgetId, fallback)
@@ -71,7 +72,7 @@ abstract class SoneaWidgetBase : AppWidgetProvider() {
         newOptions: Bundle
     ) {
         super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
-        SoneaWidgetUpdater.refreshSingleBlocking(context, this, appWidgetManager, appWidgetId)
+        LirveloWidgetUpdater.refreshSingleBlocking(context, this, appWidgetManager, appWidgetId)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -82,7 +83,7 @@ abstract class SoneaWidgetBase : AppWidgetProvider() {
         val payload = buildValidatedActionPayload(action, intent) ?: return
 
         // 1. Live dispatch straight into AudioService's persistent FlutterEngine.
-        if (SoneaWidgetBridgePlugin.tryDispatchLive(payload)) {
+        if (LirveloWidgetBridgePlugin.tryDispatchLive(payload)) {
             return
         }
 
@@ -96,8 +97,8 @@ abstract class SoneaWidgetBase : AppWidgetProvider() {
         }
 
         // 3. Cold fallback: persist action for startup consumption.
-        SoneaWidgetStore.savePendingAction(context, payload)
-        SoneaWidgetBridgePlugin.queuePendingAction(payload)
+        LirveloWidgetStore.savePendingAction(context, payload)
+        LirveloWidgetBridgePlugin.queuePendingAction(payload)
     }
 
     protected fun widgetRequestCode(appWidgetId: Int, actionOrdinal: Int): Int {
@@ -134,12 +135,17 @@ abstract class SoneaWidgetBase : AppWidgetProvider() {
                 putExtra(EXTRA_WIDGET_ACTION, ACTION_OPEN_NOW_PLAYING)
             }
         }
-        val pi = PendingIntent.getActivity(
-            context,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val pi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val opts = ActivityOptions.makeBasic()
+                .setPendingIntentCreatorBackgroundActivityStartMode(
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                )
+                .toBundle()
+            PendingIntent.getActivity(context, requestCode, intent, flags, opts)
+        } else {
+            PendingIntent.getActivity(context, requestCode, intent, flags)
+        }
         views.setOnClickPendingIntent(viewId, pi)
     }
 
@@ -171,12 +177,17 @@ abstract class SoneaWidgetBase : AppWidgetProvider() {
                 putExtra(EXTRA_PLAYLIST_ID, playlistId)
             }
         }
-        val pi = PendingIntent.getActivity(
-            context,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val pi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val opts = ActivityOptions.makeBasic()
+                .setPendingIntentCreatorBackgroundActivityStartMode(
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                )
+                .toBundle()
+            PendingIntent.getActivity(context, requestCode, intent, flags, opts)
+        } else {
+            PendingIntent.getActivity(context, requestCode, intent, flags)
+        }
         views.setOnClickPendingIntent(viewId, pi)
     }
 
@@ -184,13 +195,13 @@ abstract class SoneaWidgetBase : AppWidgetProvider() {
         views: RemoteViews,
         bgViewId: Int,
         btnViewId: Int,
-        snapshot: SoneaWidgetSnapshot
+        snapshot: LirveloWidgetSnapshot
     ) {
         views.setInt(bgViewId, "setColorFilter", snapshot.accentColor)
         val iconRes = if (snapshot.isPlaying) {
-            R.drawable.sonea_w_ic_pause
+            R.drawable.lirvelo_w_ic_pause
         } else {
-            R.drawable.sonea_w_ic_play
+            R.drawable.lirvelo_w_ic_play
         }
         views.setImageViewResource(btnViewId, iconRes)
         views.setInt(btnViewId, "setColorFilter", snapshot.onAccentColor)
@@ -198,13 +209,13 @@ abstract class SoneaWidgetBase : AppWidgetProvider() {
 
     /**
      * Crash-safe playing wave equalizer animation:
-     * - Paused: Stops animation and forces static equalizer bars (`sonea_w_eq_static`).
+     * - Paused: Stops animation and forces static equalizer bars (`lirvelo_w_eq_static`).
      * - API 31+: Smooth hardware AnimatedVectorDrawable inside ProgressBar tinted with theme accent.
      * - API 26..30 (or fallback): Theme-tinted 4-frame ViewFlipper equalizer wave.
      */
     protected fun applyEqualizerIndicator(
         views: RemoteViews,
-        snapshot: SoneaWidgetSnapshot,
+        snapshot: LirveloWidgetSnapshot,
         activeTint: Int = snapshot.accentColor,
         pausedTint: Int = snapshot.subtextColor
     ) {
@@ -212,7 +223,7 @@ abstract class SoneaWidgetBase : AppWidgetProvider() {
             views.setProgressBar(R.id.sw_eq_avd, 100, 0, false)
             views.setViewVisibility(R.id.sw_eq_avd, View.GONE)
             views.setViewVisibility(R.id.sw_eq_flipper, View.GONE)
-            views.setImageViewResource(R.id.sw_eq_static, R.drawable.sonea_w_eq_static)
+            views.setImageViewResource(R.id.sw_eq_static, R.drawable.lirvelo_w_eq_static)
             views.setInt(R.id.sw_eq_static, "setColorFilter", pausedTint)
             views.setViewVisibility(R.id.sw_eq_static, View.VISIBLE)
             return
@@ -245,7 +256,7 @@ abstract class SoneaWidgetBase : AppWidgetProvider() {
     }
 
     companion object {
-        private const val TAG = "SoneaWidgetBase"
+        private const val TAG = "LirveloWidgetBase"
         private const val MAX_QUEUE_INDEX = 100_000
 
         const val ORDINAL_OPEN_APP = 0
@@ -259,18 +270,18 @@ abstract class SoneaWidgetBase : AppWidgetProvider() {
         const val ORDINAL_QUEUE_BASE = 10
         const val ORDINAL_PLAYLIST_BASE = 20
 
-        const val EXTRA_WIDGET_ACTION = "sonea_widget_action"
-        const val EXTRA_QUEUE_INDEX = "sonea_widget_queue_index"
-        const val EXTRA_PLAYLIST_ID = "sonea_widget_playlist_id"
+        const val EXTRA_WIDGET_ACTION = "lirvelo_widget_action"
+        const val EXTRA_QUEUE_INDEX = "lirvelo_widget_queue_index"
+        const val EXTRA_PLAYLIST_ID = "lirvelo_widget_playlist_id"
 
-        const val ACTION_PREVIOUS = "com.sonea.app.WIDGET_PREVIOUS"
-        const val ACTION_PLAY_PAUSE = "com.sonea.app.WIDGET_PLAY_PAUSE"
-        const val ACTION_NEXT = "com.sonea.app.WIDGET_NEXT"
-        const val ACTION_TOGGLE_SHUFFLE = "com.sonea.app.WIDGET_TOGGLE_SHUFFLE"
-        const val ACTION_JUMP_QUEUE = "com.sonea.app.WIDGET_JUMP_QUEUE"
-        const val ACTION_PLAY_SHUFFLED_ALL = "com.sonea.app.WIDGET_PLAY_SHUFFLED_ALL"
-        const val ACTION_PLAY_PLAYLIST = "com.sonea.app.WIDGET_PLAY_PLAYLIST"
-        const val ACTION_OPEN_NOW_PLAYING = "com.sonea.app.WIDGET_OPEN_NOW_PLAYING"
+        const val ACTION_PREVIOUS = "com.lirvelo.app.WIDGET_PREVIOUS"
+        const val ACTION_PLAY_PAUSE = "com.lirvelo.app.WIDGET_PLAY_PAUSE"
+        const val ACTION_NEXT = "com.lirvelo.app.WIDGET_NEXT"
+        const val ACTION_TOGGLE_SHUFFLE = "com.lirvelo.app.WIDGET_TOGGLE_SHUFFLE"
+        const val ACTION_JUMP_QUEUE = "com.lirvelo.app.WIDGET_JUMP_QUEUE"
+        const val ACTION_PLAY_SHUFFLED_ALL = "com.lirvelo.app.WIDGET_PLAY_SHUFFLED_ALL"
+        const val ACTION_PLAY_PLAYLIST = "com.lirvelo.app.WIDGET_PLAY_PLAYLIST"
+        const val ACTION_OPEN_NOW_PLAYING = "com.lirvelo.app.WIDGET_OPEN_NOW_PLAYING"
 
         val ALLOWED_WIDGET_ACTIONS: Set<String> = setOf(
             ACTION_PREVIOUS,

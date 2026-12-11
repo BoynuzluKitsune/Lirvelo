@@ -1,18 +1,19 @@
-package com.sonea.app.widget
+package com.lirvelo.app.widget
 
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.PowerManager
 import android.util.Log
 import android.widget.RemoteViews
-import com.sonea.app.R
+import com.lirvelo.app.R
 import java.io.File
 import java.util.concurrent.Executors
 
-object SoneaWidgetUpdater {
-    private const val TAG = "SoneaWidgetUpdater"
+object LirveloWidgetUpdater {
+    private const val TAG = "LirveloWidgetUpdater"
     private const val MAX_CACHE_ENTRIES = 8
     const val MAX_BITMAP_DIM_PX = 192
     private const val MAX_COVER_FILE_BYTES = 16L * 1024L * 1024L
@@ -21,12 +22,12 @@ object SoneaWidgetUpdater {
     private val bitmapLock = Any()
     private val bitmapCache = LinkedHashMap<String, Bitmap>(MAX_CACHE_ENTRIES, 0.75f, true)
 
-    private val allProviders: List<SoneaWidgetBase> = listOf(
-        SoneaMicroPillWidget(),
-        SoneaStudioCardWidget(),
-        SoneaCoverTileWidget(),
-        SoneaUpNextDeskWidget(),
-        SoneaQuickMixDockWidget()
+    private val allProviders: List<LirveloWidgetBase> = listOf(
+        LirveloMicroPillWidget(),
+        LirveloStudioCardWidget(),
+        LirveloCoverTileWidget(),
+        LirveloUpNextDeskWidget(),
+        LirveloQuickMixDockWidget()
     )
 
     fun refreshAllAsync(context: Context, force: Boolean = true) {
@@ -36,13 +37,43 @@ object SoneaWidgetUpdater {
         }
     }
 
+    fun updateMicroPillProgressAsync(
+        context: Context,
+        positionMs: Long,
+        durationMs: Long
+    ) {
+        val appCtx = context.applicationContext
+        executor.execute {
+            try {
+                LirveloWidgetStore.writeProgress(appCtx, positionMs, durationMs)
+                val powerManager =
+                    appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                if (powerManager?.isInteractive == false) {
+                    return@execute
+                }
+                val manager = AppWidgetManager.getInstance(appCtx)
+                val ids = manager.getAppWidgetIds(
+                    ComponentName(appCtx, LirveloMicroPillWidget::class.java)
+                )
+                if (ids.isEmpty()) return@execute
+                val permille = LirveloWidgetStore.computeProgressPermille(positionMs, durationMs)
+                val partialViews =
+                    RemoteViews(appCtx.packageName, R.layout.lirvelo_widget_micro_pill)
+                partialViews.setProgressBar(R.id.sw_progress_bar, 1000, permille, false)
+                manager.partiallyUpdateAppWidget(ids, partialViews)
+            } catch (t: Throwable) {
+                Log.e(TAG, "updateMicroPillProgressAsync failed", t)
+            }
+        }
+    }
+
     fun refreshAllBlocking(context: Context, @Suppress("UNUSED_PARAMETER") force: Boolean = true) {
         val appCtx = context.applicationContext
         val snapshot = try {
-            SoneaWidgetStore.read(appCtx)
+            LirveloWidgetStore.read(appCtx)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to read snapshot", e)
-            SoneaWidgetStore.defaultSnapshot()
+            LirveloWidgetStore.defaultSnapshot()
         }
         val manager = AppWidgetManager.getInstance(appCtx)
         val activeIdsByProvider = allProviders.map { provider ->
@@ -83,16 +114,16 @@ object SoneaWidgetUpdater {
 
     fun refreshSingleBlocking(
         context: Context,
-        provider: SoneaWidgetBase,
+        provider: LirveloWidgetBase,
         appWidgetManager: AppWidgetManager,
         appWidgetId: Int
     ) {
         val appCtx = context.applicationContext
         val snapshot = try {
-            SoneaWidgetStore.read(appCtx)
+            LirveloWidgetStore.read(appCtx)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to read snapshot for #$appWidgetId", e)
-            SoneaWidgetStore.defaultSnapshot()
+            LirveloWidgetStore.defaultSnapshot()
         }
         val sharedCoverBitmap = decodeCachedCover(appCtx, snapshot.coverPath, MAX_BITMAP_DIM_PX)
         try {
@@ -110,8 +141,8 @@ object SoneaWidgetUpdater {
                 t
             )
             try {
-                val fallback = RemoteViews(appCtx.packageName, R.layout.sonea_widget_micro_pill)
-                fallback.setTextViewText(R.id.sw_title, "Sonea")
+                val fallback = RemoteViews(appCtx.packageName, R.layout.lirvelo_widget_micro_pill)
+                fallback.setTextViewText(R.id.sw_title, "Lirvelo")
                 fallback.setTextViewText(R.id.sw_artist, "Tap to open")
                 provider.attachFallbackOpenApp(appCtx, fallback, R.id.sw_root, appWidgetId)
                 appWidgetManager.updateAppWidget(appWidgetId, fallback)
@@ -137,7 +168,7 @@ object SoneaWidgetUpdater {
         if (bitmap != null && !bitmap.isRecycled) {
             views.setImageViewBitmap(viewId, bitmap)
         } else {
-            views.setImageViewResource(viewId, R.drawable.sonea_w_placeholder)
+            views.setImageViewResource(viewId, R.drawable.lirvelo_w_placeholder)
         }
     }
 
@@ -165,27 +196,23 @@ object SoneaWidgetUpdater {
     }
 
     /**
-     * Restricts widget cover reads strictly to Sonea's own app storage & cache roots
+     * Restricts widget cover reads strictly to Lirvelo's own app storage & cache roots
      * to prevent path-traversal or arbitrary-file disclosure (CWE-22).
      */
     private fun resolveAllowedCoverFile(context: Context, rawPath: String?): File? {
         if (rawPath.isNullOrBlank() || rawPath.contains('\u0000')) return null
         return try {
             val appCtx = context.applicationContext
-            val candidate = File(rawPath).canonicalFile
+            val allowedRoots = listOfNotNull(
+                appCtx.filesDir,
+                appCtx.cacheDir,
+                File(appCtx.dataDir, "app_flutter")
+            )
+            val candidate = com.lirvelo.app.PathSecurity.resolvePathInsideAnyDirectory(rawPath, allowedRoots)
+                ?: return null
             if (!candidate.exists() || !candidate.isFile) return null
             val len = candidate.length()
-            if (len <= 0L || len > MAX_COVER_FILE_BYTES) return null
-
-            val allowedRoots = listOfNotNull(
-                appCtx.filesDir?.canonicalPath,
-                appCtx.cacheDir?.canonicalPath,
-                File(appCtx.dataDir, "app_flutter").canonicalPath
-            ).map { if (it.endsWith(File.separator)) it else it + File.separator }
-
-            val canonical = candidate.path
-            val insideAppDir = allowedRoots.any { canonical.startsWith(it) }
-            if (!insideAppDir) null else candidate
+            if (len <= 0L || len > MAX_COVER_FILE_BYTES) null else candidate
         } catch (_: Exception) {
             Log.w(TAG, "Rejected cover path validation")
             null
