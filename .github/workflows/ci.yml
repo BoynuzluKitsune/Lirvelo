@@ -1,4 +1,4 @@
-name: Sonea CI
+name: Lirvelo CI
 
 on:
   push:

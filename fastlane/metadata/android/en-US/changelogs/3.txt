@@ -1,4 +1,4 @@
-Sonea v1.2.0:
+Lirvelo v1.2.0:
 - Stabilized background playback, notification controls, and home screen widgets
 - Faster lyrics fetching with instant duplicate track hiding and instrumental markers
 - Reorganized Settings into clean, searchable categories with fresh Turkish and English text

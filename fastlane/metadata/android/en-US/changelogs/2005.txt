@@ -1,0 +1,1 @@
+Rebranded as Lirvelo. Added gapless playback and ReplayGain for Opus. Refined motion and corner styles, added pure-black AMOLED, and bundled fonts for offline use. Import playlists, control online access with opt-in consent, and fetch library lyrics faster in bulk.

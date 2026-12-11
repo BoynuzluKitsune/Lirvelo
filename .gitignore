@@ -35,6 +35,7 @@ coverage/
 .vscode/
 .android/
 .agent/
+/AGENTS.md
 output.txt
 
 # Android Local Config, Gradle Cache & Signing Keys
@@ -59,3 +60,5 @@ android/app/release/
 rust/target/
 **/target/
 Cargo.lock
+
+.codex/

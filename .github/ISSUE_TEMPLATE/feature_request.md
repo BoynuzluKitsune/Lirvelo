@@ -1,6 +1,6 @@
 ---
 name: Feature Request
-about: Suggest an improvement for Sonea
+about: Suggest an improvement for Lirvelo
 title: "[Feature]: "
 labels: enhancement
 assignees: ''
@@ -13,4 +13,4 @@ Describe the problem or missing workflow.
 How should it work?
 
 **Extra context**
-Add mockups or references if helpful.
+Include the affected screen and your Lirvelo version if the request relates to an existing feature. Add mockups or references if helpful.

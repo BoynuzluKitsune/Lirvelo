@@ -1,4 +1,4 @@
-Sonea v1.2.0:
+Lirvelo v1.2.0:
 - Arka plan oynatma, bildirim kontrolleri ve ana ekran widget'ları kararlı hale getirildi
 - Daha hızlı şarkı sözü arama, tek dokunuşla yinelenen parça gizleme ve enstrümantal işaretleme eklendi
 - Ayarlar aranabilir sade kategorilere ayrıldı ve Türkçe/İngilizce metinler baştan sona yenilendi

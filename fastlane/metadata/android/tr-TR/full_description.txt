@@ -1,4 +1,4 @@
-Sonea, Flutter ve Rust ile geliştirilmiş çevrimdışı odaklı bir Android müzik çalardır.
+Lirvelo, Flutter ve Rust ile geliştirilmiş çevrimdışı odaklı bir Android müzik çalardır.
 
 Özellikler:
 - Yerel kütüphane tarayıcısı (FLAC, OPUS, MP3, M4A, AAC, OGG, WAV, AIFF, WV), klasör tarayıcısı, kısa ses filtresi, klasör gizleme ve A-Z hızlı harf kaydırıcısı.

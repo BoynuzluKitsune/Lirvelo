@@ -1,24 +1,21 @@
 # Contributing
 
-Contributions, bug reports, and pull requests are welcome.
+Contributions, bug reports, and pull requests are welcome. This guide covers Lirvelo v1.3.0.
 
 ## Local Setup
 
-Requirements:
-- Flutter SDK (`>= 3.29`)
-- Rust (`stable`) with `rustup target add aarch64-linux-android`
-- Android SDK (`compileSdk 36`, `minSdk 26`) and NDK `28.2.13676358`
-- `flutter_rust_bridge_codegen` `2.11.1` (only when changing exported Rust `pub fn` signatures)
+Follow the [build prerequisites](README.md#build-from-source) for the Flutter, Rust, Java, and Android toolchains.
 
 ```bash
-git clone https://github.com/BoynuzluKitsune/Sonea.git
-cd Sonea
+git clone https://github.com/BoynuzluKitsune/Lirvelo.git
+cd Lirvelo
 flutter pub get
 ```
 
 If you change Rust FFI signatures under `rust/src/api/`, regenerate bindings:
 
 ```bash
+cargo install flutter_rust_bridge_codegen --version 2.11.1 --locked
 flutter_rust_bridge_codegen generate
 ```
 
@@ -34,8 +31,8 @@ flutter_rust_bridge_codegen generate
 ```bash
 cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path rust/Cargo.toml
-flutter analyze
-flutter test
+flutter analyze lib test
+flutter test --reporter compact
 ```
 
 Keep PRs small and focused, add tests for bug fixes or new behavior, and include screenshots for UI changes.

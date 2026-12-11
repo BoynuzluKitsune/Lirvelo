@@ -1,0 +1,1 @@
+Uygulamanın adı artık Lirvelo. Kesintisiz oynatma ve Opus için ReplayGain eklendi. Hareket animasyonları ve köşe stilleri iyileştirildi. Tam siyah AMOLED teması ve çevrimdışı yazı tipleri eklendi. Çalma listelerini içe aktarın, çevrimiçi erişimi onayla açın ve şarkı sözlerini toplu olarak daha hızlı indirin.

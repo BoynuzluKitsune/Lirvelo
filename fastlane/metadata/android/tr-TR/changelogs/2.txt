@@ -1,4 +1,4 @@
-Sonea v1.1.0:
+Lirvelo v1.1.0:
 - Bildirimdeki süre çubuğu ve kapak görseli uyumu düzeltildi
 - Her ekrandan listeye şarkı ekleyin, anında yeni liste açın ve tekrarları önleyin
 - Şarkıları sürükleyerek veya 8 farklı ölçüte göre sıralayın

@@ -1,4 +1,4 @@
-Sonea v1.2.1:
+Lirvelo v1.2.1:
 - Kesintisiz parça geçişlerinde mini oynatıcı, kütüphane vurgusu, bildirim ve widget'ların eski şarkıda/kapakta takılı kalması giderildi
 - Çoklu depolama (SD kart) taraması eklendi ve takılı olmayan SD kartlardaki parçaların tarama sırasında silinmesi engellendi
 - Sıra boşaltıldığında kayıtlı oturum temizlenir ve eksik dosyalar otomatik devam sırasına eklenmez

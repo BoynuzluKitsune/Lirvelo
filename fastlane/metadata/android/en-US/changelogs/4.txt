@@ -1,4 +1,4 @@
-Sonea v1.2.1:
+Lirvelo v1.2.1:
 - Fixed gapless auto-advance so the mini player, library highlight, notification, and widgets always update to the next track and clear old artwork
 - Fixed multi-volume SD card scanning and protected unmounted SD card tracks during library scans
 - Clear persisted playback queue when emptied and prevent auto-continue from queuing missing files

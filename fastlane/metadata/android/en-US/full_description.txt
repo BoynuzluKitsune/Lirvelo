@@ -1,4 +1,4 @@
-Sonea is an offline-first Android music player built with Flutter and Rust.
+Lirvelo is an offline-first Android music player built with Flutter and Rust.
 
 Features:
 - Local library scanner (FLAC, OPUS, MP3, M4A, AAC, OGG, WAV, AIFF, WV) with folder browsing, short-audio duration filter, folder exclusion list, and A-Z fast scroller.
