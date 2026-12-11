@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 /// Vector CustomPainter implementation of the sharp-tipped, filled
-/// Sonea Phase-S brand mark (viewBox 0 0 512 512).
-class SoneaLogoMark extends StatelessWidget {
-  const SoneaLogoMark({
+/// Lirvelo Phase-S brand mark (viewBox 0 0 512 512).
+class LirveloLogoMark extends StatelessWidget {
+  const LirveloLogoMark({
     super.key,
     this.size = 32,
     this.upperColor = const Color(0xFFEAF4FA),
@@ -23,7 +23,7 @@ class SoneaLogoMark extends StatelessWidget {
         width: size,
         height: size,
         child: CustomPaint(
-          painter: _SoneaLogoPainter(
+          painter: _LirveloLogoPainter(
             upperColor: upperColor,
             lowerColor: lowerColor,
             tight: tight,
@@ -34,8 +34,8 @@ class SoneaLogoMark extends StatelessWidget {
   }
 }
 
-class _SoneaLogoPainter extends CustomPainter {
-  const _SoneaLogoPainter({
+class _LirveloLogoPainter extends CustomPainter {
+  const _LirveloLogoPainter({
     required this.upperColor,
     required this.lowerColor,
     required this.tight,
@@ -100,7 +100,7 @@ class _SoneaLogoPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _SoneaLogoPainter oldDelegate) {
+  bool shouldRepaint(covariant _LirveloLogoPainter oldDelegate) {
     return oldDelegate.upperColor != upperColor ||
         oldDelegate.lowerColor != lowerColor ||
         oldDelegate.tight != tight;

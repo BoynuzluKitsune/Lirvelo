@@ -1,23 +1,27 @@
+import 'package:lirvelo/ui/components/motion_routes.dart';
+import 'package:lirvelo/ui/components/lirvelo_toast.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-import 'package:sonea/core/app_logger.dart';
-import 'package:sonea/core/app_paths.dart';
-import 'package:sonea/core/backup_validator.dart';
-import 'package:sonea/l10n/app_strings.dart';
-import 'package:sonea/library/library_controller.dart' show libraryProvider;
-import 'package:sonea/library/library_filter_controller.dart';
-import 'package:sonea/playback/lyrics_controller.dart';
-import 'package:sonea/playback/replay_gain_controller.dart';
-import 'package:sonea/settings/app_settings_controller.dart';
-import 'package:sonea/src/rust/api/backup.dart' as rust_backup;
-import 'package:sonea/theme/sonea_theme_tokens.dart';
-import 'package:sonea/theme/theme_controller.dart';
-import 'package:sonea/ui/onboarding/onboarding_screen.dart';
-import 'package:sonea/ui/settings/settings_widgets.dart';
+import 'package:lirvelo/core/app_logger.dart';
+import 'package:lirvelo/core/app_paths.dart';
+import 'package:lirvelo/core/backup_validator.dart';
+import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/library/library_controller.dart' show libraryProvider;
+import 'package:lirvelo/library/library_filter_controller.dart';
+import 'package:lirvelo/playback/lyrics_controller.dart';
+import 'package:lirvelo/playback/replay_gain_controller.dart';
+import 'package:lirvelo/settings/app_settings_controller.dart';
+import 'package:lirvelo/src/rust/api/backup.dart' as rust_backup;
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/theme/theme_controller.dart';
+import 'package:lirvelo/ui/onboarding/onboarding_screen.dart';
+import 'package:lirvelo/ui/settings/settings_widgets.dart';
 
 class BackupSettingsScreen extends ConsumerStatefulWidget {
   const BackupSettingsScreen({super.key});
@@ -102,14 +106,14 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
       PaintingBinding.instance.imageCache.clear();
       await _refreshStorageStats();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(strings.coverCacheCleared)),
+        LirveloToast.show(
+          ToastMessage(content: Text(strings.coverCacheCleared)),
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(strings.errorMessageLabel(e))),
+        LirveloToast.show(
+          ToastMessage(content: Text(strings.errorMessageLabel(e))),
         );
       }
     }
@@ -117,7 +121,7 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
 
   List<File> _collectBackupJsonFiles(
     List<Directory> dirs,
-    String nameFragment,
+    List<String> nameFragments,
   ) {
     final seen = <String>{};
     final matched = <File>[];
@@ -128,7 +132,7 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
         for (final entity in dir.listSync(followLinks: false)) {
           if (entity is File) {
             final name = p.basename(entity.path);
-            if (name.endsWith('.json') && name.contains(nameFragment)) {
+            if (name.endsWith('.json') && nameFragments.any(name.contains)) {
               matched.add(entity);
             }
           }
@@ -153,21 +157,21 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
       final dbPath = await AppPaths.databasePath();
       final targetDir = await AppPaths.backupsDir();
       final ts = DateTime.now().millisecondsSinceEpoch;
-      final file = File(p.join(targetDir, 'sonea_backup_$ts.json'));
+      final file = File(p.join(targetDir, 'lirvelo_backup_$ts.json'));
 
       await rust_backup.exportBackupJson(
         dbPath: dbPath,
         outputFilePath: file.path,
       );
 
-      final settingsFile = File(p.join(targetDir, 'sonea_settings_$ts.json'));
+      final settingsFile = File(p.join(targetDir, 'lirvelo_settings_$ts.json'));
       await settingsFile.writeAsString(
         jsonEncode(ref.read(appSettingsProvider).toJson()),
       );
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
+        LirveloToast.show(
+          ToastMessage(
             content: Text('${strings.backupSuccess}: ${p.basename(file.path)}'),
           ),
         );
@@ -175,8 +179,8 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
     } catch (e, st) {
       appLog('BackupSettingsScreen', '_exportBackup failed', e, st);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(strings.errorMessageLabel(e))),
+        LirveloToast.show(
+          ToastMessage(content: Text(strings.errorMessageLabel(e))),
         );
       }
     }
@@ -194,13 +198,14 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
         Directory('/sdcard/Download'),
       ];
 
-      final jsonFiles = _collectBackupJsonFiles(searchDirs, 'sonea_backup');
+      final jsonFiles = _collectBackupJsonFiles(searchDirs, const [
+        'lirvelo_backup',
+        'sonea_backup',
+      ]);
 
       if (jsonFiles.isEmpty) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(strings.noBackupFound)),
-          );
+          LirveloToast.show(ToastMessage(content: Text(strings.noBackupFound)));
         }
         return;
       }
@@ -214,14 +219,16 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
 
       ref.invalidate(libraryProvider);
 
-      final settingsFiles =
-          _collectBackupJsonFiles(searchDirs, 'sonea_settings');
+      final settingsFiles = _collectBackupJsonFiles(searchDirs, const [
+        'lirvelo_settings',
+        'sonea_settings',
+      ]);
       if (settingsFiles.isNotEmpty) {
         try {
           final sanitized =
               await BackupValidator.validateAndSanitizeSettingsFile(
-            settingsFiles.first,
-          );
+                settingsFiles.first,
+              );
           if (sanitized.isNotEmpty) {
             await ref.read(appSettingsProvider.notifier).applyJson(sanitized);
           }
@@ -236,22 +243,20 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
       }
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(strings.restoreSuccess)),
-        );
+        LirveloToast.show(ToastMessage(content: Text(strings.restoreSuccess)));
       }
     } catch (e, st) {
       appLog('BackupSettingsScreen', '_importBackup failed', e, st);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(strings.errorMessageLabel(e))),
+        LirveloToast.show(
+          ToastMessage(content: Text(strings.errorMessageLabel(e))),
         );
       }
     }
   }
 
   Future<void> _confirmAndResetDefaults(AppStrings strings) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showMotionDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(strings.resetDefaultsDialogTitle),
@@ -285,8 +290,8 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
 
     if (mounted) {
       final updatedStrings = ref.read(stringsProvider);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(updatedStrings.resetDefaultsSuccess)),
+      LirveloToast.show(
+        ToastMessage(content: Text(updatedStrings.resetDefaultsSuccess)),
       );
     }
   }
@@ -294,7 +299,7 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(stringsProvider);
-    final tokens = SoneaThemeTokens.of(context);
+    final tokens = LirveloThemeTokens.of(context);
 
     return SettingsSubScreenScaffold(
       title: strings.settingsCategoryBackup,
@@ -423,7 +428,7 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
               ),
               onTap: () {
                 Navigator.of(context).push(
-                  MaterialPageRoute<void>(
+                  MotionMaterialPageRoute<void>(
                     builder: (routeContext) => OnboardingScreen(
                       onCompleted: () {
                         if (Navigator.of(routeContext).canPop()) {

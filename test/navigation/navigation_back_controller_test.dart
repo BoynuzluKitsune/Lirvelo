@@ -1,6 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sonea/ui/navigation/navigation_back_controller.dart';
+import 'package:lirvelo/ui/navigation/navigation_back_controller.dart';
 
 void main() {
   group('NavigationBackController priority back-stack', () {
@@ -25,22 +25,34 @@ void main() {
 
       // 1. Multi-select closes first
       ctrl.handleBackPress();
-      expect(container.read(navigationBackProvider).libraryMultiSelectActive, isFalse);
+      expect(
+        container.read(navigationBackProvider).libraryMultiSelectActive,
+        isFalse,
+      );
       expect(container.read(navigationBackProvider).librarySearchOpen, isTrue);
 
       // 2. Search closes second
       ctrl.handleBackPress();
       expect(container.read(navigationBackProvider).librarySearchOpen, isFalse);
-      expect(container.read(navigationBackProvider).libraryFolderDetailOpen, isTrue);
+      expect(
+        container.read(navigationBackProvider).libraryFolderDetailOpen,
+        isTrue,
+      );
 
       // 3. Folder detail closes third
       ctrl.handleBackPress();
-      expect(container.read(navigationBackProvider).libraryFolderDetailOpen, isFalse);
+      expect(
+        container.read(navigationBackProvider).libraryFolderDetailOpen,
+        isFalse,
+      );
 
       // 4. Library sub-tab history pops (2 -> 1 -> 0)
       expect(ctrl.handleBackPress(), 1);
       expect(ctrl.handleBackPress(), 0);
-      expect(container.read(navigationBackProvider).librarySubTabHistory, isEmpty);
+      expect(
+        container.read(navigationBackProvider).librarySubTabHistory,
+        isEmpty,
+      );
 
       // 5. Main tab history pops back to Playlists (1)
       ctrl.handleBackPress();
@@ -58,7 +70,10 @@ void main() {
       expect(container.read(navigationBackProvider).canPopApp, isFalse);
 
       ctrl.handleBackPress();
-      expect(container.read(navigationBackProvider).playlistDetailOpen, isFalse);
+      expect(
+        container.read(navigationBackProvider).playlistDetailOpen,
+        isFalse,
+      );
       expect(container.read(navigationBackProvider).canPopApp, isTrue);
     });
   });

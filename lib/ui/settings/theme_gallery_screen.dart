@@ -1,8 +1,9 @@
+import 'package:lirvelo/ui/components/motion_tween.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:sonea/l10n/app_strings.dart';
-import 'package:sonea/theme/sonea_theme_tokens.dart';
-import 'package:sonea/theme/theme_controller.dart';
+import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/theme/theme_controller.dart';
 
 /// Shared 3-segment independent brightness selector (`System | Light | Dark`).
 class ThemeBrightnessModeBar extends ConsumerWidget {
@@ -10,7 +11,7 @@ class ThemeBrightnessModeBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final tokens = SoneaThemeTokens.of(context);
+    final tokens = LirveloThemeTokens.of(context);
     final themeMode = ref.watch(
       themeControllerProvider.select((s) => s.themeMode),
     );
@@ -22,10 +23,8 @@ class ThemeBrightnessModeBar extends ConsumerWidget {
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         color: tokens.surfaceColor,
-        borderRadius: BorderRadius.circular(tokens.radiusPill),
-        border: Border.all(
-          color: tokens.borderColor.withValues(alpha: 0.75),
-        ),
+        borderRadius: BorderRadius.circular(tokens.controlRadius),
+        border: Border.all(color: tokens.borderColor.withValues(alpha: 0.75)),
       ),
       child: Row(
         children: [
@@ -63,7 +62,7 @@ class ThemeBrightnessModeBar extends ConsumerWidget {
     required String label,
     required IconData icon,
     required bool selected,
-    required SoneaThemeTokens tokens,
+    required LirveloThemeTokens tokens,
     required VoidCallback onTap,
   }) {
     return Expanded(
@@ -71,14 +70,13 @@ class ThemeBrightnessModeBar extends ConsumerWidget {
         key: key,
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
+        child: MotionSelectionSurface(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
           decoration: BoxDecoration(
             color: selected
                 ? tokens.accentColor.withValues(alpha: 0.16)
                 : Colors.transparent,
-            borderRadius: BorderRadius.circular(tokens.radiusPill),
+            borderRadius: BorderRadius.circular(tokens.controlRadius),
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -116,7 +114,7 @@ class ThemeGalleryScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final tokens = SoneaThemeTokens.of(context);
+    final tokens = LirveloThemeTokens.of(context);
     final themeController = ref.read(themeControllerProvider.notifier);
     final strings = ref.watch(stringsProvider);
     final activeBrightness = Theme.of(context).brightness;
@@ -154,6 +152,29 @@ class ThemeGalleryScreen extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const ThemeBrightnessModeBar(),
+                  Card(
+                    child: SwitchListTile(
+                      key: const Key('settings_dynamic_cover_theme_switch'),
+                      title: Text(
+                        strings.dynamicCoverThemeTitle,
+                        style: TextStyle(
+                          color: tokens.textColor,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      subtitle: Text(
+                        strings.dynamicCoverThemeSubtitle,
+                        style: TextStyle(
+                          color: tokens.subtextColor,
+                          fontSize: 12,
+                        ),
+                      ),
+                      value: tokens.dynamicCoverTheme,
+                      activeThumbColor: tokens.accentColor,
+                      onChanged: themeController.setDynamicCoverTheme,
+                    ),
+                  ),
                   const SizedBox(height: 8),
                   Text(
                     strings.themeCollectionSubtitle,
@@ -169,7 +190,7 @@ class ThemeGalleryScreen extends ConsumerWidget {
               child: GridView.builder(
                 key: const Key('wada_theme_gallery_grid'),
                 padding: const EdgeInsets.fromLTRB(16, 2, 16, 32),
-                itemCount: SoneaThemePalette.all.length,
+                itemCount: LirveloThemePalette.all.length,
                 gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: 2,
                   crossAxisSpacing: 10,
@@ -177,20 +198,22 @@ class ThemeGalleryScreen extends ConsumerWidget {
                   mainAxisExtent: 162,
                 ),
                 itemBuilder: (_, index) {
-                  final palette = SoneaThemePalette.all[index];
+                  final palette = LirveloThemePalette.all[index];
                   final preview = palette.forBrightness(activeBrightness);
                   final isSelected = palette.id == tokens.packId;
 
                   return RepaintBoundary(
                     child: InkWell(
                       key: Key('wada_theme_card_${palette.id}'),
-                      borderRadius: BorderRadius.circular(tokens.radiusMd),
+                      borderRadius: BorderRadius.circular(tokens.cardRadius),
                       onTap: () => themeController.selectPack(palette.id),
                       child: Container(
                         padding: const EdgeInsets.all(11),
                         decoration: BoxDecoration(
                           color: preview.backgroundColor,
-                          borderRadius: BorderRadius.circular(tokens.radiusMd),
+                          borderRadius: BorderRadius.circular(
+                            tokens.cardRadius,
+                          ),
                           border: Border.all(
                             color: isSelected
                                 ? preview.accentColor
@@ -210,8 +233,9 @@ class ThemeGalleryScreen extends ConsumerWidget {
                                 height: 22,
                                 decoration: BoxDecoration(
                                   border: Border.all(
-                                    color: preview.borderColor
-                                        .withValues(alpha: 0.8),
+                                    color: preview.borderColor.withValues(
+                                      alpha: 0.8,
+                                    ),
                                     width: 0.75,
                                   ),
                                 ),
@@ -219,9 +243,7 @@ class ThemeGalleryScreen extends ConsumerWidget {
                                   children: [
                                     for (final swatch
                                         in palette.paletteSwatches)
-                                      Expanded(
-                                        child: Container(color: swatch),
-                                      ),
+                                      Expanded(child: Container(color: swatch)),
                                   ],
                                 ),
                               ),
@@ -238,10 +260,13 @@ class ThemeGalleryScreen extends ConsumerWidget {
                                   ),
                                   decoration: BoxDecoration(
                                     color: preview.surfaceColor,
-                                    borderRadius: BorderRadius.circular(4),
+                                    borderRadius: BorderRadius.circular(
+                                      tokens.radiusSm,
+                                    ),
                                     border: Border.all(
-                                      color: preview.borderColor
-                                          .withValues(alpha: 0.7),
+                                      color: preview.borderColor.withValues(
+                                        alpha: 0.7,
+                                      ),
                                     ),
                                   ),
                                   child: Text(
@@ -300,8 +325,9 @@ class ThemeGalleryScreen extends ConsumerWidget {
                               style: TextStyle(
                                 fontSize: 9.5,
                                 fontWeight: FontWeight.w600,
-                                color:
-                                    preview.accentColor.withValues(alpha: 0.9),
+                                color: preview.accentColor.withValues(
+                                  alpha: 0.9,
+                                ),
                               ),
                             ),
                           ],

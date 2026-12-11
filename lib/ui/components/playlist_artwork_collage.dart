@@ -1,7 +1,8 @@
 import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
-import 'package:sonea/theme/sonea_theme_tokens.dart';
-import 'package:sonea/ui/components/artwork_thumbnail.dart';
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/ui/components/artwork_thumbnail.dart';
 
 /// Extracts up to [maxCount] unique, non-empty cover paths preserving order.
 List<String> extractUniqueCovers(
@@ -39,7 +40,7 @@ class PlaylistArtworkCollage extends StatelessWidget {
 
   final List<String> coverPaths;
   final double size;
-  final SoneaThemeTokens tokens;
+  final LirveloThemeTokens tokens;
   final String? customCoverPath;
   final int cacheRevision;
   final double? radius;
@@ -49,8 +50,9 @@ class PlaylistArtworkCollage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final effectiveRadius = radius ?? tokens.radiusMd;
-    final cellCacheDim = (size * 1.15).round().clamp(64, 192);
-    final singleCacheDim = (size * 2.0).round().clamp(96, 320);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final cellCacheDim = (size * 0.55 * dpr).ceil().clamp(64, 512);
+    final singleCacheDim = (size * dpr).ceil().clamp(64, 1024);
     final gapColor = tokens.backgroundColor;
 
     final hasCustom = ArtworkThumbnail.isValidCoverFile(customCoverPath);

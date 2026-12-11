@@ -1,25 +1,34 @@
+import 'package:lirvelo/core/online_consent.dart';
+
+import 'dart:async';
+
+import '../support/mock_rust_consent.dart';
+
+import 'package:lirvelo/ui/components/lirvelo_toast.dart';
+
 import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:sonea/l10n/app_strings.dart';
-import 'package:sonea/library/library_controller.dart';
-import 'package:sonea/library/library_filter_controller.dart';
-import 'package:sonea/library/playlist_cover_service.dart';
-import 'package:sonea/playback/lyrics_controller.dart';
-import 'package:sonea/playback/playback_backend.dart';
-import 'package:sonea/playback/playback_controller.dart';
-import 'package:sonea/playback/replay_gain_controller.dart';
-import 'package:sonea/playback/widget_payload.dart';
-import 'package:sonea/settings/app_settings_controller.dart';
-import 'package:sonea/src/rust/api/library.dart' as rust;
-import 'package:sonea/theme/sonea_theme_tokens.dart';
-import 'package:sonea/theme/theme_controller.dart';
-import 'package:sonea/ui/components/artwork_thumbnail.dart';
-import 'package:sonea/ui/components/playlist_artwork_collage.dart';
-import 'package:sonea/ui/library/library_tab.dart';
-import 'package:sonea/ui/onboarding/onboarding_screen.dart';
-import 'package:sonea/ui/settings/settings_tab.dart';
+import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/library/library_controller.dart';
+import 'package:lirvelo/library/library_filter_controller.dart';
+import 'package:lirvelo/library/playlist_cover_service.dart';
+import 'package:lirvelo/playback/lyrics_controller.dart';
+import 'package:lirvelo/playback/playback_backend.dart';
+import 'package:lirvelo/playback/playback_controller.dart';
+import 'package:lirvelo/playback/replay_gain_controller.dart';
+import 'package:lirvelo/playback/widget_payload.dart';
+import 'package:lirvelo/settings/app_settings_controller.dart';
+import 'package:lirvelo/src/rust/api/library.dart' as rust;
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/theme/theme_controller.dart';
+import 'package:lirvelo/ui/components/artwork_thumbnail.dart';
+import 'package:lirvelo/ui/components/playlist_artwork_collage.dart';
+import 'package:lirvelo/ui/library/library_tab.dart';
+import 'package:lirvelo/ui/onboarding/onboarding_screen.dart';
+import 'package:lirvelo/ui/settings/settings_tab.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _StubLibraryController extends LibraryController {
@@ -83,42 +92,41 @@ rust.Track _makeTrack(
   String artist = 'Artist A',
   String album = 'Album A',
   String? coverPath,
-}) =>
-    rust.Track(
-      id: id,
-      path: '/music/$title.flac',
-      title: title,
-      artist: artist,
-      album: album,
-      durationMs: 200000,
-      format: 'FLAC',
-      coverPath: coverPath,
-      fileModified: 1000,
-      addedAt: 1000,
-      playCount: 0,
-    );
+}) => rust.Track(
+  id: id,
+  path: '/music/$title.flac',
+  title: title,
+  artist: artist,
+  album: album,
+  durationMs: 200000,
+  format: 'FLAC',
+  coverPath: coverPath,
+  fileModified: 1000,
+  addedAt: 1000,
+  playCount: 0,
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('Dynamic Corner Style Tokens', () {
     test('Sharp / Soft / Rounded produce proportional distinct radii', () {
-      final base = SoneaThemePalette.wada255.tokens;
+      final base = LirveloThemePalette.wada255.tokens;
 
       final sharp = base.copyWith(cornerRadius: 4.0);
-      expect(sharp.cornerStyle, SoneaCornerStyle.sharp);
+      expect(sharp.cornerStyle, LirveloCornerStyle.sharp);
       expect(sharp.radiusSm, 2.0);
       expect(sharp.radiusMd, 4.0);
       expect(sharp.radiusLg, 4.0);
 
       final soft = base.copyWith(cornerRadius: 12.0);
-      expect(soft.cornerStyle, SoneaCornerStyle.soft);
+      expect(soft.cornerStyle, LirveloCornerStyle.soft);
       expect(soft.radiusSm, 8.0);
       expect(soft.radiusMd, 12.0);
       expect(soft.radiusLg, 16.0);
 
       final rounded = base.copyWith(cornerRadius: 20.0);
-      expect(rounded.cornerStyle, SoneaCornerStyle.rounded);
+      expect(rounded.cornerStyle, LirveloCornerStyle.rounded);
       expect(rounded.radiusSm, 14.0);
       expect(rounded.radiusMd, 20.0);
       expect(rounded.radiusLg, 26.0);
@@ -126,38 +134,46 @@ void main() {
   });
 
   group('Playlist Custom Cover Override & Reset', () {
-    test('PlaylistCoversController persists custom cover and resets cleanly', () async {
-      SharedPreferences.setMockInitialValues({});
-      final tmpDir = Directory.systemTemp.createTempSync('sonea_pl_cover_');
-      addTearDown(() => tmpDir.deleteSync(recursive: true));
-
-      final fakeImg = File('${tmpDir.path}/custom.jpg')
-        ..writeAsBytesSync(<int>[0xFF, 0xD8, 0xFF, 0xD9]);
-
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-
-      final ctrl = container.read(playlistCoversProvider.notifier);
-      await ctrl.setCustomCoverPath(7, fakeImg.path);
-      expect(container.read(playlistCoversProvider).coverPathFor(7), fakeImg.path);
-      expect(container.read(playlistCoversProvider).revisionFor(7), 1);
-
-      await ctrl.clearCustomCover(7);
-      expect(container.read(playlistCoversProvider).coverPathFor(7), isNull);
-      expect(container.read(playlistCoversProvider).revisionFor(7), 2);
-      expect(fakeImg.existsSync(), isFalse);
-    });
-
-    testWidgets(
-      'PlaylistArtworkCollage prioritizes customCoverPath over 2x2 collage',
-      (tester) async {
-        final tmpDir = Directory.systemTemp.createTempSync('sonea_pl_widget_');
+    test(
+      'PlaylistCoversController persists custom cover and resets cleanly',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final tmpDir = Directory.systemTemp.createTempSync('lirvelo_pl_cover_');
         addTearDown(() => tmpDir.deleteSync(recursive: true));
 
         final fakeImg = File('${tmpDir.path}/custom.jpg')
           ..writeAsBytesSync(<int>[0xFF, 0xD8, 0xFF, 0xD9]);
 
-        final tokens = SoneaThemePalette.wada255.tokens;
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        final ctrl = container.read(playlistCoversProvider.notifier);
+        await ctrl.setCustomCoverPath(7, fakeImg.path);
+        expect(
+          container.read(playlistCoversProvider).coverPathFor(7),
+          fakeImg.path,
+        );
+        expect(container.read(playlistCoversProvider).revisionFor(7), 1);
+
+        await ctrl.clearCustomCover(7);
+        expect(container.read(playlistCoversProvider).coverPathFor(7), isNull);
+        expect(container.read(playlistCoversProvider).revisionFor(7), 2);
+        expect(fakeImg.existsSync(), isFalse);
+      },
+    );
+
+    testWidgets(
+      'PlaylistArtworkCollage prioritizes customCoverPath over 2x2 collage',
+      (tester) async {
+        final tmpDir = Directory.systemTemp.createTempSync(
+          'lirvelo_pl_widget_',
+        );
+        addTearDown(() => tmpDir.deleteSync(recursive: true));
+
+        final fakeImg = File('${tmpDir.path}/custom.jpg')
+          ..writeAsBytesSync(<int>[0xFF, 0xD8, 0xFF, 0xD9]);
+
+        final tokens = LirveloThemePalette.wada255.tokens;
         await tester.pumpWidget(
           MaterialApp(
             theme: tokens.toThemeData(),
@@ -192,9 +208,13 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             libraryProvider.overrideWith(
-              () => _StubLibraryController(const LibraryState(permission: 'granted')),
+              () => _StubLibraryController(
+                const LibraryState(permission: 'granted'),
+              ),
             ),
-            playbackControllerProvider.overrideWith(_StubPlaybackController.new),
+            playbackControllerProvider.overrideWith(
+              _StubPlaybackController.new,
+            ),
           ],
         );
         addTearDown(container.dispose);
@@ -240,12 +260,19 @@ void main() {
         expect(initialSettings.gaplessPlayback, isTrue);
         expect(initialSettings.autoFetchLyrics, isFalse);
         expect(initialSettings.japaneseTransliteration, isTrue);
+        expect(container.read(appLanguageProvider), AppLanguage.en);
 
         // Step 1: Welcome, Language & Appearance (Skip visible)
         expect(find.byKey(const Key('onboarding_step_0')), findsOneWidget);
         expect(find.byKey(const Key('onboarding_skip_btn')), findsOneWidget);
-        expect(find.byKey(const Key('onboarding_preview_card')), findsOneWidget);
-        expect(find.byKey(const Key('theme_mode_selector_bar')), findsOneWidget);
+        expect(
+          find.byKey(const Key('onboarding_preview_card')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('theme_mode_selector_bar')),
+          findsOneWidget,
+        );
 
         // Toggle language live to Turkish and back to English
         await tester.tap(find.byKey(const Key('onboarding_lang_tr')));
@@ -255,12 +282,42 @@ void main() {
         await tester.pumpAndSettle();
         expect(container.read(appLanguageProvider), AppLanguage.en);
 
+        final appearanceScroll = find
+            .descendant(
+              of: find.byKey(const Key('onboarding_step_0')),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        for (final key in [
+          const Key('onboarding_dynamic_cover_switch'),
+          const Key('onboarding_pure_black_switch'),
+        ]) {
+          final toggle = find.byKey(key);
+          await tester.scrollUntilVisible(
+            toggle,
+            200,
+            scrollable: appearanceScroll,
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(toggle);
+          await tester.pumpAndSettle();
+          expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+        }
+        expect(
+          container.read(themeControllerProvider).dynamicCoverTheme,
+          isTrue,
+        );
+        expect(container.read(themeControllerProvider).isPureBlack, isTrue);
+
         // Step 1 -> Step 2 (Permission & Smart Library Filter; Skip hidden on permission step)
         await tester.tap(find.byKey(const Key('onboarding_next_btn')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('onboarding_step_1')), findsOneWidget);
         expect(find.byKey(const Key('onboarding_skip_btn')), findsNothing);
-        expect(find.byKey(const Key('onboarding_permission_card')), findsOneWidget);
+        expect(
+          find.byKey(const Key('onboarding_permission_card')),
+          findsOneWidget,
+        );
         expect(find.byKey(const Key('onboarding_filter_30')), findsOneWidget);
 
         // Step 2 -> Step 3 (Audio, Visuals & Synced Lyrics; Skip visible again)
@@ -268,17 +325,55 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('onboarding_step_2')), findsOneWidget);
         expect(find.byKey(const Key('onboarding_skip_btn')), findsOneWidget);
-        expect(find.byKey(const Key('onboarding_seekbar_line')), findsOneWidget);
-        expect(find.byKey(const Key('onboarding_gapless_switch')), findsOneWidget);
+        expect(
+          find.byKey(const Key('onboarding_seekbar_line')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('onboarding_gapless_switch')),
+          findsOneWidget,
+        );
         expect(find.byKey(const Key('onboarding_rg_track')), findsOneWidget);
-        expect(find.byKey(const Key('onboarding_autofetch_lyrics_switch')), findsOneWidget);
-        expect(find.byKey(const Key('onboarding_romaji_switch')), findsOneWidget);
+        expect(
+          find.byKey(const Key('onboarding_autofetch_lyrics_switch')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('onboarding_romaji_switch')),
+          findsOneWidget,
+        );
+        final swipeUp = find.byKey(const Key('onboarding_swipe_up_action'));
+        await tester.scrollUntilVisible(
+          swipeUp,
+          200,
+          scrollable: find
+              .descendant(
+                of: find.byKey(const Key('onboarding_step_2')),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: swipeUp,
+            matching: find.widgetWithText(ChoiceChip, 'Lyrics'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          container.read(appSettingsProvider).nowPlayingSwipeUpAction,
+          NowPlayingSwipeUpAction.lyrics,
+        );
 
         // Step 3 -> Step 4 (Ready to Listen Summary)
         await tester.tap(find.byKey(const Key('onboarding_next_btn')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('onboarding_step_3')), findsOneWidget);
-        expect(find.byKey(const Key('onboarding_summary_card')), findsOneWidget);
+        expect(
+          find.byKey(const Key('onboarding_summary_card')),
+          findsOneWidget,
+        );
         expect(
           find.byKey(const Key('onboarding_support_footnote')),
           findsOneWidget,
@@ -290,7 +385,10 @@ void main() {
 
         expect(tester.takeException(), isNull);
         expect(completedCallbackFired, isTrue);
-        expect(container.read(appSettingsProvider).hasCompletedOnboarding, isTrue);
+        expect(
+          container.read(appSettingsProvider).hasCompletedOnboarding,
+          isTrue,
+        );
         final prefs = await SharedPreferences.getInstance();
         expect(prefs.getBool('settings_onboarding_completed'), isTrue);
       },
@@ -298,15 +396,20 @@ void main() {
   });
 
   group('Bulk Lyrics Download UI', () {
-    testWidgets('triggers start and cancel bulk download with live progress', (tester) async {
+    testWidgets('triggers start and cancel bulk download with live progress', (
+      tester,
+    ) async {
       SharedPreferences.setMockInitialValues({});
+      final rustConsent = mockRustConsent();
       final fakeLyrics = _FakeLyricsController(const LyricsState());
 
       final container = ProviderContainer(
         overrides: [
           lyricsControllerProvider.overrideWith(() => fakeLyrics),
           libraryProvider.overrideWith(
-            () => _StubLibraryController(const LibraryState(permission: 'granted')),
+            () => _StubLibraryController(
+              const LibraryState(permission: 'granted'),
+            ),
           ),
           playbackControllerProvider.overrideWith(_StubPlaybackController.new),
         ],
@@ -318,7 +421,8 @@ void main() {
           container: container,
           child: MaterialApp(
             themeAnimationDuration: Duration.zero,
-            theme: SoneaThemePalette.wada255.tokens.toThemeData(),
+            theme: LirveloThemePalette.wada255.tokens.toThemeData(),
+            builder: (_, child) => LirveloToast(child: child!),
             home: const SettingsTab(),
           ),
         ),
@@ -341,6 +445,11 @@ void main() {
       await tester.tap(startFinder);
       await tester.pump();
 
+      await tester.pumpAndSettle();
+      expect(fakeLyrics.started, isFalse);
+      await tester.tap(find.text('Allow'));
+      await tester.pumpAndSettle();
+      expect(rustConsent.granted, isTrue);
       expect(fakeLyrics.started, isTrue);
       expect(find.byKey(const Key('bulk_lyrics_cancel_btn')), findsOneWidget);
       expect(find.textContaining('24 / 180'), findsOneWidget);
@@ -361,6 +470,9 @@ void main() {
 
       expect(fakeLyrics.autoCacheCleared, isTrue);
       expect(find.textContaining('7'), findsAtLeastNWidgets(1));
+      unawaited(updateOnlineConsent(false));
+      await tester.pump();
+      expect(rustConsent.granted, isFalse);
     });
   });
 
@@ -397,7 +509,7 @@ void main() {
       // Full payload includes custom playlist cover path & theme colors.
       final full = WidgetSyncPayload.fromState(
         playback: s2,
-        theme: SoneaThemePalette.wada343.light,
+        theme: LirveloThemePalette.wada343.light,
         playlists: const [
           WidgetPlaylistShortcut(
             id: 3,
@@ -409,14 +521,22 @@ void main() {
       );
       final fullMap = full.toMethodChannelMap();
       expect(fullMap['isLight'], isTrue);
-      expect(fullMap['accentColor'], SoneaThemePalette.wada343.light.accentColor.toARGB32());
+      expect(
+        fullMap['accentColor'],
+        LirveloThemePalette.wada343.light.accentColor.toARGB32(),
+      );
       final pls = fullMap['playlists'] as List;
-      expect((pls.first as Map)['coverPath'], '/playlist_covers/playlist_3.jpg');
+      expect(
+        (pls.first as Map)['coverPath'],
+        '/playlist_covers/playlist_3.jpg',
+      );
     });
   });
 
   group('Albums Grid & Artists Visual List', () {
-    testWidgets('renders visual Album Grid and Artist cards without errors', (tester) async {
+    testWidgets('renders visual Album Grid and Artist cards without errors', (
+      tester,
+    ) async {
       SharedPreferences.setMockInitialValues({});
       final tracks = [
         _makeTrack(1, 'Song 1', artist: 'Miles', album: 'Kind of Blue'),
@@ -440,7 +560,7 @@ void main() {
           container: container,
           child: MaterialApp(
             themeAnimationDuration: Duration.zero,
-            theme: SoneaThemePalette.wada255.tokens.toThemeData(),
+            theme: LirveloThemePalette.wada255.tokens.toThemeData(),
             home: const Scaffold(body: LibraryTab()),
           ),
         ),

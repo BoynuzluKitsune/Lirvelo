@@ -1,4 +1,7 @@
+import 'package:lirvelo/core/app_version.dart';
+
 import 'dart:ui' as ui;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -23,13 +26,11 @@ class AppStrings {
   String get tabFiles => isTurkish ? 'Dosyalar' : 'Files';
 
   // Count formatters (Turkish uses singular noun after numbers; English singular/plural)
-  String trackCountLabel(int count) => isTurkish
-      ? '$count şarkı'
-      : '$count ${count == 1 ? 'track' : 'tracks'}';
+  String trackCountLabel(int count) =>
+      isTurkish ? '$count şarkı' : '$count ${count == 1 ? 'track' : 'tracks'}';
 
-  String albumCountLabel(int count) => isTurkish
-      ? '$count albüm'
-      : '$count ${count == 1 ? 'album' : 'albums'}';
+  String albumCountLabel(int count) =>
+      isTurkish ? '$count albüm' : '$count ${count == 1 ? 'album' : 'albums'}';
 
   String tracksIndexedLabel(int count) => isTurkish
       ? '$count şarkı indekslendi'
@@ -39,9 +40,8 @@ class AppStrings {
       ? '$count şarkı hazır'
       : '$count ${count == 1 ? 'track' : 'tracks'} ready';
 
-  String fileCountLabel(int count) => isTurkish
-      ? '$count dosya'
-      : '$count ${count == 1 ? 'file' : 'files'}';
+  String fileCountLabel(int count) =>
+      isTurkish ? '$count dosya' : '$count ${count == 1 ? 'file' : 'files'}';
 
   String foldersHiddenLabel(int count) => isTurkish
       ? '$count klasör gizli'
@@ -59,7 +59,8 @@ class AppStrings {
   String get noMusicFound => isTurkish
       ? 'Müzik bulunamadı. Cihazınızı tarayın.'
       : 'No music found. Scan your device.';
-  String get noAlbumsFound => isTurkish ? 'Albüm bulunamadı' : 'No albums found';
+  String get noAlbumsFound =>
+      isTurkish ? 'Albüm bulunamadı' : 'No albums found';
   String get noArtistsFound =>
       isTurkish ? 'Sanatçı bulunamadı' : 'No artists found';
   String scanProgress(int processed, int total, int unreadable) => isTurkish
@@ -76,8 +77,8 @@ class AppStrings {
 
   String scanSummary(int indexed, int skipped, int unreadable, int ms) =>
       isTurkish
-          ? 'Tarama: $indexed eklendi · $skipped atlandı · $unreadable okunamadı · ${ms}ms'
-          : 'Scan: $indexed indexed · $skipped skipped · $unreadable unreadable · ${ms}ms';
+      ? 'Tarama: $indexed eklendi · $skipped atlandı · $unreadable okunamadı · ${ms}ms'
+      : 'Scan: $indexed indexed · $skipped skipped · $unreadable unreadable · ${ms}ms';
 
   // Permissions
   String get permissionRequired => isTurkish
@@ -110,8 +111,7 @@ class AppStrings {
 
   // Modal Actions
   String get menuQueue => isTurkish ? 'Oynatma Sırası' : 'Current Queue';
-  String get menuSleepTimer =>
-      isTurkish ? 'Uyku Zamanlayıcısı' : 'Sleep Timer';
+  String get menuSleepTimer => isTurkish ? 'Uyku Zamanlayıcısı' : 'Sleep Timer';
   String get menuTrackInfo => isTurkish ? 'Şarkı Bilgisi' : 'Track Information';
   String get infoYear => isTurkish ? 'Yıl' : 'Year';
   String get infoDuration => isTurkish ? 'Süre' : 'Duration';
@@ -122,6 +122,71 @@ class AppStrings {
   String get infoReplayGain => 'ReplayGain';
   String get infoPath => isTurkish ? 'Dosya' : 'Path';
   String get close => isTurkish ? 'Kapat' : 'Close';
+  String get onlineConsentTitle =>
+      isTurkish ? 'Çevrimiçi erişim' : 'Online access';
+  String get onlineConsentDescription => isTurkish
+      ? 'Şarkı sözleri, kapak görselleri ve çalma listeleri için harici hizmetlere bağlanmaya izin ver.'
+      : 'Allow connections to external services for lyrics, cover art, and playlist imports.';
+  String get onlineConsentAllow => isTurkish ? 'İzin ver' : 'Allow';
+  String get sleepCustom => isTurkish ? 'Özel süre' : 'Custom duration';
+  String get sleepCustomHint => isTurkish ? '1–240 dakika' : '1–240 minutes';
+  String get sleepStart => isTurkish ? 'Başlat' : 'Start';
+  String get importPlaylist =>
+      isTurkish ? 'Çalma Listesi İçe Aktar' : 'Import Playlist';
+  String get playlistImportFromFile => isTurkish ? 'Dosyadan' : 'From file';
+  String get playlistImportFromUrl => isTurkish ? 'Bağlantıdan' : 'From URL';
+  String get playlistImportChooseFile =>
+      isTurkish ? 'Dosya seç' : 'Choose file';
+  String get playlistImportFormats => isTurkish
+      ? 'Çevrimdışı aktarım için Exportify CSV, M3U, M3U8, XSPF veya JSPF dosyası seçin.'
+      : 'Choose an Exportify CSV, M3U, M3U8, XSPF, or JSPF file to import offline.';
+  String get playlistImportFileTooLarge => isTurkish
+      ? 'En fazla 10 MB boyutunda bir çalma listesi dosyası seçin.'
+      : 'Choose a playlist file of 10 MB or less.';
+  String get playlistImportUrlHint => isTurkish
+      ? 'Spotify, YouTube veya YouTube Music çalma listesi bağlantısı kullanın. 100 parçadan uzun listeler için Exportify CSV önerilir.'
+      : 'Use a Spotify, YouTube, or YouTube Music playlist link. Exportify CSV is recommended for playlists over 100 tracks.';
+  String get playlistImportPreview =>
+      isTurkish ? 'Eşleşmeleri önizle' : 'Preview matches';
+  String get playlistImportClearName =>
+      isTurkish ? 'Liste adını temizle' : 'Clear playlist name';
+  String get playlistImportChangeSource =>
+      isTurkish ? 'Kaynağı değiştir' : 'Change source';
+  String get playlistImportSpotifyLimit => isTurkish
+      ? 'Spotify önizlemesi yaklaşık 100 parçayla sınırlı. Listenin tamamı için Exportify CSV dosyası kullanın.'
+      : 'Spotify’s preview is limited to about 100 tracks. Use an Exportify CSV file for the full playlist.';
+  String get playlistImportYouTubeConsentWall => isTurkish
+      ? 'YouTube, çalma listesini bir onay sayfasının arkasında tutuyor. Listeyi dosyadan içe aktarabilirsiniz.'
+      : 'YouTube requires consent on its website to view this playlist. You can import the playlist from a file.';
+  String get playlistImportConsentRequired => isTurkish
+      ? 'Bağlantıdan içe aktarmak için çevrimiçi erişime izin verin.'
+      : 'Allow online access to import from a URL.';
+  String get playlistImportEmpty => isTurkish
+      ? 'Çalma listesinde parça bulunamadı.'
+      : 'No tracks were found in the playlist.';
+  String playlistImportMatched(int count) =>
+      isTurkish ? 'Eşleşen ($count)' : 'Matched ($count)';
+  String playlistImportReview(int count) =>
+      isTurkish ? 'İncelenecek ($count)' : 'Needs review ($count)';
+  String playlistImportUnmatched(int count) =>
+      isTurkish ? 'Eşleşmeyen ($count)' : 'Unmatched ($count)';
+  String get playlistImportReviewHint => isTurkish
+      ? 'Eklemek istediğiniz önerilen eşleşmeleri işaretleyin.'
+      : 'Check the suggested matches you want to include.';
+  String playlistImportProposal(String match, int score) =>
+      isTurkish ? '→ $match · %$score' : '→ $match · $score%';
+  String get playlistImportShowUnmatched => isTurkish
+      ? 'Kitaplıkta bulunamayan parçalar'
+      : 'Tracks missing from your library';
+  String playlistImportSuccess(String name) =>
+      isTurkish ? '“$name” içe aktarıldı.' : 'Imported “$name”.';
+  String get playlistUrl =>
+      isTurkish ? 'Çalma listesi bağlantısı' : 'Playlist URL';
+  String get importPlaylistAction => isTurkish ? 'İçe aktar' : 'Import';
+  String get importPlaylistFailed => isTurkish
+      ? 'Çalma listesi aktarılamadı.'
+      : 'Could not import the playlist.';
+
   String get cancel => isTurkish ? 'İptal' : 'Cancel';
   String get done => isTurkish ? 'Bitti' : 'Done';
 
@@ -132,11 +197,7 @@ class AppStrings {
   String get noLyricsSaved =>
       isTurkish ? 'Şarkı sözü bulunamadı' : 'No lyrics saved';
   String get retry => isTurkish ? 'Tekrar Dene' : 'Retry';
-  String get alreadyLatin => isTurkish
-      ? 'Bu şarkı zaten Latin alfabesinde'
-      : 'Already in Latin script';
   String get searchLyrics => isTurkish ? 'Söz Ara' : 'Search Lyrics';
-  String get searchLyricsShort => isTurkish ? 'Söz Ara' : 'Search';
   String get retryLyrics => isTurkish ? 'Yeniden Dene' : 'Retry';
   String get pasteLyricsAction =>
       isTurkish ? 'Manuel Yapıştır' : 'Paste Manually';
@@ -146,15 +207,13 @@ class AppStrings {
   String get pasteLyricsHint => isTurkish
       ? 'Düz metin veya [00:12.50] zaman damgalı LRC sözleri yapıştırın...'
       : 'Paste plain text or timestamped [00:12.50] LRC lyrics...';
-  String get saveLyricsAction =>
-      isTurkish ? 'Sözleri Kaydet' : 'Save Lyrics';
+  String get saveLyricsAction => isTurkish ? 'Sözleri Kaydet' : 'Save Lyrics';
   String get pasteLyricsEmptyError => isTurkish
       ? 'Kaydetmeden önce şarkı sözü girin.'
       : 'Enter lyrics before saving.';
   String get searchLyricsTitle =>
       isTurkish ? 'Şarkı Sözü Ara ve Seç' : 'Search & Pick Lyrics';
-  String get searchLyricsQueryLabel =>
-      isTurkish ? 'Parça Adı' : 'Track Title';
+  String get searchLyricsQueryLabel => isTurkish ? 'Parça Adı' : 'Track Title';
   String get searchLyricsArtistLabel =>
       isTurkish ? 'Sanatçı (isteğe bağlı)' : 'Artist (optional)';
   String get searchLyricsButton => isTurkish ? 'Ara' : 'Search';
@@ -164,9 +223,8 @@ class AppStrings {
   String get searchLyricsEmpty => isTurkish
       ? 'Eşleşen söz bulunamadı. Parça veya sanatçı adını düzenleyip deneyin.'
       : 'No matching lyrics found. Try editing the title or artist.';
-  String get searchLyricsApplied => isTurkish
-      ? 'Sözler kaydedildi'
-      : 'Lyrics saved and applied';
+  String get searchLyricsApplied =>
+      isTurkish ? 'Sözler kaydedildi' : 'Lyrics saved and applied';
   String get searchLyricsFailed => isTurkish
       ? 'Arama başarısız oldu. İnternet bağlantınızı kontrol edin.'
       : 'Search failed. Check your internet connection.';
@@ -180,8 +238,7 @@ class AppStrings {
       : 'Instrumental track with no vocals.';
   String get searchLyricsAnyway =>
       isTurkish ? 'Yine de Söz Ara' : 'Search Anyway';
-  String get pasteLyricsShort =>
-      isTurkish ? 'Söz Yapıştır' : 'Paste Lyrics';
+  String get pasteLyricsShort => isTurkish ? 'Söz Yapıştır' : 'Paste Lyrics';
   String get markAsInstrumental =>
       isTurkish ? 'Enstrümantal Olarak İşaretle' : 'Mark as Instrumental';
   String get markedAsInstrumental => isTurkish
@@ -208,7 +265,8 @@ class AppStrings {
     if (normalized.contains('musixmatch')) return lyricsSourceMusixmatch;
     if (normalized.contains('lrclib')) return lyricsSourceLrclib;
     if (normalized.contains('genius')) return lyricsSourceGenius;
-    if (normalized.contains('lyrics_ovh') || normalized.contains('lyrics.ovh')) {
+    if (normalized.contains('lyrics_ovh') ||
+        normalized.contains('lyrics.ovh')) {
       return lyricsSourceLyricsOvh;
     }
     if (normalized.contains('embedded')) return lyricsSourceEmbedded;
@@ -226,7 +284,7 @@ class AppStrings {
           ? '$found / $total · $instrumental enstrümantal'
           : '$found / $total · $instrumental inst.';
     }
-    return '$found / $total';
+    return isTurkish ? '$found / $total şarkı sözü' : '$found / $total lyrics';
   }
 
   String lyricsBulkProgress(
@@ -263,6 +321,20 @@ class AppStrings {
         : 'Last run: $found found · $missing missing ($processed/$total)';
   }
 
+  String lyricsBulkDetails(
+    int failed,
+    int skipped,
+    bool cancelled,
+    bool error,
+  ) {
+    return [
+      if (failed > 0) isTurkish ? 'Başarısız: $failed' : 'Failed: $failed',
+      if (skipped > 0) isTurkish ? 'Atlanan: $skipped' : 'Skipped: $skipped',
+      if (cancelled) isTurkish ? 'İptal edildi' : 'Cancelled',
+      if (error) isTurkish ? 'İndirme durdu' : 'Download stopped',
+    ].join(' · ');
+  }
+
   String get lyricsBulkIdleHint => isTurkish
       ? 'Eksik sözler paralel indirilir; mevcut senkronize ve enstrümantal parçalar atlanır.'
       : 'Fetches missing lyrics in parallel; synced and instrumental tracks are skipped.';
@@ -271,78 +343,56 @@ class AppStrings {
   String get settingsTitle => isTurkish ? 'Ayarlar' : 'Settings';
   String get searchSettings =>
       isTurkish ? 'Ayarlarda ara...' : 'Search settings...';
-  String get languageSection => isTurkish ? 'Uygulama Dili' : 'App Language';
   String get languageTR => 'Türkçe';
   String get languageEN => 'English';
 
   String get themePacksSection =>
       isTurkish ? 'Sanzo Wada Renk Koleksiyonu' : 'Sanzo Wada Color Collection';
-  String get themeGalleryTitle =>
-      isTurkish ? 'Tema Galerisi' : 'Theme Gallery';
-  String get activeThemeLabel => isTurkish ? 'Aktif Tema' : 'Active Theme';
-  String get browseThemesHint => isTurkish
-      ? '10 Sanzo Wada paleti · Aydınlık & Karanlık'
-      : '10 Sanzo Wada palettes · Light & Dark';
+  String get themeGalleryTitle => isTurkish ? 'Tema Galerisi' : 'Theme Gallery';
   String get themeCollectionSubtitle => isTurkish
       ? 'Haishoku Soukan (1933–34) — 4 renkli stüdyo paletleri ve özel tipografi'
       : 'Haishoku Soukan (1933–34) — 4-color studio plates & bespoke typography';
-  String get lightPlateBadge => isTurkish ? 'Aydınlık' : 'Light';
-  String get darkPlateBadge => isTurkish ? 'Karanlık' : 'Dark';
-  String get customizationSection =>
-      isTurkish ? 'Özelleştirme' : 'Customization';
 
   String get densityTitle => isTurkish ? 'Liste Yoğunluğu' : 'List Density';
-  String get densityCompact => isTurkish ? 'Sıkışık (56px)' : 'Compact (56px)';
-  String get densityComfortable =>
-      isTurkish ? 'Rahat (72px)' : 'Comfortable (72px)';
-
-  String get cornersTitle => isTurkish ? 'Köşe Yuvarlaklığı' : 'Corner Radius';
-  String get cornersSharp => isTurkish ? 'Keskin (4px)' : 'Sharp (4px)';
-  String get cornersRounded =>
-      isTurkish ? 'Yuvarlatılmış (16px)' : 'Rounded (16px)';
-  String get cornersPill => isTurkish ? 'Hap (28px)' : 'Pill (28px)';
 
   String get seekbarTitle =>
       isTurkish ? 'İlerleme Çubuğu Stili' : 'Seekbar Style';
   String get seekbarWaveform => isTurkish ? 'Dalga Formu' : 'Waveform';
   String get seekbarThinLine => isTurkish ? 'İnce Çizgi' : 'Thin Line';
+  String get seekbarSquiggly => isTurkish ? 'Dalgalı' : 'Squiggly';
+  String get seekbarSegmented => isTurkish ? 'Parçalı' : 'Segmented';
+  String get nowPlayingSwipeUpTitle =>
+      isTurkish ? 'Yukarı kaydırma hareketi' : 'Swipe-up gesture';
+  String get nowPlayingSwipeUpQueue =>
+      isTurkish ? 'Sıradaki Şarkılar' : 'Up Next';
+  String get nowPlayingSwipeUpLyrics => isTurkish ? 'Sözler' : 'Lyrics';
+  String get onboardingSwipeUpAction => isTurkish
+      ? 'Oynatma ekranında yukarı kaydırma'
+      : 'Now Playing swipe-up action';
+  String get onboardingSwipeUpQueue => isTurkish ? 'Sıra' : 'Queue';
+  String get nowPlayingSwipeUpShortQueue => isTurkish ? 'Sıradaki' : 'Up Next';
+  String get nowPlayingSwipeUpShortLyrics => isTurkish ? 'Sözler' : 'Lyrics';
 
-  String get badgesTitle =>
-      isTurkish ? 'Format Rozetlerini Göster' : 'Show Format Badges';
   String get glowTitle =>
       isTurkish ? 'Dinamik Kapak Işığı' : 'Dynamic Cover Glow';
 
   // Offline Lyrics Section
-  String get offlineLyricsTitle =>
-      isTurkish ? 'Çevrimdışı Şarkı Sözleri' : 'Offline Lyrics';
-  String get downloadAll => isTurkish ? 'Tümünü İndir' : 'Download All';
-  String get pauseDownload => isTurkish ? 'Duraklat' : 'Pause';
-  String get wifiOnly =>
-      isTurkish ? 'Sadece Wi-Fi ile İndir' : 'Download over Wi-Fi Only';
   String get clearLyrics => isTurkish ? 'Sözleri Temizle' : 'Clear Lyrics';
-  String get clearConfirm => isTurkish
-      ? 'Tüm indirilen şarkı sözlerini silmek istediğinize emin misiniz?'
-      : 'Are you sure you want to clear all downloaded lyrics?';
   String lyricsCoverage(int synced, int plain, int notFound, int total) =>
       isTurkish
-          ? '$synced / $total senkronize · $plain düz metin · $notFound bulunamadı'
-          : '$synced / $total synced · $plain plain · $notFound not found';
+      ? '$synced / $total senkronize · $plain düz metin · $notFound bulunamadı'
+      : '$synced / $total synced · $plain plain · $notFound not found';
 
   // Smart Playlists & User Playlists
-  String get playlistsTitle =>
-      isTurkish ? 'Çalma Listeleri' : 'Playlists';
+  String get playlistsTitle => isTurkish ? 'Çalma Listeleri' : 'Playlists';
   String get yourPlaylists => isTurkish ? 'Listelerin' : 'Your Playlists';
   String get smartFavorites => isTurkish ? 'Favoriler' : 'Favorites';
   String get smartRecentlyPlayed =>
       isTurkish ? 'Son Çalınanlar' : 'Recently Played';
-  String get smartMostPlayed =>
-      isTurkish ? 'En Çok Dinlenenler' : 'Most Played';
+  String get smartMostPlayed => isTurkish ? 'Çok Dinlenenler' : 'Most Played';
   String get playAll => isTurkish ? 'Tümünü Oynat' : 'Play All';
   String get shuffleAll => isTurkish ? 'Karıştır' : 'Shuffle';
-  String get newShort => isTurkish ? 'Yeni' : 'New';
-  String get reorderAction => isTurkish ? 'Sırala' : 'Reorder';
-  String get newPlaylist =>
-      isTurkish ? 'Yeni Çalma Listesi' : 'New Playlist';
+  String get newPlaylist => isTurkish ? 'Yeni Çalma Listesi' : 'New Playlist';
   String get playlistName => isTurkish ? 'Liste Adı' : 'Playlist Name';
   String get create => isTurkish ? 'Oluştur' : 'Create';
   String get rename => isTurkish ? 'Yeniden Adlandır' : 'Rename';
@@ -356,10 +406,6 @@ class AppStrings {
       isTurkish ? 'Kapak Resmi Değiştir' : 'Change Cover Image';
   String get resetToAutoCollage =>
       isTurkish ? 'Otomatik 2x2 Kolaja Dön' : 'Reset to Auto 2x2 Collage';
-  String get coverBadge => isTurkish ? 'Kapak' : 'Cover';
-  String get tapArtworkCoverHint => isTurkish
-      ? 'Kapağa dokunarak özel görsel seçebilirsin'
-      : 'Tap artwork to set a custom cover';
   String get playlistCoverUpdated => isTurkish
       ? 'Çalma listesi kapağı güncellendi.'
       : 'Playlist cover updated.';
@@ -370,9 +416,6 @@ class AppStrings {
       isTurkish ? 'Çalma Listesine Ekle' : 'Add to Playlist';
   String get removeFromPlaylist =>
       isTurkish ? 'Listeden Çıkar' : 'Remove from Playlist';
-  String get importPlaylist => isTurkish
-      ? 'Liste İçe Aktar (.m3u, .pls, .xspf, .csv, .txt)'
-      : 'Import Playlist (.m3u, .pls, .xspf, .csv, .txt)';
   String get exportPlaylist =>
       isTurkish ? 'Listeyi Dışa Aktar (.m3u8)' : 'Export Playlist (.m3u8)';
   String get noUserPlaylists => isTurkish
@@ -383,24 +426,23 @@ class AppStrings {
   String get sleepTimerTitle =>
       isTurkish ? 'Uyku Zamanlayıcısı' : 'Sleep Timer';
   String get sleepEndOfTrack =>
-      isTurkish ? 'Şarkı bitiminde durdur' : 'At the end of current track';
+      isTurkish ? 'Şarkı bitiminde durdur' : 'End of Current Track';
   String sleepMinutes(int mins) => isTurkish ? '$mins dakika' : '$mins minutes';
+  String sleepTimerRemaining(int minutes, int seconds) => isTurkish
+      ? 'Kalan süre: $minutes dakika $seconds saniye'
+      : 'Time remaining: $minutes minutes $seconds seconds';
   String get cancelTimer =>
       isTurkish ? 'Zamanlayıcıyı İptal Et' : 'Cancel Timer';
 
   // Backup & Restore
-  String get backupSection =>
-      isTurkish ? 'Yedekleme ve Geri Yükleme' : 'Backup & Restore';
   String get exportBackup =>
       isTurkish ? 'Yedeği Dışa Aktar (JSON)' : 'Export Backup (JSON)';
   String get importBackup =>
       isTurkish ? 'Yedekten Geri Yükle (JSON)' : 'Import Backup (JSON)';
-  String get backupSuccess => isTurkish
-      ? 'Yedek oluşturuldu'
-      : 'Backup created';
-  String get restoreSuccess => isTurkish
-      ? 'Yedek geri yüklendi'
-      : 'Backup restored';
+  String get backupSuccess =>
+      isTurkish ? 'Yedek oluşturuldu' : 'Backup created';
+  String get restoreSuccess =>
+      isTurkish ? 'Yedek geri yüklendi' : 'Backup restored';
 
   // ReplayGain & Crossfade
   String get replayGainTitle => isTurkish
@@ -409,15 +451,11 @@ class AppStrings {
   String get replayGainSubtitle => isTurkish
       ? 'Parçalar arasındaki ses farkını dengeler'
       : 'Balances loudness across tracks';
-  String get replayGainMode =>
-      isTurkish ? 'Dengeleme Modu' : 'Normalization Mode';
   String get replayGainOff => isTurkish ? 'Kapalı' : 'Off';
   String get replayGainTrack => isTurkish ? 'Şarkı' : 'Track';
   String get replayGainAlbum => isTurkish ? 'Albüm' : 'Album';
   String get preAmpTitle =>
       isTurkish ? 'Ön Yükseltme (Pre-Amp)' : 'Pre-Amp Gain';
-  String get crossfadeTitle =>
-      isTurkish ? 'Geçiş Yumuşatma (Crossfade)' : 'Crossfade Duration';
   String get preventClippingTitle =>
       isTurkish ? 'Ses Kırpılmasını Önle' : 'Prevent Clipping';
   String get preventClippingSubtitle => isTurkish
@@ -431,10 +469,11 @@ class AppStrings {
       isTurkish ? 'Çevrimiçi Ara (MusicBrainz)' : 'Search Online (MusicBrainz)';
   String get applyMetadata =>
       isTurkish ? 'Etiketleri Uygula' : 'Apply Metadata';
-  String get noCandidates =>
-      isTurkish ? 'Çevrimiçi sonuç bulunamadı' : 'No online metadata found';
-  String get searching =>
-      isTurkish ? 'Müzik veritabanında aranıyor...' : 'Searching MusicBrainz...';
+  String get pickCoverFromGallery =>
+      isTurkish ? 'Galeriden Kapak Seç' : 'Pick Cover from Gallery';
+  String get searching => isTurkish
+      ? 'Müzik veritabanında aranıyor...'
+      : 'Searching MusicBrainz...';
   String get fieldTitle => isTurkish ? 'Şarkı Adı' : 'Title';
   String get fieldArtist => isTurkish ? 'Sanatçı' : 'Artist';
   String get fieldAlbum => isTurkish ? 'Albüm' : 'Album';
@@ -443,24 +482,15 @@ class AppStrings {
   String get metadataUpdated =>
       isTurkish ? 'Şarkı bilgileri güncellendi' : 'Track metadata updated';
   String get metadataLocalOnlyNotice => isTurkish
-      ? 'Değişiklikler yalnızca Sonea kütüphanesine kaydedilir; orijinal ses dosyası değiştirilmez.'
-      : "Changes are saved to Sonea's library only; the original audio file is not modified.";
+      ? 'Değişiklikler yalnızca Lirvelo kütüphanesine kaydedilir; orijinal ses dosyası değiştirilmez.'
+      : "Changes are saved to Lirvelo's library only; the original audio file is not modified.";
 
   // Files Tab & Folder Actions
   String folderTrackCount(int count) => trackCountLabel(count);
-  String get createPlaylistFromFolder => isTurkish
-      ? 'Klasörden Çalma Listesi Oluştur'
-      : 'Create Playlist from Folder';
-  String get addToExistingPlaylist => isTurkish
-      ? 'Var Olan Çalma Listesine Ekle'
-      : 'Add to Existing Playlist';
   String addedFolderToPlaylist(int count, String name) => isTurkish
       ? '$count şarkı "$name" listesine eklendi'
       : 'Added $count ${count == 1 ? 'track' : 'tracks'} to "$name"';
-  String get noPlaylistsYet =>
-      isTurkish ? 'Henüz çalma listesi yok' : 'No playlists yet';
-  String get backToFolders =>
-      isTurkish ? 'Klasörlere Dön' : 'Back to Folders';
+  String get backToFolders => isTurkish ? 'Klasörlere Dön' : 'Back to Folders';
   String get noFilesFound =>
       isTurkish ? 'Klasör bulunamadı' : 'No folders found';
 
@@ -469,9 +499,8 @@ class AppStrings {
       isTurkish ? 'Kısa Sesleri Gizle' : 'Hide Short Audio';
   String get minDurationOff => isTurkish ? 'Kapalı' : 'Off';
   String secShort(int s) => isTurkish ? '$s sn' : '${s}s';
-  String get excludedFoldersTitle => isTurkish
-      ? 'Gizlenen Klasörler'
-      : 'Excluded Folders';
+  String get excludedFoldersTitle =>
+      isTurkish ? 'Gizlenen Klasörler' : 'Excluded Folders';
   String get hideFolder => isTurkish ? 'Klasörü Gizle' : 'Hide Folder';
   String get folderHidden => isTurkish ? 'Klasör gizlendi' : 'Folder hidden';
   String get undo => isTurkish ? 'Geri Al' : 'Undo';
@@ -479,46 +508,31 @@ class AppStrings {
   String get playNext => isTurkish ? 'Sıradaki Olarak Çal' : 'Play Next';
   String get addToQueue => isTurkish ? 'Sıraya Ekle' : 'Add to Queue';
   String get addedToQueue => isTurkish ? 'Sıraya eklendi' : 'Added to queue';
-  String get playNextAdded => isTurkish
-      ? 'Sıradaki parça olarak ayarlandı'
-      : 'Playing next';
+  String get playNextAdded =>
+      isTurkish ? 'Sıradaki parça olarak ayarlandı' : 'Playing next';
   String selectedCount(int count) =>
       isTurkish ? '$count seçildi' : '$count selected';
   String get selectAll => isTurkish ? 'Tümünü Seç' : 'Select All';
   String get clearSelection => isTurkish ? 'Temizle' : 'Clear';
+  String removedTracksFromPlaylist(int count) => isTurkish
+      ? '$count şarkı çalma listesinden kaldırıldı'
+      : (count == 1
+            ? '1 track removed from playlist'
+            : '$count tracks removed from playlist');
+  String addedTracksToQueue(int count) => isTurkish
+      ? '$count şarkı sıraya eklendi'
+      : (count == 1
+            ? '1 track added to queue'
+            : '$count tracks added to queue');
 
   // Settings Sections
-  String get sectionAppearance =>
-      isTurkish ? 'GÖRÜNÜM VE TEMA' : 'APPEARANCE & THEMES';
-  String get sectionListInterface =>
-      isTurkish ? 'LİSTE VE ARAYÜZ' : 'LIST & INTERFACE';
-  String get sectionAudioPlayback =>
-      isTurkish ? 'SES VE OYNATMA' : 'AUDIO & PLAYBACK';
-  String get sectionLyrics => isTurkish ? 'ŞARKI SÖZLERİ' : 'LYRICS';
-  String get sectionLibraryScanning =>
-      isTurkish ? 'KÜTÜPHANE VE TARAMA' : 'LIBRARY & SCANNING';
-  String get sectionBackupRestore =>
-      isTurkish ? 'YEDEKLEME VE KURULUM' : 'BACKUP & SETUP';
 
   // Subtitles & Settings UI
-  String get startupScreenTitle =>
-      isTurkish ? 'Açılış Sekmesi' : 'Startup Tab';
   String get alphabetScrollerTitle =>
       isTurkish ? 'Alfabe Çubuğu' : 'Alphabet Bar';
   String get alphabetScrollerSubtitle => isTurkish
       ? 'Listelerin sağ kenarında hızlı A–Z geçişi'
       : 'Quick A–Z jump along track lists';
-  String get compactListSubtitle => isTurkish
-      ? 'Tek ekranda daha fazla parça göster'
-      : 'Fit more tracks per screen';
-  String get showBadgesSubtitle => isTurkish
-      ? 'Satırlarda FLAC, M4A ve OPUS etiketini göster'
-      : 'Show FLAC, M4A & OPUS badges on track rows';
-  String get showDurationTitle =>
-      isTurkish ? 'Süreyi Göster' : 'Show Track Duration';
-  String get showDurationSubtitle => isTurkish
-      ? 'Satırların sağında parça süresini (03:42) göster'
-      : 'Show duration (03:42) on track rows';
   String get dynamicGlowSubtitle => isTurkish
       ? 'Kapak görselinden yumuşak arka plan ışığı üret'
       : 'Create ambient glow from cover art';
@@ -527,20 +541,18 @@ class AppStrings {
       : 'Adjust frequency bands and sound presets';
   String get equalizerTitle =>
       isTurkish ? '5-Bant Ekolayzer' : '5-Band Equalizer';
-  String get timerOff => isTurkish ? 'Zamanlayıcı kapalı' : 'Timer off';
-  String get bulkLyricsSubtitle => isTurkish
-      ? 'Çevrimdışı dinleme için şarkı sözlerini indir'
-      : 'Download lyrics for offline playback';
-  String get bulkLyricsStarted => isTurkish
-      ? 'Sözler indiriliyor'
-      : 'Downloading lyrics';
-  String get lyricsCacheCleared =>
-      isTurkish ? 'Önbellek temizlendi' : 'Lyrics cache cleared';
+  String get disableBuiltInDspTitle =>
+      isTurkish ? 'Dahili ses işlemcisini kapat' : 'Disable built-in DSP';
+  String get disableBuiltInDspSubtitle => isTurkish
+      ? 'Wavelet veya Poweramp EQ gibi harici ekolayzer uygulamalarıyla uyumluluk için dahili EQ ve ses yükseltmeyi kapatır'
+      : 'Bypasses built-in EQ and loudness boost for external equalizer apps like Wavelet or Poweramp EQ';
+  String get eqResetFlat => isTurkish ? 'Düz sıfırla' : 'Reset flat';
+  String get eqDspBypassedBanner => isTurkish
+      ? 'Harici ekolayzer uyumluluğu için dahili ses işlemcisi kapalı.'
+      : 'Built-in DSP is disabled for external equalizer compatibility.';
+  String get eqReenableDsp => isTurkish ? 'Etkinleştir' : 'Re-enable';
   String get clearAutoLyricsTitle =>
       isTurkish ? 'Önbelleği Temizle' : 'Clear Lyrics Cache';
-  String get clearAutoLyricsSubtitle => isTurkish
-      ? 'Otomatik indirilen sözleri temizler; elle eklediklerin korunur'
-      : 'Clears auto-fetched lyrics while keeping manual edits';
   String get clearAutoLyricsDialogTitle => isTurkish
       ? 'Söz Önbelleği Temizlensin mi?'
       : 'Clear Auto-Fetched Lyrics Cache?';
@@ -558,13 +570,10 @@ class AppStrings {
         ? '$count parçanın söz önbelleği temizlendi.'
         : 'Cleared cache for $count ${count == 1 ? 'track' : 'tracks'}.';
   }
-  String get noFoldersExcluded =>
-      isTurkish ? 'Klasör gizlenmedi' : 'No folders excluded';
+
   String foldersExcludedCount(int count) => isTurkish
       ? '$count klasör gizlendi'
       : '$count ${count == 1 ? 'folder' : 'folders'} excluded';
-  String get libraryFiltersTitle =>
-      isTurkish ? 'Kütüphane Filtreleri' : 'Library Filters';
   String get addToFavorites =>
       isTurkish ? 'Favorilere Ekle' : 'Add to Favorites';
   String addedTracksToFavorites(int count) => isTurkish
@@ -659,7 +668,7 @@ class AppStrings {
   String get onboardingBack => isTurkish ? 'Geri' : 'Back';
   String get onboardingContinue => isTurkish ? 'Devam Et' : 'Continue';
   String get onboardingStartListening =>
-      isTurkish ? "Sonea'ya Başla" : 'Start Listening';
+      isTurkish ? "Lirvelo'ya Başla" : 'Start Listening';
   String get onboardingScanAndStart =>
       isTurkish ? 'Müziğimi Tara ve Başla' : 'Scan My Music & Start';
 
@@ -667,23 +676,20 @@ class AppStrings {
   String get onboardingTagline => isTurkish
       ? 'Sade, çevrimdışı odaklı ve stüdyo kalitesinde yerel müzik çalar.'
       : 'Calm, offline-first, studio-grade local music player.';
-  String get onboardingStep1Subtitle => isTurkish
-      ? 'Dilini, görünüm modunu ve Sanzo Wada paletini seç.'
-      : 'Pick your language, appearance mode, and Sanzo Wada palette.';
   String get onboardingPreviewTrack => 'Midnight Echoes';
-  String get onboardingPreviewArtist => 'Sonea Studio';
+  String get onboardingPreviewArtist => 'Lirvelo Studio';
 
   // Step 2: Music Permission & Smart Library Filter
-  String get onboardingStep2Title => isTurkish
-      ? 'Müzik İzni ve Akıllı Filtre'
-      : 'Music Access & Smart Filter';
+  String get onboardingStep2Title =>
+      isTurkish ? 'Müzik İzni ve Akıllı Filtre' : 'Music Access & Smart Filter';
   String get onboardingStep2Subtitle => isTurkish
       ? 'Yerel müziklerini taramak için izin ver; sesli notları ve zil seslerini gizle.'
       : 'Allow library access and filter out voice notes and ringtones.';
   String get onboardingPermissionGranted =>
       isTurkish ? 'Ses erişim izni verildi' : 'Audio access granted';
-  String get onboardingPermissionPrompt =>
-      isTurkish ? 'Ses dosyalarına erişim izni' : 'Local audio files permission';
+  String get onboardingPermissionPrompt => isTurkish
+      ? 'Ses dosyalarına erişim izni'
+      : 'Local audio files permission';
   String get onboardingGrantPermission =>
       isTurkish ? 'İzin Ver' : 'Grant Permission';
   String get onboardingPermissionBadgeGranted =>
@@ -695,9 +701,8 @@ class AppStrings {
       : 'Hides voice notes, ringtones, and notification clips.';
 
   // Step 3: Audio, Visuals & Synced Lyrics
-  String get onboardingStep3Title => isTurkish
-      ? 'Ses, Görünüm ve Şarkı Sözleri'
-      : 'Audio, Visuals & Lyrics';
+  String get onboardingStep3Title =>
+      isTurkish ? 'Ses, Görünüm ve Şarkı Sözleri' : 'Audio, Visuals & Lyrics';
   String get onboardingStep3Subtitle => isTurkish
       ? 'Oynatma deneyimini ve senkronize şarkı sözlerini ayarla.'
       : 'Fine-tune playback behavior and time-synced lyrics.';
@@ -724,12 +729,14 @@ class AppStrings {
   String get onboardingStep4Subtitle => isTurkish
       ? 'Kurulum özetin hazır. Tüm ayarları istediğin zaman değiştirebilirsin.'
       : 'Your setup summary is ready. Adjust any setting anytime.';
-  String get onboardingSummaryTheme => isTurkish ? 'Aktif Tema' : 'Active Theme';
+  String get onboardingSummaryTheme =>
+      isTurkish ? 'Aktif Tema' : 'Active Theme';
   String get onboardingSummaryFilter =>
       isTurkish ? 'Kısa Ses Filtresi' : 'Short-Audio Filter';
   String get onboardingSummarySeekbar =>
       isTurkish ? 'İlerleme Çubuğu' : 'Progress Bar';
-  String get onboardingSummaryAudio => isTurkish ? 'Ses Motoru' : 'Audio Engine';
+  String get onboardingSummaryAudio =>
+      isTurkish ? 'Ses Motoru' : 'Audio Engine';
   String get onboardingSummaryLyrics =>
       isTurkish ? 'Şarkı Sözleri ve Romaji' : 'Lyrics & Romaji';
   String get statusEnabled => isTurkish ? 'Açık' : 'On';
@@ -748,8 +755,6 @@ class AppStrings {
   }
 
   // Settings General / Setup Convenience Actions
-  String get sectionGeneralSetup =>
-      isTurkish ? 'Genel ve Kurulum' : 'General & Setup';
   String get rerunSetupWizardTitle =>
       isTurkish ? 'Kurulum Sihirbazını Aç' : 'Re-run Setup Wizard';
   String get rerunSetupWizardSubtitle => isTurkish
@@ -777,9 +782,8 @@ class AppStrings {
   String get newPlaylistInlineAction =>
       isTurkish ? '+ Yeni Çalma Listesi' : '+ New Playlist';
   String get alreadyInPlaylistBadge => isTurkish ? 'Listede' : 'Added';
-  String trackAlreadyInPlaylist(String name) => isTurkish
-      ? '"$name" listesinde zaten var'
-      : 'Already in "$name"';
+  String trackAlreadyInPlaylist(String name) =>
+      isTurkish ? '"$name" listesinde zaten var' : 'Already in "$name"';
   String addedSingleToPlaylist(String name) =>
       isTurkish ? '"$name" listesine eklendi' : 'Added to "$name"';
   String addedTracksToPlaylist(int count, String name) => isTurkish
@@ -791,6 +795,13 @@ class AppStrings {
 
   // Playlist Sorting
   String get sortLabel => isTurkish ? 'Sıralama' : 'Sort';
+  String get sortNameAsc => isTurkish ? 'Ad (A–Z)' : 'Name (A–Z)';
+  String get sortNameDesc => isTurkish ? 'Ad (Z–A)' : 'Name (Z–A)';
+  String get sortLibraryRecentlyAdded =>
+      isTurkish ? 'Son Eklenenler' : 'Recently Added';
+  String get sortLibraryYear => isTurkish ? 'Yıl (En Yeni)' : 'Year (Newest)';
+  String get sortTrackCount => isTurkish ? 'Parça Sayısı' : 'Track Count';
+  String get sortAlbumCount => isTurkish ? 'Albüm Sayısı' : 'Album Count';
   String get sortCustom => isTurkish ? 'Özel Sıralama' : 'Custom Order';
   String get sortTitleAsc => isTurkish ? 'Başlık (A–Z)' : 'Title (A–Z)';
   String get sortTitleDesc => isTurkish ? 'Başlık (Z–A)' : 'Title (Z–A)';
@@ -834,6 +845,37 @@ class AppStrings {
 
   // Settings & Dialogs (Zero Hardcoded UI Copy)
   String get eqPresetsLabel => isTurkish ? 'Önayarlar' : 'Presets';
+  String get eqPresetFlat => isTurkish ? 'Düz' : 'Flat';
+  String get eqPresetBassBoost => isTurkish ? 'Bas Güçlendirme' : 'Bass Boost';
+  String get eqPresetVocal => isTurkish ? 'Vokal' : 'Vocal';
+  String get eqPresetRock => 'Rock';
+  String get eqPresetElectronic => isTurkish ? 'Elektronik' : 'Electronic';
+  String get eqPresetCustom => isTurkish ? 'Özel' : 'Custom';
+  String eqPresetLabel(String presetId) {
+    switch (presetId) {
+      case 'flat':
+      case 'Flat':
+        return eqPresetFlat;
+      case 'bass_boost':
+      case 'Bass Boost':
+        return eqPresetBassBoost;
+      case 'vocal':
+      case 'Vocal':
+        return eqPresetVocal;
+      case 'rock':
+      case 'Rock':
+        return eqPresetRock;
+      case 'electronic':
+      case 'Electronic':
+        return eqPresetElectronic;
+      case 'custom':
+      case 'Custom':
+        return eqPresetCustom;
+      default:
+        return eqPresetCustom;
+    }
+  }
+
   String get coverCacheCleared =>
       isTurkish ? 'Kapak önbelleği temizlendi' : 'Cover cache cleared';
   String get noBackupFound =>
@@ -863,11 +905,8 @@ class AppStrings {
   String get formatBadgesSubtitle => isTurkish
       ? 'Listelerde FLAC, MP3 ve OPUS etiketlerini göster'
       : 'Show FLAC, MP3, and OPUS tags on track rows';
-  String get startupTabTitle =>
-      isTurkish ? 'Başlangıç Sekmesi' : 'Startup Tab';
+  String get startupTabTitle => isTurkish ? 'Başlangıç Sekmesi' : 'Startup Tab';
   String get languageLabel => isTurkish ? 'Dil' : 'Language';
-  String get sectionPlaybackAudioHeader =>
-      isTurkish ? 'Oynatma ve Ses' : 'Playback & Audio';
   String get pauseOnDisconnectTitle => isTurkish
       ? 'Kulaklık Çıkarılınca Duraklat'
       : 'Pause on Headphone Disconnect';
@@ -893,7 +932,6 @@ class AppStrings {
   String get scanLibraryTitle =>
       isTurkish ? 'Kütüphaneyi Tara' : 'Scan Library';
   String get quickScanButton => isTurkish ? 'Tara' : 'Scan';
-  String get sectionLyricsHeader => isTurkish ? 'Şarkı Sözleri' : 'Lyrics';
   String get lyricsFontSizeTitle => isTurkish ? 'Söz Boyutu' : 'Lyrics Size';
   String get lyricsAlignmentTitle => isTurkish ? 'Hizalama' : 'Alignment';
   String get alignLeft => isTurkish ? 'Sol' : 'Left';
@@ -902,8 +940,6 @@ class AppStrings {
       isTurkish ? 'Otomatik Kaydırma' : 'Auto-Scroll';
   String get downloadAllLyricsTitle =>
       isTurkish ? 'Tüm Sözleri İndir' : 'Download All Lyrics';
-  String get sectionStorageBackupHeader =>
-      isTurkish ? 'Depolama ve Yedekleme' : 'Storage & Backup';
   String get coverCacheDbTitle =>
       isTurkish ? 'Önbellek ve Veritabanı' : 'Cache & Database';
   String get calculatingLabel =>
@@ -912,10 +948,9 @@ class AppStrings {
     String coversSize,
     String filesCount,
     String dbSize,
-  ) =>
-      isTurkish
-          ? 'Kapaklar: $coversSize ($filesCount) · DB: $dbSize'
-          : 'Covers: $coversSize ($filesCount) · DB: $dbSize';
+  ) => isTurkish
+      ? 'Kapaklar: $coversSize ($filesCount) · DB: $dbSize'
+      : 'Covers: $coversSize ($filesCount) · DB: $dbSize';
   String get clearCoverCacheButton =>
       isTurkish ? 'Kapak Önbelleğini Temizle' : 'Clear Cover Cache';
   String get exportBackupSubtitle => isTurkish
@@ -932,17 +967,12 @@ class AppStrings {
   String hiddenDuplicatesCount(int count) => isTurkish
       ? '$count yinelenen kopya gizlendi'
       : '$count duplicate ${count == 1 ? 'copy' : 'copies'} hidden';
-  String get noDuplicatesFound => isTurkish
-      ? 'Yinelenen parça bulunamadı'
-      : 'No duplicate tracks found';
 
-  // Sprint 2: iOS-Style Categorized Settings Hub & Sub-Screens
   String get settingsCategoryAppearance =>
       isTurkish ? 'Görünüm ve Tema' : 'Appearance & Themes';
   String get settingsCategoryAudio =>
       isTurkish ? 'Ses ve Oynatma' : 'Audio & Playback';
-  String get settingsCategoryLyrics =>
-      isTurkish ? 'Şarkı Sözleri' : 'Lyrics';
+  String get settingsCategoryLyrics => isTurkish ? 'Şarkı Sözleri' : 'Lyrics';
   String get settingsCategoryLibrary =>
       isTurkish ? 'Kütüphane ve Tarama' : 'Library & Scanning';
   String get settingsCategoryBackup =>
@@ -951,10 +981,9 @@ class AppStrings {
   String get settingsBackupSummary => isTurkish
       ? 'JSON yedekleme, önbellek ve kurulum'
       : 'JSON backup, cache & setup';
-  String get settingsAboutSummary => 'Sonea v1.2.1 · GPL-3.0';
-  String get settingsNoMatches => isTurkish
-      ? 'Eşleşen ayar bulunamadı'
-      : 'No matching settings';
+  String get settingsAboutSummary => 'Lirvelo v$lirveloVersion · GPL-3.0';
+  String get settingsNoMatches =>
+      isTurkish ? 'Eşleşen ayar bulunamadı' : 'No matching settings';
   String get settingsSearchResultsHeader =>
       isTurkish ? 'Arama Sonuçları' : 'Search Results';
   String get settingsGroupDisplay => isTurkish ? 'Görünüm' : 'Display';
@@ -972,7 +1001,7 @@ class AppStrings {
   String get settingsGroupSetup =>
       isTurkish ? 'Kurulum ve Sıfırlama' : 'Setup & Reset';
   String get aboutVersion =>
-      isTurkish ? 'Sürüm 1.2.1' : 'Version 1.2.1';
+      isTurkish ? 'Sürüm $lirveloVersion' : 'Version $lirveloVersion';
   String get aboutDescription => isTurkish
       ? 'Çevrimdışı odaklı, sade ve stüdyo kalitesinde yerel müzik çalar.'
       : 'Minimalist, offline-first audiophile local music player.';
@@ -981,15 +1010,25 @@ class AppStrings {
   String get aboutOpenSourceBody => isTurkish
       ? 'Flutter ve Rust ile geliştirilmiş özgür ve açık kaynaklı yazılım. Sanzo Wada (1933–34) renk paletlerinden ilham alır.'
       : 'Free and open-source software built with Flutter & Rust, inspired by Sanzo Wada (1933–34) color plates.';
-  String get aboutSubtitle => isTurkish
-      ? 'Sürüm, lisans ve açık kaynak bilgileri'
-      : 'Version, license & open-source info';
 
   String get reduceMotionTitle =>
       isTurkish ? 'Düşük Güç Modu' : 'Reduce Motion';
   String get reduceMotionSubtitle => isTurkish
       ? 'Eski cihazlar ve pil ömrü için geçiş ve animasyonları azalt'
       : 'Disable cover glow, marquee, and heavy transitions to save battery';
+
+  String get animationSpeedTitle =>
+      isTurkish ? 'Animasyon hızı' : 'Animation speed';
+  String get animationSpeedFast => isTurkish ? 'Hızlı' : 'Fast';
+  String get animationSpeedRelaxed => isTurkish ? 'Akıcı' : 'Relaxed';
+
+  String get dynamicCoverThemeTitle =>
+      isTurkish ? 'Müziğe göre dinamik tema' : 'Dynamic theme from artwork';
+  String get onboardingDynamicCoverTheme =>
+      isTurkish ? 'Dinamik Kapak Teması' : 'Dynamic Cover Theme';
+  String get dynamicCoverThemeSubtitle => isTurkish
+      ? 'Uygulama ve widget renklerini çalan albüm kapağına göre uyumlu şekilde uyarlar'
+      : 'Harmoniously adapts app and widget colors to the currently playing album cover';
 
   String get moreMenuGroupLibrary =>
       isTurkish ? 'Kütüphane ve Sıra' : 'Library & Queue';
@@ -1001,37 +1040,31 @@ class AppStrings {
       isTurkish ? 'GitHub Deposu' : 'GitHub Repository';
   String get openLinkFailed =>
       isTurkish ? 'Bağlantı açılamadı' : 'Could not open link';
-  String lyricsRomajiCycleTooltip(String modeLabel) => isTurkish
-      ? 'Okunuş: $modeLabel'
-      : 'Transliteration: $modeLabel';
+  String lyricsRomajiCycleTooltip(String modeLabel) =>
+      isTurkish ? 'Okunuş: $modeLabel' : 'Transliteration: $modeLabel';
   String get onboardingSupportFootnote => isTurkish
-      ? 'Sonea ücretsiz ve reklamsızdır. İsterseniz Ayarlar › Hakkında\'dan destek olabilirsiniz.'
-      : 'Sonea is free and ad-free. You can optionally support development in Settings › About.';
+      ? 'Lirvelo tamamen ücretsiz ve reklamsız. Geliştirmeyi desteklemek istersen bir kahve ısmarlayabilirsin'
+      : 'Lirvelo is completely free and ad-free. If you\'d like to support development, you can buy me a coffee';
+  String get onboardingSupportButton => isTurkish ? 'Destek Ol' : 'Support';
   String get aboutSupportHeader =>
       isTurkish ? 'Geliştirmeye Destek Ol' : 'Support Development';
   String get aboutSupportSubtitle => isTurkish
-      ? 'Sonea tamamen ücretsiz ve açık kaynaktır. İsteğe bağlı destek için:'
-      : 'Sonea is free and open-source. Optional support:';
+      ? 'Lirvelo tamamen ücretsiz ve açık kaynaktır. İsteğe bağlı destek için:'
+      : 'Lirvelo is free and open-source. Optional support:';
   String get aboutGithubSponsors => 'GitHub Sponsors';
   String get aboutBuyMeACoffee => 'Buy Me a Coffee';
 
-  // Sprint 2: Editorial Playlists Overview & Detail
-  String get viewAsGrid =>
-      isTurkish ? 'Izgara görünümü' : 'Grid view';
-  String get viewAsList =>
-      isTurkish ? 'Liste görünümü' : 'List view';
+  String get viewAsGrid => isTurkish ? 'Izgara görünümü' : 'Grid view';
+  String get viewAsList => isTurkish ? 'Liste görünümü' : 'List view';
   String get renamePlaylistTitle =>
       isTurkish ? 'Çalma Listesini Yeniden Adlandır' : 'Rename Playlist';
-  String get playlistRenamed => isTurkish
-      ? 'Çalma listesi yeniden adlandırıldı'
-      : 'Playlist renamed';
+  String get playlistRenamed =>
+      isTurkish ? 'Çalma listesi yeniden adlandırıldı' : 'Playlist renamed';
   String playlistExported(String fileName) =>
       isTurkish ? 'Dışa aktarıldı: $fileName' : 'Exported: $fileName';
   String get emptyPlaylistHint => isTurkish
       ? 'Bu çalma listesinde henüz şarkı yok'
       : 'No tracks in this playlist yet';
-  String get smartShortcutsLabel =>
-      isTurkish ? 'Hızlı Erişim' : 'Quick Access';
   String get playShort => isTurkish ? 'Oynat' : 'Play';
 
   String get excludeFolderDialogTitle =>
@@ -1039,24 +1072,47 @@ class AppStrings {
   String get addAction => isTurkish ? 'Ekle' : 'Add';
   String errorMessageLabel(Object err) =>
       isTurkish ? 'Hata: $err' : 'Error: $err';
+
+  String get pureBlackTitle =>
+      isTurkish ? 'AMOLED Saf Siyah' : 'AMOLED Pure Black';
+  String get pureBlackSubtitle => isTurkish
+      ? 'OLED ekranlar için karanlık modda gerçek #000000 siyah arka plan kullan'
+      : 'Use true #000000 black backgrounds in dark mode for OLED screens';
+  String get infoChannels => isTurkish ? 'Kanallar' : 'Channels';
+  String get infoFileSize => isTurkish ? 'Dosya Boyutu' : 'File Size';
+  String get infoReplayGainAlbum =>
+      isTurkish ? 'ReplayGain (Albüm)' : 'ReplayGain (Album)';
+  String get infoReplayGainPeak =>
+      isTurkish ? 'ReplayGain Tepe' : 'ReplayGain Peak';
+  String get copyPathTooltip => isTurkish ? 'Yolu kopyala' : 'Copy path';
+  String get pathCopied =>
+      isTurkish ? 'Dosya yolu kopyalandı' : 'File path copied';
+
+  String get replayGainActiveTrackLabel =>
+      isTurkish ? 'Etkin Parça Kazancı' : 'Active Track Gain';
+  String get replayGainTagLabel => isTurkish ? 'Etiket' : 'Tag';
+  String get replayGainNoTag => isTurkish ? 'Etiket yok' : 'No tag';
+  String get replayGainEffectiveLabel => isTurkish ? 'Uygulanan' : 'Effective';
 }
 
-final appLanguageProvider =
-    NotifierProvider<AppLanguageNotifier, AppLanguage>(AppLanguageNotifier.new);
+final appLanguageProvider = NotifierProvider<AppLanguageNotifier, AppLanguage>(
+  AppLanguageNotifier.new,
+);
 
 class AppLanguageNotifier extends Notifier<AppLanguage> {
   static const _kLangKey = 'app_language_code';
 
   /// Detects initial language from device locale (`tr` -> Turkish, otherwise English).
   static AppLanguage detectSystemLanguage() {
-    final code = ui.PlatformDispatcher.instance.locale.languageCode.toLowerCase();
+    final code = ui.PlatformDispatcher.instance.locale.languageCode
+        .toLowerCase();
     return code == 'tr' ? AppLanguage.tr : AppLanguage.en;
   }
 
   @override
   AppLanguage build() {
     _loadLang();
-    return detectSystemLanguage();
+    return AppLanguage.en;
   }
 
   Future<void> _loadLang() async {

@@ -1,11 +1,12 @@
+import 'package:lirvelo/ui/components/motion_routes.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:sonea/l10n/app_strings.dart';
-import 'package:sonea/settings/app_settings_controller.dart';
-import 'package:sonea/theme/sonea_theme_tokens.dart';
-import 'package:sonea/theme/theme_controller.dart';
-import 'package:sonea/ui/settings/settings_widgets.dart';
-import 'package:sonea/ui/settings/theme_gallery_screen.dart';
+import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/settings/app_settings_controller.dart';
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/theme/theme_controller.dart';
+import 'package:lirvelo/ui/settings/settings_widgets.dart';
+import 'package:lirvelo/ui/settings/theme_gallery_screen.dart';
 
 class AppearanceSettingsScreen extends ConsumerWidget {
   const AppearanceSettingsScreen({super.key});
@@ -13,13 +14,11 @@ class AppearanceSettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final strings = ref.watch(stringsProvider);
-    final tokens = SoneaThemeTokens.of(context);
+    final tokens = LirveloThemeTokens.of(context);
     final themeController = ref.read(themeControllerProvider.notifier);
     final appSettings = ref.watch(appSettingsProvider);
     final settingsCtrl = ref.read(appSettingsProvider.notifier);
-    final currentLang = ref.watch(appLanguageProvider);
-    final langNotifier = ref.read(appLanguageProvider.notifier);
-    final activePalette = SoneaThemePalette.findById(tokens.packId);
+    final activePalette = LirveloThemePalette.findById(tokens.packId);
 
     return SettingsSubScreenScaffold(
       title: strings.settingsCategoryAppearance,
@@ -30,10 +29,10 @@ class AppearanceSettingsScreen extends ConsumerWidget {
         // Active Sanzo Wada Theme Entry Card -> ThemeGalleryScreen
         InkWell(
           key: const Key('settings_open_theme_gallery_card'),
-          borderRadius: BorderRadius.circular(tokens.radiusMd),
+          borderRadius: BorderRadius.circular(tokens.cardRadius),
           onTap: () {
             Navigator.of(context).push(
-              MaterialPageRoute<void>(
+              MotionMaterialPageRoute<void>(
                 builder: (_) => const ThemeGalleryScreen(),
               ),
             );
@@ -42,7 +41,7 @@ class AppearanceSettingsScreen extends ConsumerWidget {
             padding: const EdgeInsets.all(13),
             decoration: BoxDecoration(
               color: tokens.surfaceColor,
-              borderRadius: BorderRadius.circular(tokens.radiusMd),
+              borderRadius: BorderRadius.circular(tokens.cardRadius),
               border: Border.all(
                 color: tokens.borderColor.withValues(alpha: 0.78),
                 width: 0.75,
@@ -51,9 +50,7 @@ class AppearanceSettingsScreen extends ConsumerWidget {
             child: Row(
               children: [
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(
-                    tokens.radiusSm.clamp(3.0, 10.0),
-                  ),
+                  borderRadius: BorderRadius.circular(tokens.radiusSm),
                   child: Container(
                     width: 56,
                     height: 44,
@@ -85,9 +82,13 @@ class AppearanceSettingsScreen extends ConsumerWidget {
                             ),
                             decoration: BoxDecoration(
                               color: tokens.elevatedSurfaceColor,
-                              borderRadius: BorderRadius.circular(4),
+                              borderRadius: BorderRadius.circular(
+                                tokens.radiusSm,
+                              ),
                               border: Border.all(
-                                color: tokens.borderColor.withValues(alpha: 0.7),
+                                color: tokens.borderColor.withValues(
+                                  alpha: 0.7,
+                                ),
                               ),
                             ),
                             child: Text(
@@ -157,8 +158,29 @@ class AppearanceSettingsScreen extends ConsumerWidget {
               options: [
                 (ProgressBarStyle.thinLine, strings.seekbarLineShort),
                 (ProgressBarStyle.waveform, strings.seekbarWaveform),
+                (ProgressBarStyle.squiggly, strings.seekbarSquiggly),
+                (ProgressBarStyle.segmented, strings.seekbarSegmented),
               ],
               onChanged: themeController.setProgressBarStyle,
+            ),
+            const SettingsDivider(),
+            SwitchListTile(
+              key: const Key('settings_pure_black_switch'),
+              title: Text(
+                strings.pureBlackTitle,
+                style: TextStyle(
+                  color: tokens.textColor,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              subtitle: Text(
+                strings.pureBlackSubtitle,
+                style: TextStyle(color: tokens.subtextColor, fontSize: 12),
+              ),
+              value: tokens.isPureBlack,
+              activeThumbColor: tokens.accentColor,
+              onChanged: themeController.setPureBlack,
             ),
             const SettingsDivider(),
             SettingsSegmentedTile<NowPlayingBgEffect>(
@@ -177,6 +199,20 @@ class AppearanceSettingsScreen extends ConsumerWidget {
               },
             ),
             const SettingsDivider(),
+            SettingsSegmentedTile<NowPlayingSwipeUpAction>(
+              key: const Key('settings_swipe_up_action_tile'),
+              title: strings.nowPlayingSwipeUpTitle,
+              value: appSettings.nowPlayingSwipeUpAction,
+              options: [
+                (NowPlayingSwipeUpAction.queue, strings.nowPlayingSwipeUpQueue),
+                (
+                  NowPlayingSwipeUpAction.lyrics,
+                  strings.nowPlayingSwipeUpLyrics,
+                ),
+              ],
+              onChanged: settingsCtrl.setNowPlayingSwipeUpAction,
+            ),
+            const SettingsDivider(),
             SwitchListTile(
               key: const Key('settings_alphabet_scroller_switch'),
               title: Text(
@@ -189,10 +225,7 @@ class AppearanceSettingsScreen extends ConsumerWidget {
               ),
               subtitle: Text(
                 strings.alphabetScrollerFastSubtitle,
-                style: TextStyle(
-                  color: tokens.subtextColor,
-                  fontSize: 12,
-                ),
+                style: TextStyle(color: tokens.subtextColor, fontSize: 12),
               ),
               value: tokens.showAlphabetScroller,
               activeThumbColor: tokens.accentColor,
@@ -210,14 +243,24 @@ class AppearanceSettingsScreen extends ConsumerWidget {
               ),
               subtitle: Text(
                 strings.formatBadgesSubtitle,
-                style: TextStyle(
-                  color: tokens.subtextColor,
-                  fontSize: 12,
-                ),
+                style: TextStyle(color: tokens.subtextColor, fontSize: 12),
               ),
               value: tokens.showFormatBadges,
               activeThumbColor: tokens.accentColor,
               onChanged: themeController.setShowFormatBadges,
+            ),
+            const SettingsDivider(),
+            SettingsSegmentedTile<AnimationSpeed>(
+              key: const Key('settings_animation_speed_tile'),
+              title: strings.animationSpeedTitle,
+              value: tokens.animationSpeed,
+              options: [
+                (AnimationSpeed.fast, strings.animationSpeedFast),
+                (AnimationSpeed.normal, strings.densityOptionNormal),
+                (AnimationSpeed.relaxed, strings.animationSpeedRelaxed),
+                (AnimationSpeed.off, strings.modeOff),
+              ],
+              onChanged: themeController.setAnimationSpeed,
             ),
             const SettingsDivider(),
             SwitchListTile(
@@ -232,10 +275,7 @@ class AppearanceSettingsScreen extends ConsumerWidget {
               ),
               subtitle: Text(
                 strings.reduceMotionSubtitle,
-                style: TextStyle(
-                  color: tokens.subtextColor,
-                  fontSize: 12,
-                ),
+                style: TextStyle(color: tokens.subtextColor, fontSize: 12),
               ),
               value: tokens.reduceMotion,
               activeThumbColor: tokens.accentColor,
@@ -273,20 +313,20 @@ class AppearanceSettingsScreen extends ConsumerWidget {
               onChanged: settingsCtrl.setTextScale,
             ),
             const SettingsDivider(),
-            SettingsSegmentedTile<SoneaCornerStyle>(
+            SettingsSegmentedTile<LirveloCornerStyle>(
               title: strings.cornerStyleTitle,
               value: tokens.cornerStyle,
               options: [
-                (SoneaCornerStyle.sharp, strings.cornerStyleSharp),
-                (SoneaCornerStyle.soft, strings.cornerStyleSoft),
-                (SoneaCornerStyle.rounded, strings.cornerStyleRounded),
+                (LirveloCornerStyle.sharp, strings.cornerStyleSharp),
+                (LirveloCornerStyle.soft, strings.cornerStyleSoft),
+                (LirveloCornerStyle.rounded, strings.cornerStyleRounded),
               ],
               onChanged: (v) {
                 themeController.setCornerStyle(v);
                 settingsCtrl.setCoverCornerStyle(switch (v) {
-                  SoneaCornerStyle.sharp => CoverCornerStyle.sharp,
-                  SoneaCornerStyle.soft => CoverCornerStyle.soft,
-                  SoneaCornerStyle.rounded => CoverCornerStyle.rounded,
+                  LirveloCornerStyle.sharp => CoverCornerStyle.sharp,
+                  LirveloCornerStyle.soft => CoverCornerStyle.soft,
+                  LirveloCornerStyle.rounded => CoverCornerStyle.rounded,
                 });
               },
             ),
@@ -294,21 +334,8 @@ class AppearanceSettingsScreen extends ConsumerWidget {
             SettingsSegmentedTile<int>(
               title: strings.startupTabTitle,
               value: tokens.startupTab == 0 ? 0 : 1,
-              options: [
-                (0, strings.tabLibrary),
-                (1, strings.tabPlaylists),
-              ],
+              options: [(0, strings.tabLibrary), (1, strings.tabPlaylists)],
               onChanged: themeController.setStartupTab,
-            ),
-            const SettingsDivider(),
-            SettingsSegmentedTile<AppLanguage>(
-              title: strings.languageLabel,
-              value: currentLang,
-              options: [
-                (AppLanguage.tr, strings.languageTR),
-                (AppLanguage.en, strings.languageEN),
-              ],
-              onChanged: langNotifier.setLanguage,
             ),
           ],
         ),

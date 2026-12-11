@@ -1,29 +1,38 @@
+import 'package:lirvelo/ui/components/motion_switcher.dart';
+import 'package:lirvelo/ui/components/motion_routes.dart';
+import 'package:lirvelo/ui/components/motion_bottom_sheet.dart';
+import 'package:lirvelo/ui/components/lirvelo_toast.dart';
+
 import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:sonea/core/app_logger.dart';
-import 'package:sonea/core/app_paths.dart';
-import 'package:sonea/l10n/app_strings.dart';
-import 'package:sonea/library/playlist_cover_service.dart';
-import 'package:sonea/library/playlist_sort_mode.dart';
-import 'package:sonea/playback/playback_controller.dart';
-import 'package:sonea/src/rust/api/library.dart' as rust_lib;
-import 'package:sonea/src/rust/api/playlists.dart' as rust_pl;
-import 'package:sonea/theme/sonea_theme_tokens.dart';
-import 'package:sonea/ui/components/add_to_playlist_sheet.dart';
-import 'package:sonea/ui/components/artwork_thumbnail.dart';
-import 'package:sonea/ui/components/playlist_artwork_collage.dart';
-import 'package:sonea/ui/components/sonea_logo_mark.dart';
-import 'package:sonea/ui/navigation/navigation_back_controller.dart';
+import 'package:lirvelo/core/app_logger.dart';
+import 'package:lirvelo/core/app_paths.dart';
+import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/library/playlist_cover_service.dart';
+import 'package:lirvelo/library/playlist_sort_mode.dart';
+import 'package:lirvelo/playback/playback_controller.dart';
+import 'package:lirvelo/src/rust/api/library.dart' as rust_lib;
+import 'package:lirvelo/src/rust/api/playlists.dart' as rust_pl;
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/ui/components/add_to_playlist_sheet.dart';
+import 'package:lirvelo/ui/components/artwork_thumbnail.dart';
+import 'package:lirvelo/ui/components/multi_select_action_bar.dart';
+import 'package:lirvelo/ui/components/playlist_artwork_collage.dart';
+import 'package:lirvelo/ui/components/lirvelo_logo_mark.dart';
+import 'package:lirvelo/ui/components/track_selection_badge.dart';
+import 'package:lirvelo/ui/navigation/navigation_back_controller.dart';
+import 'package:lirvelo/ui/playlists/playlist_import_sheet.dart';
 
 final playlistsRefreshProvider =
     NotifierProvider<PlaylistsRefreshNotifier, int>(
-  PlaylistsRefreshNotifier.new,
-);
+      PlaylistsRefreshNotifier.new,
+    );
 
 class PlaylistsRefreshNotifier extends Notifier<int> {
   @override
@@ -73,6 +82,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
   static const String _kPlaylistsGridKey = 'playlists_view_grid';
 
   String? _dbPath;
+  bool _importingPlaylist = false;
   SharedPreferences? _prefs;
   List<rust_pl.Playlist> _userPlaylists = [];
   Map<int, PlaylistSummaryInfo> _summaries = {};
@@ -90,6 +100,112 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
   int _reorderInFlightCount = 0;
   int _detailLoadNonce = 0;
   String? _error;
+  final Set<int> _selectedTrackIds = {};
+
+  Future<void> _importPlaylist(AppStrings strings) async {
+    if (_importingPlaylist) return;
+    setState(() => _importingPlaylist = true);
+    try {
+      final db = await _ensureDbPath();
+      if (!mounted) return;
+      await showPlaylistImportSheet(
+        context,
+        strings: strings,
+        dbPath: db,
+        onImported: () => ref.read(playlistsRefreshProvider.notifier).bump(),
+      );
+    } catch (error, stack) {
+      appLog('PlaylistsTab', 'Could not open playlist importer', error, stack);
+      if (mounted) {
+        LirveloToast.show(
+          ToastMessage(content: Text(strings.importPlaylistFailed)),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _importingPlaylist = false);
+    }
+  }
+
+  void _clearSelection() {
+    if (_selectedTrackIds.isNotEmpty) {
+      setState(() => _selectedTrackIds.clear());
+    }
+    ref
+        .read(navigationBackProvider.notifier)
+        .setPlaylistMultiSelectActive(false);
+  }
+
+  Future<void> _addSelectedTracksToFavorites(
+    List<rust_lib.Track> selectedTracks,
+    AppStrings strings,
+  ) async {
+    if (selectedTracks.isEmpty) return;
+    try {
+      final db = await _ensureDbPath();
+      final added = await rust_lib.addTracksToFavorites(
+        dbPath: db,
+        trackIds: Int64List.fromList(
+          selectedTracks.map((t) => t.id.toInt()).toList(growable: false),
+        ),
+      );
+      ref.read(playlistsRefreshProvider.notifier).bump();
+      if (mounted) {
+        LirveloToast.show(
+          ToastMessage(content: Text(strings.addedTracksToFavorites(added))),
+        );
+      }
+    } catch (e, st) {
+      appLog('PlaylistsTab', '_addSelectedTracksToFavorites failed', e, st);
+    }
+  }
+
+  Future<void> _removeSelectedTracksFromActivePlaylist(
+    List<rust_lib.Track> selectedTracks,
+    AppStrings strings,
+  ) async {
+    final plId = _activeUserPlaylistId;
+    if (plId == null || selectedTracks.isEmpty || _isRemovingTrack) return;
+    setState(() => _isRemovingTrack = true);
+    final ids = selectedTracks.map((t) => t.id.toInt()).toList(growable: false);
+    final idSet = ids.toSet();
+    try {
+      final db = await _ensureDbPath();
+      final removed = await rust_pl.removeTracksFromPlaylist(
+        dbPath: db,
+        playlistId: plId,
+        trackIds: Int64List.fromList(ids),
+      );
+      if (!mounted) return;
+      setState(() {
+        _customOrderedTracks = _customOrderedTracks
+            .where((t) => !idSet.contains(t.id.toInt()))
+            .toList(growable: false);
+        _selectedTrackIds.clear();
+      });
+      ref
+          .read(navigationBackProvider.notifier)
+          .setPlaylistMultiSelectActive(false);
+      ref.read(playlistsRefreshProvider.notifier).bump();
+      LirveloToast.show(
+        ToastMessage(content: Text(strings.removedTracksFromPlaylist(removed))),
+      );
+      await _loadUserPlaylists(refreshActiveDetail: true);
+    } catch (e, st) {
+      appLog(
+        'PlaylistsTab',
+        '_removeSelectedTracksFromActivePlaylist failed',
+        e,
+        st,
+      );
+      if (mounted) {
+        LirveloToast.show(
+          ToastMessage(content: Text(strings.errorMessageLabel(e))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isRemovingTrack = false);
+    }
+  }
 
   @override
   void initState() {
@@ -186,10 +302,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
             }
             return MapEntry(
               pl.id.toInt(),
-              PlaylistSummaryInfo(
-                coverPaths: covers,
-                totalDurationMs: totalMs,
-              ),
+              PlaylistSummaryInfo(coverPaths: covers, totalDurationMs: totalMs),
             );
           } catch (e) {
             appLog('PlaylistsTab', 'summary load failed for #${pl.id}', e);
@@ -305,8 +418,10 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     ref.read(navigationBackProvider.notifier).setPlaylistDetailOpen(true);
     try {
       final db = await _ensureDbPath();
-      final tracks =
-          await rust_pl.getPlaylistTracks(dbPath: db, playlistId: pl.id);
+      final tracks = await rust_pl.getPlaylistTracks(
+        dbPath: db,
+        playlistId: pl.id,
+      );
       if (mounted && nonce == _detailLoadNonce) {
         setState(() {
           _customOrderedTracks = tracks;
@@ -334,13 +449,13 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     }
   }
 
-  void _showSortModeSheet(AppStrings strings, SoneaThemeTokens tokens) {
+  void _showSortModeSheet(AppStrings strings, LirveloThemeTokens tokens) {
     final allowCustom = _activeUserPlaylistId != null;
     final modes = PlaylistSortMode.values
         .where((m) => allowCustom || m != PlaylistSortMode.custom)
         .toList(growable: false);
 
-    showModalBottomSheet<void>(
+    showMotionBottomSheet<void>(
       context: context,
       builder: (sheetCtx) {
         return SafeArea(
@@ -420,8 +535,9 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     _reorderInFlightCount++;
     try {
       final db = await _ensureDbPath();
-      final orderedIds =
-          updated.map((t) => t.id.toInt()).toList(growable: false);
+      final orderedIds = updated
+          .map((t) => t.id.toInt())
+          .toList(growable: false);
       await rust_pl.reorderPlaylistTracks(
         dbPath: db,
         playlistId: plId,
@@ -432,8 +548,8 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
       appLog('PlaylistsTab', 'reorderPlaylistTracks failed', e, st);
       if (mounted) {
         setState(() => _customOrderedTracks = previous);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
+        LirveloToast.show(
+          ToastMessage(
             content: Text(ref.read(stringsProvider).errorMessageLabel(e)),
           ),
         );
@@ -465,8 +581,8 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     } catch (e, st) {
       appLog('PlaylistsTab', 'removePlaylistTrackById failed', e, st);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
+        LirveloToast.show(
+          ToastMessage(
             content: Text(ref.read(stringsProvider).errorMessageLabel(e)),
           ),
         );
@@ -488,113 +604,21 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
       );
       ref.read(playlistsRefreshProvider.notifier).bump();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(strings.addedTracksToFavorites(added))),
+        LirveloToast.show(
+          ToastMessage(content: Text(strings.addedTracksToFavorites(added))),
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(strings.errorMessageLabel(e))),
+        LirveloToast.show(
+          ToastMessage(content: Text(strings.errorMessageLabel(e))),
         );
       }
     }
   }
 
-  void _showTrackActionsSheet(
-    rust_lib.Track track,
-    AppStrings strings,
-    SoneaThemeTokens tokens,
-  ) {
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (sheetCtx) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ListTile(
-                  leading: Icon(
-                    Icons.playlist_play_rounded,
-                    color: tokens.textColor,
-                  ),
-                  title: Text(strings.playNext),
-                  onTap: () {
-                    Navigator.pop(sheetCtx);
-                    ref
-                        .read(playbackControllerProvider.notifier)
-                        .playNext(track);
-                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                      SnackBar(content: Text(strings.playNextAdded)),
-                    );
-                  },
-                ),
-                ListTile(
-                  leading: Icon(Icons.queue_rounded, color: tokens.textColor),
-                  title: Text(strings.addToQueue),
-                  onTap: () {
-                    Navigator.pop(sheetCtx);
-                    ref
-                        .read(playbackControllerProvider.notifier)
-                        .addToQueue(track);
-                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                      SnackBar(content: Text(strings.addedToQueue)),
-                    );
-                  },
-                ),
-                ListTile(
-                  leading: Icon(
-                    Icons.playlist_add_rounded,
-                    color: tokens.accentColor,
-                  ),
-                  title: Text(strings.addToPlaylist),
-                  onTap: () {
-                    Navigator.pop(sheetCtx);
-                    if (mounted) {
-                      unawaited(
-                        showAddToPlaylistSheet(context, tracks: [track]),
-                      );
-                    }
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(
-                    Icons.favorite_border_rounded,
-                    color: Colors.redAccent,
-                  ),
-                  title: Text(strings.addToFavorites),
-                  onTap: () {
-                    Navigator.pop(sheetCtx);
-                    unawaited(_addSingleToFavorites(track, strings));
-                  },
-                ),
-                if (_activeUserPlaylistId != null)
-                  ListTile(
-                    leading: const Icon(
-                      Icons.remove_circle_outline_rounded,
-                      color: Colors.redAccent,
-                    ),
-                    title: Text(strings.removeFromPlaylist),
-                    onTap: () {
-                      Navigator.pop(sheetCtx);
-                      unawaited(_removeTrackFromActivePlaylist(track));
-                    },
-                  ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Future<void> _renamePlaylist(
-    rust_pl.Playlist pl,
-    AppStrings strings,
-  ) async {
-    final newName = await showDialog<String>(
+  Future<void> _renamePlaylist(rust_pl.Playlist pl, AppStrings strings) async {
+    final newName = await showMotionDialog<String>(
       context: context,
       builder: (_) => _PlaylistNameDialog(
         title: strings.renamePlaylistTitle,
@@ -622,24 +646,19 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
       ref.read(playlistsRefreshProvider.notifier).bump();
       await _loadUserPlaylists(refreshActiveDetail: true);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(strings.playlistRenamed)),
-        );
+        LirveloToast.show(ToastMessage(content: Text(strings.playlistRenamed)));
       }
     } catch (e, st) {
       appLog('PlaylistsTab', 'renamePlaylist failed', e, st);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(strings.errorMessageLabel(e))),
+        LirveloToast.show(
+          ToastMessage(content: Text(strings.errorMessageLabel(e))),
         );
       }
     }
   }
 
-  Future<void> _exportPlaylist(
-    rust_pl.Playlist pl,
-    AppStrings strings,
-  ) async {
+  Future<void> _exportPlaylist(rust_pl.Playlist pl, AppStrings strings) async {
     try {
       final db = await _ensureDbPath();
       final dir = await AppPaths.backupsDir();
@@ -657,15 +676,15 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
         outputPath: outputPath,
       );
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(strings.playlistExported(fileName))),
+        LirveloToast.show(
+          ToastMessage(content: Text(strings.playlistExported(fileName))),
         );
       }
     } catch (e, st) {
       appLog('PlaylistsTab', 'exportPlaylistToM3U8 failed', e, st);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(strings.errorMessageLabel(e))),
+        LirveloToast.show(
+          ToastMessage(content: Text(strings.errorMessageLabel(e))),
         );
       }
     }
@@ -675,7 +694,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     rust_pl.Playlist pl,
     AppStrings strings,
   ) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showMotionDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(strings.deletePlaylistTitle),
@@ -704,15 +723,15 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     } catch (e, st) {
       appLog('PlaylistsTab', 'deletePlaylist failed', e, st);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(strings.errorMessageLabel(e))),
+        LirveloToast.show(
+          ToastMessage(content: Text(strings.errorMessageLabel(e))),
         );
       }
     }
   }
 
   Future<void> _showNewPlaylistDialog(AppStrings strings) async {
-    final name = await showDialog<String>(
+    final name = await showMotionDialog<String>(
       context: context,
       builder: (_) => _PlaylistNameDialog(
         title: strings.newPlaylist,
@@ -729,8 +748,8 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     } catch (e, st) {
       appLog('PlaylistsTab', 'createPlaylist failed', e, st);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(strings.errorMessageLabel(e))),
+        LirveloToast.show(
+          ToastMessage(content: Text(strings.errorMessageLabel(e))),
         );
       }
     }
@@ -743,10 +762,14 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
       _activeTitle = '';
       _activeUserPlaylistId = null;
       _customOrderedTracks = [];
+      _selectedTrackIds.clear();
       _activeSortMode = PlaylistSortMode.custom;
       _isLoadingTracks = false;
       _error = null;
     });
+    ref
+        .read(navigationBackProvider.notifier)
+        .setPlaylistMultiSelectActive(false);
     ref.read(navigationBackProvider.notifier).setPlaylistDetailOpen(false);
   }
 
@@ -757,15 +780,15 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
           .pickAndSetCover(playlistId);
       if (saved != null && mounted) {
         ref.read(playlistsRefreshProvider.notifier).bump();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(strings.playlistCoverUpdated)),
+        LirveloToast.show(
+          ToastMessage(content: Text(strings.playlistCoverUpdated)),
         );
       }
     } catch (e, st) {
       appLog('PlaylistsTab', '_changePlaylistCover failed', e, st);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(strings.errorMessageLabel(e))),
+        LirveloToast.show(
+          ToastMessage(content: Text(strings.errorMessageLabel(e))),
         );
       }
     }
@@ -778,8 +801,8 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
           .clearCustomCover(playlistId);
       if (mounted) {
         ref.read(playlistsRefreshProvider.notifier).bump();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(strings.playlistCoverReset)),
+        LirveloToast.show(
+          ToastMessage(content: Text(strings.playlistCoverReset)),
         );
       }
     } catch (e, st) {
@@ -790,10 +813,10 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
   void _showCoverOptionsSheet(int playlistId, AppStrings strings) {
     final hasCustom =
         ref.read(playlistCoversProvider).coverPathFor(playlistId) != null;
-    showModalBottomSheet<void>(
+    showMotionBottomSheet<void>(
       context: context,
       builder: (sheetContext) {
-        final sheetTokens = SoneaThemeTokens.of(sheetContext);
+        final sheetTokens = LirveloThemeTokens.of(sheetContext);
         return SafeArea(
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 10),
@@ -955,34 +978,30 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     ref.listen(playlistsRefreshProvider, (_, _) {
       unawaited(_loadUserPlaylists(refreshActiveDetail: true));
     });
-    ref.listen(
-      navigationBackProvider.select((s) => s.backActionNonce),
-      (_, _) {
-        final action = ref.read(navigationBackProvider).lastBackAction;
-        if (action == 'close_playlist_detail' && mounted) {
-          _closePlaylistDetail();
-        }
-      },
-    );
+    ref.listen(navigationBackProvider.select((s) => s.backActionNonce), (_, _) {
+      final action = ref.read(navigationBackProvider).lastBackAction;
+      if (action == 'close_playlist_multiselect' && mounted) {
+        _clearSelection();
+      } else if (action == 'close_playlist_detail' && mounted) {
+        _closePlaylistDetail();
+      }
+    });
 
     final strings = ref.watch(stringsProvider);
-    final tokens = SoneaThemeTokens.of(context);
+    final tokens = LirveloThemeTokens.of(context);
     final playlistCovers = ref.watch(playlistCoversProvider);
     final currentTrackId = ref.watch(
-      playbackControllerProvider
-          .select((s) => s.value?.currentTrack?.id.toInt()),
+      playbackControllerProvider.select(
+        (s) => s.value?.currentTrack?.id.toInt(),
+      ),
     );
 
     return Scaffold(
       backgroundColor: tokens.backgroundColor,
       body: SafeArea(
         bottom: false,
-        child: AnimatedSwitcher(
-          duration: tokens.reduceMotion
-              ? Duration.zero
-              : const Duration(milliseconds: 220),
-          switchInCurve: Curves.easeOutCubic,
-          switchOutCurve: Curves.easeInCubic,
+        child: MotionSwitcher(
+          duration: LirveloMotionSpec.of(context).controlFade,
           child: _activeTitle.isEmpty
               ? KeyedSubtree(
                   key: const ValueKey('playlists_overview'),
@@ -1004,7 +1023,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
 
   Widget _buildOverviewBody(
     AppStrings strings,
-    SoneaThemeTokens tokens,
+    LirveloThemeTokens tokens,
     PlaylistCoversState playlistCovers,
   ) {
     return CustomScrollView(
@@ -1046,14 +1065,23 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                       ),
                       onPressed: _toggleViewMode,
                     ),
+                    IconButton(
+                      tooltip: strings.importPlaylist,
+                      color: tokens.accentColor,
+                      icon: const Icon(Icons.download_rounded),
+                      onPressed: _importingPlaylist
+                          ? null
+                          : () => _importPlaylist(strings),
+                    ),
                     const SizedBox(width: 2),
                     IconButton(
                       key: const Key('playlists_new_btn'),
                       visualDensity: VisualDensity.compact,
                       tooltip: strings.newPlaylist,
                       style: IconButton.styleFrom(
-                        backgroundColor:
-                            tokens.accentColor.withValues(alpha: 0.14),
+                        backgroundColor: tokens.accentColor.withValues(
+                          alpha: 0.14,
+                        ),
                         foregroundColor: tokens.accentColor,
                       ),
                       icon: const Icon(Icons.add_rounded, size: 22),
@@ -1102,13 +1130,15 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                             width: 48,
                             height: 48,
                             decoration: BoxDecoration(
-                              color: Colors.redAccent.withValues(alpha: 0.14),
+                              color: tokens.secondaryAccentColor.withValues(
+                                alpha: 0.14,
+                              ),
                               borderRadius: BorderRadius.circular(12),
                             ),
                             alignment: Alignment.center,
-                            child: const Icon(
+                            child: Icon(
                               Icons.favorite_rounded,
-                              color: Colors.redAccent,
+                              color: tokens.secondaryAccentColor,
                               size: 23,
                             ),
                           ),
@@ -1158,8 +1188,9 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                               visualDensity: VisualDensity.compact,
                               tooltip: strings.playAll,
                               style: IconButton.styleFrom(
-                                backgroundColor:
-                                    tokens.accentColor.withValues(alpha: 0.14),
+                                backgroundColor: tokens.accentColor.withValues(
+                                  alpha: 0.14,
+                                ),
                                 foregroundColor: tokens.accentColor,
                               ),
                               icon: const Icon(
@@ -1271,7 +1302,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                         ),
                       ),
                       alignment: Alignment.center,
-                      child: SoneaLogoMark(
+                      child: LirveloLogoMark(
                         size: 40,
                         upperColor: tokens.textColor.withValues(alpha: 0.75),
                         lowerColor: tokens.accentColor,
@@ -1308,11 +1339,8 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
             sliver: SliverLayoutBuilder(
               builder: (context, constraints) {
                 const spacing = 14.0;
-                final tileWidth =
-                    ((constraints.crossAxisExtent - spacing) / 2).clamp(
-                  100.0,
-                  400.0,
-                );
+                final tileWidth = ((constraints.crossAxisExtent - spacing) / 2)
+                    .clamp(100.0, 400.0);
                 return SliverGrid(
                   key: const Key('playlists_grid_view'),
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -1364,7 +1392,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     required String title,
     required IconData icon,
     required Color color,
-    required SoneaThemeTokens tokens,
+    required LirveloThemeTokens tokens,
     required VoidCallback onTap,
   }) {
     return Expanded(
@@ -1381,7 +1409,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
         child: InkWell(
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
             child: Row(
               children: [
                 Container(
@@ -1394,7 +1422,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                   alignment: Alignment.center,
                   child: Icon(icon, color: color, size: 17),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 Expanded(
                   child: Text(
                     title,
@@ -1419,7 +1447,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     required rust_pl.Playlist pl,
     required double tileWidth,
     required AppStrings strings,
-    required SoneaThemeTokens tokens,
+    required LirveloThemeTokens tokens,
     required PlaylistCoversState playlistCovers,
   }) {
     final plId = pl.id.toInt();
@@ -1524,7 +1552,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
   Widget _buildPlaylistListTile({
     required rust_pl.Playlist pl,
     required AppStrings strings,
-    required SoneaThemeTokens tokens,
+    required LirveloThemeTokens tokens,
     required PlaylistCoversState playlistCovers,
   }) {
     final plId = pl.id.toInt();
@@ -1612,7 +1640,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
 
   Widget _buildDetailBody(
     AppStrings strings,
-    SoneaThemeTokens tokens,
+    LirveloThemeTokens tokens,
     PlaylistCoversState playlistCovers,
     int? currentTrackId,
   ) {
@@ -1620,7 +1648,8 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
       _customOrderedTracks,
       _activeSortMode,
     );
-    final canDragReorder = _activeUserPlaylistId != null &&
+    final canDragReorder =
+        _activeUserPlaylistId != null &&
         _activeSortMode == PlaylistSortMode.custom &&
         displayedTracks.length > 1;
 
@@ -1633,13 +1662,82 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
       activeTotalMs += t.durationMs?.toInt() ?? 0;
     }
 
-    final headerAndToolbar = _buildEditorialDetailHero(
-      displayedTracks: displayedTracks,
-      activeCovers: activeCovers,
-      activeTotalMs: activeTotalMs,
-      strings: strings,
-      tokens: tokens,
-      playlistCovers: playlistCovers,
+    final isMultiSelecting = _selectedTrackIds.isNotEmpty;
+    final headerAndToolbar = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (isMultiSelecting)
+          MultiSelectActionBar(
+            selectedCount: _selectedTrackIds.length,
+            totalCount: displayedTracks.length,
+            onClear: _clearSelection,
+            onToggleSelectAll: () {
+              setState(() {
+                if (_selectedTrackIds.length >= displayedTracks.length) {
+                  _selectedTrackIds.clear();
+                } else {
+                  _selectedTrackIds.addAll(
+                    displayedTracks.map((t) => t.id.toInt()),
+                  );
+                }
+              });
+              ref
+                  .read(navigationBackProvider.notifier)
+                  .setPlaylistMultiSelectActive(_selectedTrackIds.isNotEmpty);
+            },
+            onAddToFavorites: () {
+              final selected = displayedTracks
+                  .where((t) => _selectedTrackIds.contains(t.id.toInt()))
+                  .toList();
+              unawaited(_addSelectedTracksToFavorites(selected, strings));
+              _clearSelection();
+            },
+            onAddToQueue: () {
+              final selected = displayedTracks
+                  .where((t) => _selectedTrackIds.contains(t.id.toInt()))
+                  .toList();
+              unawaited(
+                ref
+                    .read(playbackControllerProvider.notifier)
+                    .addAllToQueue(selected),
+              );
+              LirveloToast.show(
+                ToastMessage(
+                  content: Text(strings.addedTracksToQueue(selected.length)),
+                ),
+              );
+              _clearSelection();
+            },
+            onAddToPlaylist: () {
+              final selected = displayedTracks
+                  .where((t) => _selectedTrackIds.contains(t.id.toInt()))
+                  .toList();
+              _clearSelection();
+              unawaited(showAddToPlaylistSheet(context, tracks: selected));
+            },
+            onRemoveFromPlaylist: _activeUserPlaylistId != null
+                ? () {
+                    final selected = displayedTracks
+                        .where((t) => _selectedTrackIds.contains(t.id.toInt()))
+                        .toList();
+                    unawaited(
+                      _removeSelectedTracksFromActivePlaylist(
+                        selected,
+                        strings,
+                      ),
+                    );
+                  }
+                : null,
+          ),
+        _buildEditorialDetailHero(
+          displayedTracks: displayedTracks,
+          activeCovers: activeCovers,
+          activeTotalMs: activeTotalMs,
+          strings: strings,
+          tokens: tokens,
+          playlistCovers: playlistCovers,
+        ),
+      ],
     );
 
     if (_isLoadingTracks) {
@@ -1737,12 +1835,11 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     required List<String> activeCovers,
     required int activeTotalMs,
     required AppStrings strings,
-    required SoneaThemeTokens tokens,
+    required LirveloThemeTokens tokens,
     required PlaylistCoversState playlistCovers,
   }) {
     final plId = _activeUserPlaylistId;
-    final customCover =
-        plId != null ? playlistCovers.coverPathFor(plId) : null;
+    final customCover = plId != null ? playlistCovers.coverPathFor(plId) : null;
     final coverRev = plId != null ? playlistCovers.revisionFor(plId) : 0;
     final activePl = _resolveActiveUserPlaylist(displayedTracks.length);
 
@@ -1762,8 +1859,9 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
               colors: [
-                tokens.accentColor
-                    .withValues(alpha: tokens.isLight ? 0.14 : 0.22),
+                tokens.accentColor.withValues(
+                  alpha: tokens.isLight ? 0.14 : 0.22,
+                ),
                 tokens.backgroundColor,
               ],
             ),
@@ -1812,8 +1910,9 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                     borderRadius: BorderRadius.circular(18),
                     boxShadow: [
                       BoxShadow(
-                        color: Colors.black
-                            .withValues(alpha: tokens.isLight ? 0.12 : 0.35),
+                        color: Colors.black.withValues(
+                          alpha: tokens.isLight ? 0.12 : 0.35,
+                        ),
                         blurRadius: 24,
                         offset: const Offset(0, 10),
                       ),
@@ -1866,8 +1965,9 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                           backgroundColor: tokens.accentColor,
                           foregroundColor: tokens.onAccentColor,
                           shape: RoundedRectangleBorder(
-                            borderRadius:
-                                BorderRadius.circular(tokens.radiusPill),
+                            borderRadius: BorderRadius.circular(
+                              tokens.radiusPill,
+                            ),
                           ),
                         ),
                         onPressed: displayedTracks.isEmpty
@@ -1898,12 +1998,14 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                       child: FilledButton.tonalIcon(
                         key: const Key('playlist_detail_shuffle_btn'),
                         style: FilledButton.styleFrom(
-                          backgroundColor:
-                              tokens.accentColor.withValues(alpha: 0.14),
+                          backgroundColor: tokens.accentColor.withValues(
+                            alpha: 0.14,
+                          ),
                           foregroundColor: tokens.accentColor,
                           shape: RoundedRectangleBorder(
-                            borderRadius:
-                                BorderRadius.circular(tokens.radiusPill),
+                            borderRadius: BorderRadius.circular(
+                              tokens.radiusPill,
+                            ),
                           ),
                         ),
                         onPressed: displayedTracks.isEmpty
@@ -2008,25 +2110,49 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     required List<rust_lib.Track> displayedTracks,
     required bool isCurrent,
     required bool showDragHandle,
-    required SoneaThemeTokens tokens,
+    required LirveloThemeTokens tokens,
     required AppStrings strings,
   }) {
     final dur = _formatTrackDuration(track.durationMs?.toInt());
+    final trackId = track.id.toInt();
+    final isMultiSelecting = _selectedTrackIds.isNotEmpty;
+    final isSelected = _selectedTrackIds.contains(trackId);
     return RepaintBoundary(
       key: key,
       child: InkWell(
         onTap: () {
-          ref
-              .read(playbackControllerProvider.notifier)
-              .playTrackList(displayedTracks, index);
+          if (isMultiSelecting) {
+            setState(() {
+              if (isSelected) {
+                _selectedTrackIds.remove(trackId);
+              } else {
+                _selectedTrackIds.add(trackId);
+              }
+            });
+            ref
+                .read(navigationBackProvider.notifier)
+                .setPlaylistMultiSelectActive(_selectedTrackIds.isNotEmpty);
+          } else {
+            ref
+                .read(playbackControllerProvider.notifier)
+                .playTrackList(displayedTracks, index);
+          }
         },
         onLongPress: () {
           HapticFeedback.selectionClick();
-          _showTrackActionsSheet(track, strings, tokens);
+          setState(() {
+            _selectedTrackIds.add(trackId);
+          });
+          ref
+              .read(navigationBackProvider.notifier)
+              .setPlaylistMultiSelectActive(true);
         },
         child: Container(
           margin: const EdgeInsets.symmetric(horizontal: 16),
           decoration: BoxDecoration(
+            color: isSelected
+                ? tokens.accentColor.withValues(alpha: 0.16)
+                : Colors.transparent,
             border: Border(
               bottom: BorderSide(
                 color: tokens.borderColor.withValues(alpha: 0.35),
@@ -2037,6 +2163,8 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Row(
             children: [
+              if (isMultiSelecting)
+                TrackSelectionBadge(isSelected: isSelected, tokens: tokens),
               ArtworkThumbnail(
                 coverPath: track.coverPath,
                 size: 46,
@@ -2056,10 +2184,13 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: isCurrent ? tokens.accentColor : tokens.textColor,
+                        color: isCurrent
+                            ? tokens.accentColor
+                            : tokens.textColor,
                         fontSize: 14,
-                        fontWeight:
-                            isCurrent ? FontWeight.w700 : FontWeight.w500,
+                        fontWeight: isCurrent
+                            ? FontWeight.w700
+                            : FontWeight.w500,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -2105,15 +2236,15 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                       ref
                           .read(playbackControllerProvider.notifier)
                           .playNext(track);
-                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                        SnackBar(content: Text(strings.playNextAdded)),
+                      LirveloToast.show(
+                        ToastMessage(content: Text(strings.playNextAdded)),
                       );
                     } else if (action == 'add_queue') {
                       ref
                           .read(playbackControllerProvider.notifier)
                           .addToQueue(track);
-                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                        SnackBar(content: Text(strings.addedToQueue)),
+                      LirveloToast.show(
+                        ToastMessage(content: Text(strings.addedToQueue)),
                       );
                     } else if (action == 'add_to_playlist') {
                       unawaited(
@@ -2160,10 +2291,10 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                       value: 'add_favorites',
                       child: Row(
                         children: [
-                          const Icon(
+                          Icon(
                             Icons.favorite_rounded,
                             size: 18,
-                            color: Colors.redAccent,
+                            color: tokens.secondaryAccentColor,
                           ),
                           const SizedBox(width: 8),
                           Text(strings.addToFavorites),
@@ -2188,7 +2319,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                   ],
                 ),
               ),
-              if (showDragHandle)
+              if (showDragHandle && !isMultiSelecting)
                 ReorderableDragStartListener(
                   index: index,
                   child: Padding(
@@ -2256,7 +2387,7 @@ class _PlaylistNameDialogState extends State<_PlaylistNameDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = SoneaThemeTokens.of(context);
+    final tokens = LirveloThemeTokens.of(context);
     return AlertDialog(
       backgroundColor: tokens.surfaceColor,
       shape: RoundedRectangleBorder(

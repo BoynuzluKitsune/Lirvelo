@@ -1,11 +1,21 @@
+import 'package:lirvelo/ui/components/online_consent_dialog.dart';
+import 'package:lirvelo/ui/components/lirvelo_toast.dart';
+
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:sonea/core/app_logger.dart';
-import 'package:sonea/core/app_paths.dart';
-import 'package:sonea/l10n/app_strings.dart';
-import 'package:sonea/src/rust/api/library.dart' as rust_lib;
-import 'package:sonea/src/rust/api/metadata.dart' as rust_meta;
-import 'package:sonea/theme/sonea_theme_tokens.dart';
+import 'package:path/path.dart' as p;
+import 'package:lirvelo/core/app_logger.dart';
+import 'package:lirvelo/core/app_paths.dart';
+import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/src/rust/api/library.dart' as rust_lib;
+import 'package:lirvelo/src/rust/api/metadata.dart' as rust_meta;
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/ui/components/artwork_thumbnail.dart';
+
+const _metadataLibraryChannel = MethodChannel('com.lirvelo.app/library');
 
 class MetadataEditorDialog extends ConsumerStatefulWidget {
   const MetadataEditorDialog({
@@ -18,7 +28,8 @@ class MetadataEditorDialog extends ConsumerStatefulWidget {
   final ValueChanged<rust_lib.Track>? onTrackUpdated;
 
   @override
-  ConsumerState<MetadataEditorDialog> createState() => _MetadataEditorDialogState();
+  ConsumerState<MetadataEditorDialog> createState() =>
+      _MetadataEditorDialogState();
 }
 
 class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
@@ -29,6 +40,8 @@ class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
   bool _isSearching = false;
   List<rust_meta.MetadataCandidate> _candidates = [];
   rust_meta.MetadataCandidate? _selectedCandidate;
+  String? _pickedLocalCoverPath;
+  int _coverRevision = 0;
 
   @override
   void initState() {
@@ -47,6 +60,10 @@ class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
   }
 
   Future<void> _searchMusicBrainz() async {
+    if (!await requestOnlineConsent(context, ref.read(stringsProvider)) ||
+        !mounted) {
+      return;
+    }
     setState(() {
       _isSearching = true;
       _candidates = [];
@@ -54,7 +71,9 @@ class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
 
     try {
       final title = _titleController.text.trim();
-      final artist = _artistController.text.trim().isEmpty ? null : _artistController.text.trim();
+      final artist = _artistController.text.trim().isEmpty
+          ? null
+          : _artistController.text.trim();
 
       final results = await rust_meta.searchTrackMetadata(
         title: title,
@@ -77,15 +96,47 @@ class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
   void _selectCandidate(rust_meta.MetadataCandidate candidate) {
     setState(() {
       _selectedCandidate = candidate;
+      _pickedLocalCoverPath = null;
       _titleController.text = candidate.title;
       _artistController.text = candidate.artist;
       _albumController.text = candidate.album ?? _albumController.text;
     });
   }
 
+  Future<void> _pickCoverFromGallery() async {
+    try {
+      final dir = await AppPaths.trackCoversDir();
+      final ts = DateTime.now().millisecondsSinceEpoch;
+      final targetPath = p.join(dir, 'track_${widget.track.id}_$ts.jpg');
+      final savedPath = await _metadataLibraryChannel.invokeMethod<String>(
+        'pickTrackCoverImage',
+        {'outputPath': targetPath},
+      );
+      if (savedPath == null || savedPath.trim().isEmpty || !mounted) return;
+      try {
+        await FileImage(File(savedPath)).evict();
+      } catch (_) {}
+      if (!mounted) return;
+      setState(() {
+        _pickedLocalCoverPath = savedPath;
+        _coverRevision++;
+      });
+    } catch (e, st) {
+      appLog('MetadataEditorDialog', '_pickCoverFromGallery failed: $e\n$st');
+      if (mounted) {
+        LirveloToast.show(
+          ToastMessage(
+            content: Text(ref.read(stringsProvider).errorMessageLabel(e)),
+          ),
+        );
+      }
+    }
+  }
+
   Future<void> _applyMetadata() async {
     final dbPath = await AppPaths.databasePath();
     final coversDir = await AppPaths.coversDir();
+    final coverToApply = _pickedLocalCoverPath ?? _selectedCandidate?.coverUrl;
 
     try {
       final updatedTrack = await rust_meta.applyTrackMetadata(
@@ -94,11 +145,18 @@ class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
         trackId: widget.track.id,
         title: _titleController.text.trim(),
         artist: _artistController.text.trim(),
-        album: _albumController.text.trim().isEmpty ? null : _albumController.text.trim(),
+        album: _albumController.text.trim().isEmpty
+            ? null
+            : _albumController.text.trim(),
         year: _selectedCandidate?.year ?? widget.track.year,
-        coverUrl: _selectedCandidate?.coverUrl,
+        coverUrl: coverToApply,
       );
 
+      if (_pickedLocalCoverPath != null) {
+        try {
+          await FileImage(File(_pickedLocalCoverPath!)).evict();
+        } catch (_) {}
+      }
       widget.onTrackUpdated?.call(updatedTrack);
       if (mounted) {
         Navigator.pop(context, updatedTrack);
@@ -106,11 +164,9 @@ class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
     } catch (e, st) {
       appLog('MetadataEditorDialog', 'applyTrackMetadata failed: $e\n$st');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              ref.read(stringsProvider).errorMessageLabel(e),
-            ),
+        LirveloToast.show(
+          ToastMessage(
+            content: Text(ref.read(stringsProvider).errorMessageLabel(e)),
           ),
         );
       }
@@ -120,7 +176,7 @@ class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(stringsProvider);
-    final tokens = SoneaThemeTokens.of(context);
+    final tokens = LirveloThemeTokens.of(context);
 
     return AlertDialog(
       backgroundColor: tokens.surfaceColor,
@@ -135,6 +191,37 @@ class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Row(
+                children: [
+                  ArtworkThumbnail(
+                    key: const Key('metadata_cover_preview'),
+                    coverPath: _pickedLocalCoverPath ?? widget.track.coverPath,
+                    size: 56,
+                    tokens: tokens,
+                    radius: tokens.radiusSm,
+                    cacheRevision: _coverRevision,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const Key('metadata_pick_gallery_cover_btn'),
+                      onPressed: _pickCoverFromGallery,
+                      icon: Icon(
+                        Icons.photo_library_outlined,
+                        size: 18,
+                        color: tokens.accentColor,
+                      ),
+                      label: Text(
+                        strings.pickCoverFromGallery,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
               TextField(
                 controller: _titleController,
                 style: TextStyle(color: tokens.textColor, fontSize: 14),
@@ -165,7 +252,10 @@ class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
 
               Container(
                 key: const Key('metadata_local_only_notice'),
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
                 decoration: BoxDecoration(
                   color: tokens.elevatedSurfaceColor.withValues(alpha: 0.7),
                   borderRadius: BorderRadius.circular(tokens.radiusSm),
@@ -209,11 +299,20 @@ class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
               const SizedBox(height: 12),
 
               if (_isSearching)
-                const Center(child: Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator()))
+                const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(12),
+                    child: CircularProgressIndicator(),
+                  ),
+                )
               else if (_candidates.isNotEmpty) ...[
                 Text(
                   strings.musicBrainzResults,
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: tokens.subtextColor),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: tokens.subtextColor,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 SizedBox(
@@ -232,11 +331,15 @@ class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
                               : Colors.transparent,
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(
-                            color: isSelected ? tokens.accentColor : Colors.transparent,
+                            color: isSelected
+                                ? tokens.accentColor
+                                : Colors.transparent,
                           ),
                         ),
                         child: ListTile(
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                          ),
                           leading: SizedBox(
                             width: 36,
                             height: 36,
@@ -246,21 +349,34 @@ class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
                                     cacheWidth: 96,
                                     cacheHeight: 96,
                                     fit: BoxFit.cover,
-                                    errorBuilder: (_, _, _) => Icon(Icons.music_note, color: tokens.subtextColor),
+                                    errorBuilder: (_, _, _) => Icon(
+                                      Icons.music_note,
+                                      color: tokens.subtextColor,
+                                    ),
                                   )
-                                : Icon(Icons.music_note, color: tokens.subtextColor),
+                                : Icon(
+                                    Icons.music_note,
+                                    color: tokens.subtextColor,
+                                  ),
                           ),
                           title: Text(
                             c.title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 13, color: tokens.textColor, fontWeight: FontWeight.bold),
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: tokens.textColor,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                           subtitle: Text(
                             '${c.artist}${c.album != null ? " • ${c.album}" : ""}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 11, color: tokens.subtextColor),
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: tokens.subtextColor,
+                            ),
                           ),
                           onTap: () => _selectCandidate(c),
                         ),

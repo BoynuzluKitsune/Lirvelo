@@ -1,11 +1,12 @@
+import 'package:lirvelo/ui/components/motion_routes.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:sonea/l10n/app_strings.dart';
-import 'package:sonea/library/library_controller.dart' show libraryProvider;
-import 'package:sonea/library/library_filter_controller.dart';
-import 'package:sonea/settings/app_settings_controller.dart';
-import 'package:sonea/theme/sonea_theme_tokens.dart';
-import 'package:sonea/ui/settings/settings_widgets.dart';
+import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/library/library_controller.dart' show libraryProvider;
+import 'package:lirvelo/library/library_filter_controller.dart';
+import 'package:lirvelo/settings/app_settings_controller.dart';
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/ui/settings/settings_widgets.dart';
 
 class LibrarySettingsScreen extends ConsumerWidget {
   const LibrarySettingsScreen({super.key});
@@ -15,7 +16,7 @@ class LibrarySettingsScreen extends ConsumerWidget {
     AppStrings strings,
     LibraryFilterController filterController,
   ) async {
-    final path = await showDialog<String>(
+    final path = await showMotionDialog<String>(
       context: context,
       builder: (_) => _FolderPathDialog(strings: strings),
     );
@@ -27,7 +28,7 @@ class LibrarySettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final strings = ref.watch(stringsProvider);
-    final tokens = SoneaThemeTokens.of(context);
+    final tokens = LirveloThemeTokens.of(context);
     final appSettings = ref.watch(appSettingsProvider);
     final settingsCtrl = ref.read(appSettingsProvider.notifier);
     final filterState = ref.watch(libraryFilterProvider);
@@ -61,9 +62,9 @@ class LibrarySettingsScreen extends ConsumerWidget {
                         libraryState.unreadable,
                       )
                     : (libraryState?.error ??
-                        strings.tracksIndexedLabel(
-                          libraryState?.tracks.length ?? 0,
-                        )),
+                          strings.tracksIndexedLabel(
+                            libraryState?.tracks.length ?? 0,
+                          )),
                 style: TextStyle(
                   color: libraryState?.error != null
                       ? Theme.of(context).colorScheme.error
@@ -122,7 +123,9 @@ class LibrarySettingsScreen extends ConsumerWidget {
                       ),
                       decoration: BoxDecoration(
                         color: tokens.accentColor.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(tokens.radiusPill),
+                        borderRadius: BorderRadius.circular(
+                          tokens.controlRadius,
+                        ),
                       ),
                       child: Text(
                         strings.hiddenDuplicatesCount(hiddenCount),
@@ -140,10 +143,7 @@ class LibrarySettingsScreen extends ConsumerWidget {
                 filterState.hideDuplicates && hiddenCount > 0
                     ? '${strings.hideDuplicatesSubtitle} · ${strings.hiddenDuplicatesCount(hiddenCount)}'
                     : strings.hideDuplicatesSubtitle,
-                style: TextStyle(
-                  color: tokens.subtextColor,
-                  fontSize: 12,
-                ),
+                style: TextStyle(color: tokens.subtextColor, fontSize: 12),
               ),
               value: filterState.hideDuplicates,
               activeThumbColor: tokens.accentColor,
@@ -177,10 +177,7 @@ class LibrarySettingsScreen extends ConsumerWidget {
                     : strings.foldersHiddenLabel(
                         filterState.excludedFolders.length,
                       ),
-                style: TextStyle(
-                  color: tokens.subtextColor,
-                  fontSize: 12,
-                ),
+                style: TextStyle(color: tokens.subtextColor, fontSize: 12),
               ),
               trailing: IconButton(
                 icon: Icon(Icons.add_rounded, color: tokens.accentColor),
@@ -199,6 +196,8 @@ class LibrarySettingsScreen extends ConsumerWidget {
                   runSpacing: 6,
                   children: filterState.excludedFolders.map((folder) {
                     return InputChip(
+                      chipAnimationStyle: LirveloMotionSpec.of(context)
+                          .chipStyle,
                       label: Text(
                         folder,
                         style: const TextStyle(fontSize: 11.5),

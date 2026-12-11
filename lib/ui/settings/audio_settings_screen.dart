@@ -1,12 +1,13 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:sonea/l10n/app_strings.dart';
-import 'package:sonea/playback/replay_gain_controller.dart';
-import 'package:sonea/playback/sleep_timer_controller.dart';
-import 'package:sonea/settings/app_settings_controller.dart';
-import 'package:sonea/theme/sonea_theme_tokens.dart';
-import 'package:sonea/ui/components/equalizer_dialog.dart';
-import 'package:sonea/ui/settings/settings_widgets.dart';
+import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/playback/playback_controller.dart';
+import 'package:lirvelo/playback/replay_gain_controller.dart';
+import 'package:lirvelo/playback/sleep_timer_controller.dart';
+import 'package:lirvelo/settings/app_settings_controller.dart';
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/ui/components/equalizer_dialog.dart';
+import 'package:lirvelo/ui/settings/settings_widgets.dart';
 
 class AudioSettingsScreen extends ConsumerWidget {
   const AudioSettingsScreen({super.key});
@@ -19,18 +20,24 @@ class AudioSettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final strings = ref.watch(stringsProvider);
-    final tokens = SoneaThemeTokens.of(context);
+    final tokens = LirveloThemeTokens.of(context);
     final appSettings = ref.watch(appSettingsProvider);
     final settingsCtrl = ref.read(appSettingsProvider.notifier);
     final rgState = ref.watch(replayGainControllerProvider);
     final rgController = ref.read(replayGainControllerProvider.notifier);
+    final currentTrack = ref.watch(
+      playbackControllerProvider.select((s) => s.value?.currentTrack),
+    );
+    final rgReadout = currentTrack != null
+        ? rgController.describeActiveGain(currentTrack)
+        : null;
     final timerState = ref.watch(sleepTimerControllerProvider);
     final timerController = ref.read(sleepTimerControllerProvider.notifier);
 
     return SettingsSubScreenScaffold(
       title: strings.settingsCategoryAudio,
       children: [
-        // 5-Band Equalizer quick entry
+        // Equalizer & External DSP quick entry
         SettingsGroupCard(
           children: [
             SettingsHubTile(
@@ -39,10 +46,26 @@ class AudioSettingsScreen extends ConsumerWidget {
               iconColor: tokens.accentColor,
               title: strings.equalizerTitle,
               subtitle: strings.equalizerSubtitle,
-              onTap: () => showDialog<void>(
-                context: context,
-                builder: (_) => const EqualizerDialog(),
+              onTap: () => showEqualizerSheet(context),
+            ),
+            const SettingsDivider(),
+            SwitchListTile(
+              key: const Key('settings_disable_builtin_dsp_switch'),
+              title: Text(
+                strings.disableBuiltInDspTitle,
+                style: TextStyle(
+                  color: tokens.textColor,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
+              subtitle: Text(
+                strings.disableBuiltInDspSubtitle,
+                style: TextStyle(color: tokens.subtextColor, fontSize: 12),
+              ),
+              value: appSettings.disableBuiltInDsp,
+              activeThumbColor: tokens.accentColor,
+              onChanged: settingsCtrl.setDisableBuiltInDsp,
             ),
           ],
         ),
@@ -120,15 +143,51 @@ class AudioSettingsScreen extends ConsumerWidget {
               ),
               subtitle: Text(
                 strings.preventClippingSubtitle,
-                style: TextStyle(
-                  color: tokens.subtextColor,
-                  fontSize: 12,
-                ),
+                style: TextStyle(color: tokens.subtextColor, fontSize: 12),
               ),
               value: rgState.preventClipping,
               activeThumbColor: tokens.accentColor,
               onChanged: rgController.setPreventClipping,
             ),
+            if (rgReadout != null) ...[
+              const SettingsDivider(),
+              Padding(
+                key: const Key('settings_replaygain_live_readout'),
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.tune_rounded,
+                      size: 16,
+                      color: tokens.accentColor,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        strings.replayGainActiveTrackLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: tokens.subtextColor,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      '${strings.replayGainTagLabel}: ${rgReadout.tagDb != null ? _formatDb(rgReadout.tagDb!) : strings.replayGainNoTag} · ${strings.replayGainEffectiveLabel}: ${_formatDb(rgReadout.effectiveDb)}',
+                      style: TextStyle(
+                        color: tokens.textColor,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        fontFeatures: kTabularFigures,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
         const SizedBox(height: 20),
@@ -148,10 +207,7 @@ class AudioSettingsScreen extends ConsumerWidget {
               ),
               subtitle: Text(
                 strings.gaplessPlaybackSubtitle,
-                style: TextStyle(
-                  color: tokens.subtextColor,
-                  fontSize: 12,
-                ),
+                style: TextStyle(color: tokens.subtextColor, fontSize: 12),
               ),
               value: appSettings.gaplessPlayback,
               activeThumbColor: tokens.accentColor,
@@ -170,10 +226,7 @@ class AudioSettingsScreen extends ConsumerWidget {
               ),
               subtitle: Text(
                 strings.autoContinueSubtitle,
-                style: TextStyle(
-                  color: tokens.subtextColor,
-                  fontSize: 12,
-                ),
+                style: TextStyle(color: tokens.subtextColor, fontSize: 12),
               ),
               value: appSettings.autoContinue,
               activeThumbColor: tokens.accentColor,
@@ -191,10 +244,7 @@ class AudioSettingsScreen extends ConsumerWidget {
               ),
               subtitle: Text(
                 strings.pauseOnDisconnectSubtitle,
-                style: TextStyle(
-                  color: tokens.subtextColor,
-                  fontSize: 12,
-                ),
+                style: TextStyle(color: tokens.subtextColor, fontSize: 12),
               ),
               value: appSettings.pauseOnNoisy,
               activeThumbColor: tokens.accentColor,
@@ -297,11 +347,11 @@ class AudioSettingsScreen extends ConsumerWidget {
                       Text(
                         timerState.isActive
                             ? (timerState.isEndOfTrack
-                                ? strings.sleepEndOfTrack
-                                : strings.sleepMinutes(
-                                    ((timerState.remainingSeconds ?? 0) / 60)
-                                        .ceil(),
-                                  ))
+                                  ? strings.sleepEndOfTrack
+                                  : strings.sleepMinutes(
+                                      ((timerState.remainingSeconds ?? 0) / 60)
+                                          .ceil(),
+                                    ))
                             : strings.modeOff,
                         style: TextStyle(
                           color: timerState.isActive
@@ -328,6 +378,8 @@ class AudioSettingsScreen extends ConsumerWidget {
                       else ...[
                         for (final mins in const [15, 30, 60])
                           ActionChip(
+                            chipAnimationStyle: LirveloMotionSpec.of(context)
+                                .chipStyle,
                             label: Text(
                               strings.minsChipShort(mins),
                               style: const TextStyle(

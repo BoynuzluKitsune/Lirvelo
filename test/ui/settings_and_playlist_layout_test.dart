@@ -2,23 +2,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:sonea/l10n/app_strings.dart';
-import 'package:sonea/library/library_controller.dart';
-import 'package:sonea/playback/lyrics_controller.dart';
-import 'package:sonea/playback/playback_backend.dart';
-import 'package:sonea/playback/playback_controller.dart';
-import 'package:sonea/playback/replay_gain_controller.dart';
-import 'package:sonea/src/rust/api/library.dart' as rust;
-import 'package:sonea/src/rust/api/playlists.dart' as rust_pl;
-import 'package:sonea/theme/sonea_theme_tokens.dart';
-import 'package:sonea/theme/theme_controller.dart';
-import 'package:sonea/ui/playlists/playlists_tab.dart';
-import 'package:sonea/ui/settings/appearance_settings_screen.dart';
-import 'package:sonea/ui/settings/audio_settings_screen.dart';
-import 'package:sonea/ui/settings/backup_settings_screen.dart';
-import 'package:sonea/ui/settings/library_settings_screen.dart';
-import 'package:sonea/ui/settings/lyrics_settings_screen.dart';
-import 'package:sonea/ui/settings/settings_tab.dart';
+import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/library/library_controller.dart';
+import 'package:lirvelo/playback/lyrics_controller.dart';
+import 'package:lirvelo/playback/playback_backend.dart';
+import 'package:lirvelo/playback/playback_controller.dart';
+import 'package:lirvelo/playback/replay_gain_controller.dart';
+import 'package:lirvelo/src/rust/api/library.dart' as rust;
+import 'package:lirvelo/src/rust/api/playlists.dart' as rust_pl;
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/theme/theme_controller.dart';
+import 'package:lirvelo/ui/playlists/playlists_tab.dart';
+import 'package:lirvelo/ui/settings/appearance_settings_screen.dart';
+import 'package:lirvelo/ui/settings/audio_settings_screen.dart';
+import 'package:lirvelo/ui/settings/backup_settings_screen.dart';
+import 'package:lirvelo/ui/settings/library_settings_screen.dart';
+import 'package:lirvelo/ui/settings/lyrics_settings_screen.dart';
+import 'package:lirvelo/ui/settings/settings_tab.dart';
+import 'package:lirvelo/ui/settings/settings_widgets.dart';
 
 class _StubLibraryController extends LibraryController {
   _StubLibraryController(this._initial);
@@ -110,12 +111,44 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const Key('settings_hub_appearance')), findsOneWidget);
+        expect(
+          find.byKey(const Key('settings_hub_appearance')),
+          findsOneWidget,
+        );
         expect(find.byKey(const Key('settings_hub_audio')), findsOneWidget);
         expect(find.byKey(const Key('settings_hub_lyrics')), findsOneWidget);
         expect(find.byKey(const Key('settings_hub_library')), findsOneWidget);
         expect(find.byKey(const Key('settings_hub_backup')), findsOneWidget);
         expect(find.byKey(const Key('settings_hub_about')), findsOneWidget);
+        final online = find.byKey(const Key('settings_hub_online_access'));
+        final dataCard = find.ancestor(
+          of: find.byKey(const Key('settings_hub_backup')),
+          matching: find.byType(SettingsGroupCard),
+        );
+        expect(find.descendant(of: dataCard, matching: online), findsOneWidget);
+        expect(
+          find.descendant(
+            of: dataCard,
+            matching: find.byKey(const Key('settings_hub_about')),
+          ),
+          findsNothing,
+        );
+        for (final style in LirveloCornerStyle.values) {
+          await container
+              .read(themeControllerProvider.notifier)
+              .setCornerStyle(style);
+          await tester.pumpAndSettle();
+          final tokens = container.read(themeControllerProvider);
+          final material = tester.widget<Material>(
+            find
+                .descendant(of: dataCard, matching: find.byType(Material))
+                .first,
+          );
+          expect(
+            (material.shape! as RoundedRectangleBorder).borderRadius,
+            BorderRadius.circular(tokens.cardRadius),
+          );
+        }
         expect(find.text('Görünüm ve Tema'), findsOneWidget);
         expect(find.text('Ses ve Oynatma'), findsOneWidget);
         expect(find.text('Hakkında'), findsOneWidget);
@@ -125,7 +158,7 @@ void main() {
         await tester.ensureVisible(aboutTile);
         await tester.tap(aboutTile);
         await tester.pumpAndSettle();
-        expect(find.byKey(const Key('about_sonea_dialog')), findsOneWidget);
+        expect(find.byKey(const Key('about_lirvelo_dialog')), findsOneWidget);
         expect(find.text('Lisans: GNU GPL-3.0'), findsOneWidget);
         await tester.tap(find.text('Kapat'));
         await tester.pumpAndSettle();
@@ -137,10 +170,9 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Appearance & Themes'), findsOneWidget);
 
-        await tester.enterText(
-          find.byKey(const Key('settings_search_field')),
-          'replaygain',
-        );
+        final searchField = find.byKey(const Key('settings_search_field'));
+        await tester.scrollUntilVisible(searchField, -250);
+        await tester.enterText(searchField, 'replaygain');
         await tester.pumpAndSettle();
         expect(find.text('SEARCH RESULTS'), findsOneWidget);
         await tester.tap(find.text('Volume Normalization (ReplayGain)'));
@@ -188,7 +220,7 @@ void main() {
               container: container,
               child: MaterialApp(
                 themeAnimationDuration: Duration.zero,
-                theme: SoneaThemePalette.wada255.dark.toThemeData(),
+                theme: LirveloThemePalette.wada255.dark.toThemeData(),
                 home: screen,
               ),
             ),
@@ -214,7 +246,11 @@ void main() {
             );
           }
 
-          expect(tester.takeException(), isNull, reason: '${screen.runtimeType}');
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: '${screen.runtimeType}',
+          );
           container.dispose();
         }
       },
@@ -269,7 +305,7 @@ void main() {
             container: container,
             child: MaterialApp(
               themeAnimationDuration: Duration.zero,
-              theme: SoneaThemePalette.wada255.dark.toThemeData(),
+              theme: LirveloThemePalette.wada255.dark.toThemeData(),
               home: PlaylistsTab(
                 initialPlaylists: playlists,
                 initialSummaries: summaries,
@@ -280,7 +316,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const Key('playlists_favorites_card')), findsOneWidget);
+        expect(
+          find.byKey(const Key('playlists_favorites_card')),
+          findsOneWidget,
+        );
         expect(find.text('Favoriler'), findsOneWidget);
         expect(find.text('12 şarkı'), findsOneWidget);
         expect(find.byKey(const Key('playlists_grid_view')), findsOneWidget);
@@ -325,7 +364,7 @@ void main() {
             container: container,
             child: MaterialApp(
               themeAnimationDuration: Duration.zero,
-              theme: SoneaThemePalette.wada288.dark.toThemeData(),
+              theme: LirveloThemePalette.wada288.dark.toThemeData(),
               home: PlaylistsTab(
                 initialDetailTitle: 'Akşam Koleksiyonu',
                 initialDetailTracks: tracks,
@@ -343,13 +382,19 @@ void main() {
         expect(artSize.width, 210);
         expect(artSize.height, 210);
 
-        expect(find.byKey(const Key('playlist_detail_play_btn')), findsOneWidget);
+        expect(
+          find.byKey(const Key('playlist_detail_play_btn')),
+          findsOneWidget,
+        );
         expect(
           find.byKey(const Key('playlist_detail_shuffle_btn')),
           findsOneWidget,
         );
         expect(find.byKey(const Key('playlist_sort_btn')), findsOneWidget);
-        expect(find.byKey(const Key('playlist_detail_more_btn')), findsOneWidget);
+        expect(
+          find.byKey(const Key('playlist_detail_more_btn')),
+          findsOneWidget,
+        );
         expect(
           find.byKey(const Key('playlist_custom_reorder_list')),
           findsOneWidget,

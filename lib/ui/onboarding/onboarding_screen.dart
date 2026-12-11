@@ -1,17 +1,29 @@
+import 'package:lirvelo/ui/components/motion_tween.dart';
+
 import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:sonea/l10n/app_strings.dart';
-import 'package:sonea/library/library_controller.dart'
+import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/library/library_controller.dart'
     show LibraryState, libraryProvider;
-import 'package:sonea/library/library_filter_controller.dart';
-import 'package:sonea/playback/lyrics_controller.dart';
-import 'package:sonea/playback/replay_gain_controller.dart';
-import 'package:sonea/settings/app_settings_controller.dart';
-import 'package:sonea/theme/sonea_theme_tokens.dart';
-import 'package:sonea/theme/theme_controller.dart';
-import 'package:sonea/ui/components/sonea_logo_mark.dart';
-import 'package:sonea/ui/settings/theme_gallery_screen.dart';
+import 'package:lirvelo/library/library_filter_controller.dart';
+import 'package:lirvelo/playback/lyrics_controller.dart';
+import 'package:lirvelo/playback/replay_gain_controller.dart';
+import 'package:lirvelo/settings/app_settings_controller.dart';
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/theme/theme_controller.dart';
+import 'package:lirvelo/ui/components/lirvelo_logo_mark.dart';
+import 'package:lirvelo/ui/components/waveform_seekbar.dart';
+import 'package:lirvelo/ui/settings/settings_widgets.dart'
+    show
+        SettingsDivider,
+        SettingsGroupCard,
+        SettingsSegmentedTile,
+        kLirveloBuyMeACoffeeUrl,
+        openLirveloExternalUrl;
+import 'package:lirvelo/ui/settings/theme_gallery_screen.dart';
 
 class OnboardingScreen extends ConsumerStatefulWidget {
   const OnboardingScreen({super.key, this.onCompleted});
@@ -22,14 +34,21 @@ class OnboardingScreen extends ConsumerStatefulWidget {
   ConsumerState<OnboardingScreen> createState() => _OnboardingScreenState();
 }
 
-class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
+class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
+    with SingleTickerProviderStateMixin {
   static const int _totalSteps = 4;
 
   final PageController _pageController = PageController();
+  late final _pageOpacity = AnimationController(
+    vsync: this,
+    value: 1,
+    animationBehavior: LirveloMotionSpec.animationBehavior,
+  );
   int _step = 0;
 
   @override
   void dispose() {
+    _pageOpacity.dispose();
     _pageController.dispose();
     super.dispose();
   }
@@ -37,15 +56,26 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   void _goToStep(int next) {
     final target = next.clamp(0, _totalSteps - 1);
     setState(() => _step = target);
+    final motion = LirveloMotionSpec.of(context);
+    if (!motion.spatialMotionEnabled) {
+      _pageController.jumpToPage(target);
+      _pageOpacity.value = motion.controlFade == Duration.zero ? 1 : 0;
+      _pageOpacity.animateTo(
+        1,
+        duration: motion.controlFade,
+        curve: LirveloMotionSpec.curveEnter,
+      );
+      return;
+    }
     _pageController.animateToPage(
       target,
-      duration: const Duration(milliseconds: 260),
-      curve: Curves.easeOutCubic,
+      duration: motion.durationContent,
+      curve: LirveloMotionSpec.curveStandard,
     );
   }
 
   Future<void> _finish({bool triggerScan = false}) async {
-    // Capture notifiers/state BEFORE completeOnboarding() triggers SoneaApp to
+    // Capture notifiers/state BEFORE completeOnboarding() triggers LirveloApp to
     // swap OnboardingScreen out of the widget tree (prevents ref-after-dispose).
     final settingsNotifier = ref.read(appSettingsProvider.notifier);
     final libNotifier = ref.read(libraryProvider.notifier);
@@ -69,7 +99,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     final currentLang = ref.watch(appLanguageProvider);
     final langNotifier = ref.read(appLanguageProvider.notifier);
 
-    final tokens = SoneaThemeTokens.of(context);
+    final tokens = LirveloThemeTokens.of(context);
     final themeCtrl = ref.read(themeControllerProvider.notifier);
 
     final appSettings = ref.watch(appSettingsProvider);
@@ -104,8 +134,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-                      tokens.accentColor
-                          .withValues(alpha: tokens.isLight ? 0.12 : 0.16),
+                      tokens.accentColor.withValues(
+                        alpha: tokens.isLight ? 0.12 : 0.16,
+                      ),
                       tokens.backgroundColor.withValues(alpha: 0.0),
                     ],
                   ),
@@ -126,8 +157,12 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                           final active = i == _step;
                           final completed = i < _step;
                           return AnimatedContainer(
-                            duration: const Duration(milliseconds: 220),
-                            curve: Curves.easeOutCubic,
+                            duration:
+                                LirveloMotionSpec.of(context)
+                                    .spatialMotionEnabled
+                                ? LirveloMotionSpec.of(context).durationControl
+                                : Duration.zero,
+                            curve: LirveloMotionSpec.curveStandard,
                             margin: const EdgeInsets.only(right: 6),
                             height: 6,
                             width: active ? 26 : 10,
@@ -135,11 +170,13 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                               color: active
                                   ? tokens.accentColor
                                   : (completed
-                                      ? tokens.accentColor
-                                          .withValues(alpha: 0.45)
-                                      : tokens.borderColor),
-                              borderRadius:
-                                  BorderRadius.circular(tokens.radiusPill),
+                                        ? tokens.accentColor.withValues(
+                                            alpha: 0.45,
+                                          )
+                                        : tokens.borderColor),
+                              borderRadius: BorderRadius.circular(
+                                tokens.radiusPill,
+                              ),
                             ),
                           );
                         }),
@@ -175,44 +212,47 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
                 // 4-Step Wizard PageView
                 Expanded(
-                  child: PageView(
-                    controller: _pageController,
-                    onPageChanged: (idx) => setState(() => _step = idx),
-                    children: [
-                      _buildStep1WelcomeAppearance(
-                        tokens: tokens,
-                        strings: strings,
-                        currentLang: currentLang,
-                        langNotifier: langNotifier,
-                        themeCtrl: themeCtrl,
-                      ),
-                      _buildStep2PermissionFilter(
-                        tokens: tokens,
-                        strings: strings,
-                        libraryState: libraryState,
-                        filterState: filterState,
-                        filterCtrl: filterCtrl,
-                        themeCtrl: themeCtrl,
-                      ),
-                      _buildStep3AudioLyrics(
-                        tokens: tokens,
-                        strings: strings,
-                        appSettings: appSettings,
-                        settingsCtrl: settingsCtrl,
-                        rgState: rgState,
-                        rgCtrl: rgCtrl,
-                        themeCtrl: themeCtrl,
-                        lyricsNotifier: lyricsNotifier,
-                      ),
-                      _buildStep4Summary(
-                        tokens: tokens,
-                        strings: strings,
-                        appSettings: appSettings,
-                        filterState: filterState,
-                        rgState: rgState,
-                        libraryState: libraryState,
-                      ),
-                    ],
+                  child: FadeTransition(
+                    opacity: _pageOpacity,
+                    child: PageView(
+                      controller: _pageController,
+                      onPageChanged: (idx) => setState(() => _step = idx),
+                      children: [
+                        _buildStep1WelcomeAppearance(
+                          tokens: tokens,
+                          strings: strings,
+                          currentLang: currentLang,
+                          langNotifier: langNotifier,
+                          themeCtrl: themeCtrl,
+                        ),
+                        _buildStep2PermissionFilter(
+                          tokens: tokens,
+                          strings: strings,
+                          libraryState: libraryState,
+                          filterState: filterState,
+                          filterCtrl: filterCtrl,
+                          themeCtrl: themeCtrl,
+                        ),
+                        _buildStep3AudioLyrics(
+                          tokens: tokens,
+                          strings: strings,
+                          appSettings: appSettings,
+                          settingsCtrl: settingsCtrl,
+                          rgState: rgState,
+                          rgCtrl: rgCtrl,
+                          themeCtrl: themeCtrl,
+                          lyricsNotifier: lyricsNotifier,
+                        ),
+                        _buildStep4Summary(
+                          tokens: tokens,
+                          strings: strings,
+                          appSettings: appSettings,
+                          filterState: filterState,
+                          rgState: rgState,
+                          libraryState: libraryState,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
 
@@ -234,8 +274,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                                   vertical: 12,
                                 ),
                                 shape: RoundedRectangleBorder(
-                                  borderRadius:
-                                      BorderRadius.circular(tokens.radiusMd),
+                                  borderRadius: BorderRadius.circular(
+                                    tokens.buttonRadius,
+                                  ),
                                 ),
                               ),
                               onPressed: () => _goToStep(_step - 1),
@@ -256,8 +297,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                                   vertical: 13,
                                 ),
                                 shape: RoundedRectangleBorder(
-                                  borderRadius:
-                                      BorderRadius.circular(tokens.radiusMd),
+                                  borderRadius: BorderRadius.circular(
+                                    tokens.buttonRadius,
+                                  ),
                                 ),
                               ),
                               onPressed: () => _goToStep(_step + 1),
@@ -284,8 +326,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                                     vertical: 13,
                                   ),
                                   shape: RoundedRectangleBorder(
-                                    borderRadius:
-                                        BorderRadius.circular(tokens.radiusMd),
+                                    borderRadius: BorderRadius.circular(
+                                      tokens.cardRadius,
+                                    ),
                                   ),
                                 ),
                                 onPressed: () => _finish(triggerScan: true),
@@ -311,14 +354,74 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                       ),
                       if (isLastStep) ...[
                         const SizedBox(height: 10),
-                        Text(
-                          strings.onboardingSupportFootnote,
+                        Material(
                           key: const Key('onboarding_support_footnote'),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 12,
-                            height: 1.35,
-                            color: tokens.subtextColor.withValues(alpha: 0.75),
+                          color: tokens.surfaceColor,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(
+                              tokens.cardRadius,
+                            ),
+                            side: BorderSide(
+                              color: tokens.borderColor.withValues(alpha: 0.7),
+                            ),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: () {
+                              HapticFeedback.lightImpact();
+                              unawaited(
+                                openLirveloExternalUrl(kLirveloBuyMeACoffeeUrl),
+                              );
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 9,
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.local_cafe_rounded,
+                                    size: 18,
+                                    color: tokens.accentColor,
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      strings.onboardingSupportFootnote,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        height: 1.3,
+                                        color: tokens.subtextColor,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: tokens.accentColor.withValues(
+                                        alpha: 0.14,
+                                      ),
+                                      borderRadius: BorderRadius.circular(
+                                        tokens.radiusPill,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      strings.onboardingSupportButton,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: tokens.accentColor,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
                       ],
@@ -337,13 +440,13 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   // STEP 1 — Welcome, Language & Appearance
   // ===========================================================================
   Widget _buildStep1WelcomeAppearance({
-    required SoneaThemeTokens tokens,
+    required LirveloThemeTokens tokens,
     required AppStrings strings,
     required AppLanguage currentLang,
     required AppLanguageNotifier langNotifier,
     required ThemeController themeCtrl,
   }) {
-    final activePalette = SoneaThemePalette.findById(tokens.packId);
+    final activePalette = LirveloThemePalette.findById(tokens.packId);
 
     return SingleChildScrollView(
       key: const Key('onboarding_step_0'),
@@ -359,7 +462,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                 height: 52,
                 padding: const EdgeInsets.all(3),
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(tokens.radiusMd + 2),
+                  borderRadius: BorderRadius.circular(tokens.cardRadius),
                   gradient: LinearGradient(
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
@@ -372,10 +475,10 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                 child: Container(
                   decoration: BoxDecoration(
                     color: tokens.surfaceColor,
-                    borderRadius: BorderRadius.circular(tokens.radiusMd),
+                    borderRadius: BorderRadius.circular(tokens.cardRadius),
                   ),
                   alignment: Alignment.center,
-                  child: SoneaLogoMark(
+                  child: LirveloLogoMark(
                     size: 32,
                     upperColor: tokens.textColor,
                     lowerColor: tokens.accentColor,
@@ -388,7 +491,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Sonea',
+                      'Lirvelo',
                       style: tokens.displayStyle(
                         fontSize: 25,
                         fontWeight: FontWeight.w700,
@@ -418,7 +521,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             padding: const EdgeInsets.all(4),
             decoration: BoxDecoration(
               color: tokens.surfaceColor,
-              borderRadius: BorderRadius.circular(tokens.radiusMd),
+              borderRadius: BorderRadius.circular(tokens.cardRadius),
               border: Border.all(
                 color: tokens.borderColor.withValues(alpha: 0.78),
               ),
@@ -454,7 +557,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(
               color: tokens.surfaceColor,
-              borderRadius: BorderRadius.circular(tokens.radiusMd),
+              borderRadius: BorderRadius.circular(tokens.cardRadius),
               border: Border.all(
                 color: tokens.accentColor.withValues(alpha: 0.35),
               ),
@@ -477,7 +580,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                           ),
                         ),
                         alignment: Alignment.center,
-                        child: SoneaLogoMark(
+                        child: LirveloLogoMark(
                           size: 28,
                           upperColor: tokens.textColor,
                           lowerColor: tokens.accentColor,
@@ -496,8 +599,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                                     vertical: 1.5,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: tokens.accentColor
-                                        .withValues(alpha: 0.16),
+                                    color: tokens.accentColor.withValues(
+                                      alpha: 0.16,
+                                    ),
                                     borderRadius: BorderRadius.circular(
                                       tokens.radiusSm,
                                     ),
@@ -555,7 +659,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                         height: 38,
                         decoration: BoxDecoration(
                           color: tokens.accentColor,
-                          borderRadius: BorderRadius.circular(tokens.radiusMd),
+                          borderRadius: BorderRadius.circular(
+                            tokens.cardRadius,
+                          ),
                         ),
                         child: Icon(
                           Icons.play_arrow_rounded,
@@ -565,21 +671,38 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                     ],
                   ),
                 ),
-                Row(
-                  children: [
-                    Expanded(
-                      flex: 62,
-                      child: Container(height: 3, color: tokens.accentColor),
-                    ),
-                    Expanded(
-                      flex: 38,
-                      child: Container(
-                        height: 3,
-                        color: tokens.borderColor.withValues(alpha: 0.45),
+                if (tokens.progressBarStyle == ProgressBarStyle.squiggly)
+                  SizedBox(
+                    width: double.infinity,
+                    height: SquigglyProgressPainter.minimumHeight(),
+                    child: CustomPaint(
+                      key: const Key('onboarding_squiggly_preview'),
+                      painter: SquigglyProgressPainter(
+                        progress: 0.62,
+                        amplitudeFactor: 1,
+                        activeColor: tokens.accentColor,
+                        inactiveColor: tokens.borderColor.withValues(
+                          alpha: 0.45,
+                        ),
                       ),
                     ),
-                  ],
-                ),
+                  )
+                else
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 62,
+                        child: Container(height: 3, color: tokens.accentColor),
+                      ),
+                      Expanded(
+                        flex: 38,
+                        child: Container(
+                          height: 3,
+                          color: tokens.borderColor.withValues(alpha: 0.45),
+                        ),
+                      ),
+                    ],
+                  ),
               ],
             ),
           ),
@@ -596,13 +719,13 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           ),
           const SizedBox(height: 8),
           SizedBox(
-            height: 120,
+            height: 86,
             child: ListView.builder(
               key: const Key('onboarding_wada_picker'),
               scrollDirection: Axis.horizontal,
-              itemCount: SoneaThemePalette.all.length,
+              itemCount: LirveloThemePalette.all.length,
               itemBuilder: (itemContext, index) {
-                final palette = SoneaThemePalette.all[index];
+                final palette = LirveloThemePalette.all[index];
                 final preview = palette.forBrightness(
                   Theme.of(itemContext).brightness,
                 );
@@ -617,7 +740,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                       padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
                         color: preview.backgroundColor,
-                        borderRadius: BorderRadius.circular(tokens.radiusMd),
+                        borderRadius: BorderRadius.circular(tokens.cardRadius),
                         border: Border.all(
                           color: selected
                               ? preview.accentColor
@@ -625,69 +748,80 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                           width: selected ? 2.2 : 1,
                         ),
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(5),
-                            child: SizedBox(
-                              height: 16,
-                              child: Row(
-                                children: [
-                                  for (final swatch in preview.paletteSwatches)
-                                    Expanded(child: Container(color: swatch)),
+                      child: Semantics(
+                        selected: selected,
+                        button: true,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(
+                                tokens.radiusSm,
+                              ),
+                              child: SizedBox(
+                                height: 16,
+                                child: Row(
+                                  children: [
+                                    for (final swatch
+                                        in preview.paletteSwatches)
+                                      Expanded(child: Container(color: swatch)),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const Spacer(),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    strings.themeName(palette.id),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: preview.displayStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: preview.textColor,
+                                    ),
+                                  ),
+                                ),
+                                if (selected) ...[
+                                  const SizedBox(width: 4),
+                                  Icon(
+                                    Icons.check_circle_rounded,
+                                    size: 16,
+                                    color: preview.accentColor,
+                                  ),
                                 ],
-                              ),
+                              ],
                             ),
-                          ),
-                          const SizedBox(height: 6),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                palette.wadaNumber,
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  fontFeatures: kTabularFigures,
-                                  color: preview.accentColor,
-                                ),
-                              ),
-                              if (selected)
-                                Icon(
-                                  Icons.check_circle_rounded,
-                                  size: 16,
-                                  color: preview.accentColor,
-                                ),
-                            ],
-                          ),
-                          const Spacer(),
-                          Text(
-                            strings.themeName(palette.id),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: preview.displayStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
-                              color: preview.textColor,
-                            ),
-                          ),
-                          Text(
-                            palette.fontPairingLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 9.5,
-                              color: preview.subtextColor,
-                            ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 );
               },
             ),
+          ),
+          const SizedBox(height: 14),
+          SettingsGroupCard(
+            children: [
+              SwitchListTile(
+                key: const Key('onboarding_dynamic_cover_switch'),
+                title: Text(strings.onboardingDynamicCoverTheme),
+                subtitle: Text(strings.dynamicCoverThemeSubtitle),
+                value: tokens.dynamicCoverTheme,
+                onChanged: themeCtrl.setDynamicCoverTheme,
+              ),
+              const SettingsDivider(),
+              SwitchListTile(
+                key: const Key('onboarding_pure_black_switch'),
+                title: Text(strings.pureBlackTitle),
+                subtitle: Text(strings.pureBlackSubtitle),
+                value: tokens.isPureBlack,
+                onChanged: themeCtrl.setPureBlack,
+              ),
+            ],
           ),
         ],
       ),
@@ -698,7 +832,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     required Key key,
     required String label,
     required bool selected,
-    required SoneaThemeTokens tokens,
+    required LirveloThemeTokens tokens,
     required VoidCallback onTap,
   }) {
     return Expanded(
@@ -706,8 +840,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
         key: key,
         borderRadius: BorderRadius.circular(tokens.radiusSm),
         onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
+        child: MotionSelectionSurface(
           padding: const EdgeInsets.symmetric(vertical: 9),
           decoration: BoxDecoration(
             color: selected ? tokens.accentColor : Colors.transparent,
@@ -733,7 +866,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   // STEP 2 — Music Permission & Smart Library Filter
   // ===========================================================================
   Widget _buildStep2PermissionFilter({
-    required SoneaThemeTokens tokens,
+    required LirveloThemeTokens tokens,
     required AppStrings strings,
     required LibraryState? libraryState,
     required LibraryFilterState filterState,
@@ -779,7 +912,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               color: tokens.surfaceColor,
-              borderRadius: BorderRadius.circular(tokens.radiusMd),
+              borderRadius: BorderRadius.circular(tokens.cardRadius),
               border: Border.all(
                 color: hasPermission
                     ? tokens.accentColor.withValues(alpha: 0.45)
@@ -820,7 +953,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                         ),
                         decoration: BoxDecoration(
                           color: tokens.accentColor.withValues(alpha: 0.16),
-                          borderRadius: BorderRadius.circular(tokens.radiusPill),
+                          borderRadius: BorderRadius.circular(
+                            tokens.radiusPill,
+                          ),
                         ),
                         child: Text(
                           strings.onboardingPermissionBadgeGranted,
@@ -842,7 +977,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                       foregroundColor: tokens.onAccentColor,
                       padding: const EdgeInsets.symmetric(vertical: 11),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(tokens.radiusMd),
+                        borderRadius: BorderRadius.circular(tokens.cardRadius),
                       ),
                     ),
                     onPressed: () =>
@@ -975,7 +1110,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   // STEP 3 — Audio, Visuals & Synced Lyrics
   // ===========================================================================
   Widget _buildStep3AudioLyrics({
-    required SoneaThemeTokens tokens,
+    required LirveloThemeTokens tokens,
     required AppStrings strings,
     required AppSettings appSettings,
     required AppSettingsController settingsCtrl,
@@ -1043,6 +1178,16 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                             ProgressBarStyle.waveform,
                             strings.seekbarWaveform,
                             const Key('onboarding_seekbar_wave'),
+                          ),
+                          (
+                            ProgressBarStyle.squiggly,
+                            strings.seekbarSquiggly,
+                            const Key('onboarding_seekbar_squiggly'),
+                          ),
+                          (
+                            ProgressBarStyle.segmented,
+                            strings.seekbarSegmented,
+                            const Key('onboarding_seekbar_segmented'),
                           ),
                         ],
                         onSelected: themeCtrl.setProgressBarStyle,
@@ -1217,6 +1362,27 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               ],
             ),
           ),
+          const SizedBox(height: 12),
+          SettingsGroupCard(
+            children: [
+              SettingsSegmentedTile<NowPlayingSwipeUpAction>(
+                key: const Key('onboarding_swipe_up_action'),
+                title: strings.onboardingSwipeUpAction,
+                value: appSettings.nowPlayingSwipeUpAction,
+                options: [
+                  (
+                    NowPlayingSwipeUpAction.queue,
+                    strings.onboardingSwipeUpQueue,
+                  ),
+                  (
+                    NowPlayingSwipeUpAction.lyrics,
+                    strings.nowPlayingSwipeUpLyrics,
+                  ),
+                ],
+                onChanged: settingsCtrl.setNowPlayingSwipeUpAction,
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -1226,14 +1392,14 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   // STEP 4 — Ready to Listen (Visual Summary)
   // ===========================================================================
   Widget _buildStep4Summary({
-    required SoneaThemeTokens tokens,
+    required LirveloThemeTokens tokens,
     required AppStrings strings,
     required AppSettings appSettings,
     required LibraryFilterState filterState,
     required ReplayGainState rgState,
     required LibraryState? libraryState,
   }) {
-    final activePalette = SoneaThemePalette.findById(tokens.packId);
+    final activePalette = LirveloThemePalette.findById(tokens.packId);
     final isScanning = libraryState?.scanning == true;
     final processed = libraryState?.processed ?? 0;
     final total = libraryState?.total ?? 0;
@@ -1243,9 +1409,12 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     final filterLabel = filterState.minTrackDurationSec == 0
         ? strings.minDurationOff
         : strings.secShort(filterState.minTrackDurationSec);
-    final seekbarLabel = tokens.progressBarStyle == ProgressBarStyle.waveform
-        ? strings.seekbarWaveform
-        : strings.seekbarThinLine;
+    final seekbarLabel = switch (tokens.progressBarStyle) {
+      ProgressBarStyle.thinLine => strings.seekbarThinLine,
+      ProgressBarStyle.waveform => strings.seekbarWaveform,
+      ProgressBarStyle.squiggly => strings.seekbarSquiggly,
+      ProgressBarStyle.segmented => strings.seekbarSegmented,
+    };
     final rgLabel = switch (rgState.mode) {
       ReplayGainMode.off => strings.replayGainOff,
       ReplayGainMode.track => strings.replayGainTrack,
@@ -1309,7 +1478,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               color: tokens.surfaceColor,
-              borderRadius: BorderRadius.circular(tokens.radiusMd),
+              borderRadius: BorderRadius.circular(tokens.cardRadius),
               border: Border.all(
                 color: tokens.borderColor.withValues(alpha: 0.8),
               ),
@@ -1320,7 +1489,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                 Row(
                   children: [
                     ClipRRect(
-                      borderRadius: BorderRadius.circular(5),
+                      borderRadius: BorderRadius.circular(tokens.radiusSm),
                       child: SizedBox(
                         width: 44,
                         height: 28,
@@ -1417,7 +1586,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     required IconData icon,
     required String label,
     required String value,
-    required SoneaThemeTokens tokens,
+    required LirveloThemeTokens tokens,
   }) {
     return Row(
       children: [
@@ -1451,7 +1620,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   }
 
   Widget _buildLiveScanCard({
-    required SoneaThemeTokens tokens,
+    required LirveloThemeTokens tokens,
     required AppStrings strings,
     required bool isScanning,
     required int processed,
@@ -1463,7 +1632,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: tokens.surfaceColor,
-        borderRadius: BorderRadius.circular(tokens.radiusMd),
+        borderRadius: BorderRadius.circular(tokens.cardRadius),
         border: Border.all(
           color: isScanning
               ? tokens.accentColor.withValues(alpha: 0.55)
@@ -1534,13 +1703,13 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   }
 
   Widget _buildCard({
-    required SoneaThemeTokens tokens,
+    required LirveloThemeTokens tokens,
     required Widget child,
   }) {
     return Material(
       color: tokens.surfaceColor,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(tokens.radiusMd),
+        borderRadius: BorderRadius.circular(tokens.cardRadius),
         side: BorderSide(color: tokens.borderColor.withValues(alpha: 0.78)),
       ),
       clipBehavior: Clip.antiAlias,
@@ -1549,7 +1718,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   }
 
   Widget _buildSegmentedRow<T>({
-    required SoneaThemeTokens tokens,
+    required LirveloThemeTokens tokens,
     required T selected,
     required List<(T, String, Key)> options,
     required ValueChanged<T> onSelected,
@@ -1558,7 +1727,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: tokens.elevatedSurfaceColor,
-        borderRadius: BorderRadius.circular(tokens.radiusSm + 2),
+        borderRadius: BorderRadius.circular(tokens.controlRadius),
         border: Border.all(color: tokens.borderColor.withValues(alpha: 0.6)),
       ),
       child: Row(
@@ -1569,8 +1738,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                 key: key,
                 borderRadius: BorderRadius.circular(tokens.radiusSm),
                 onTap: () => onSelected(value),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
+                child: MotionSelectionSurface(
                   padding: const EdgeInsets.symmetric(
                     vertical: 8,
                     horizontal: 4,
@@ -1588,8 +1756,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 12,
-                      fontWeight:
-                          value == selected ? FontWeight.w700 : FontWeight.w500,
+                      fontWeight: value == selected
+                          ? FontWeight.w700
+                          : FontWeight.w500,
                       color: value == selected
                           ? tokens.onAccentColor
                           : tokens.subtextColor,

@@ -1,12 +1,17 @@
+import 'package:lirvelo/ui/components/motion_bottom_sheet.dart';
+import 'package:lirvelo/ui/components/motion_tween.dart';
+import 'package:lirvelo/ui/components/online_consent_dialog.dart';
+
 import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:sonea/core/app_logger.dart';
-import 'package:sonea/l10n/app_strings.dart';
-import 'package:sonea/playback/lyrics_controller.dart';
-import 'package:sonea/src/rust/api/library.dart' as rust_lib;
-import 'package:sonea/src/rust/api/lyrics.dart' as rust_lyrics;
-import 'package:sonea/theme/sonea_theme_tokens.dart';
+import 'package:lirvelo/core/app_logger.dart';
+import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/playback/lyrics_controller.dart';
+import 'package:lirvelo/src/rust/api/library.dart' as rust_lib;
+import 'package:lirvelo/src/rust/api/lyrics.dart' as rust_lyrics;
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 
 /// Opens the Lyrics Search & Manual Paste modal sheet.
 /// Pass [initialTab] = 1 to jump straight to the Paste / Edit Lyrics tab.
@@ -15,19 +20,18 @@ Future<bool> showLyricsSearchSheet(
   required rust_lib.Track track,
   int initialTab = 0,
 }) async {
-  final result = await showModalBottomSheet<bool>(
+  final result = await showMotionBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (_) => LyricsSearchSheet(
-      track: track,
-      initialTab: initialTab,
-    ),
+    builder: (_) => LyricsSearchSheet(track: track, initialTab: initialTab),
   );
   return result ?? false;
 }
 
-final RegExp _lrcTimestampPattern = RegExp(r'\[\d{1,3}:\d{2}(?:[.,]\d{1,3})?\]');
+final RegExp _lrcTimestampPattern = RegExp(
+  r'\[\d{1,3}:\d{2}(?:[.,]\d{1,3})?\]',
+);
 
 class LyricsSearchSheet extends ConsumerStatefulWidget {
   const LyricsSearchSheet({
@@ -110,6 +114,11 @@ class _LyricsSearchSheetState extends ConsumerState<LyricsSearchSheet> {
   Future<void> _runSearch() async {
     final query = _queryController.text.trim();
     if (query.isEmpty || _isSearching) return;
+    if (!await requestOnlineConsent(context, ref.read(stringsProvider)) ||
+        !mounted ||
+        _isSearching) {
+      return;
+    }
     final artist = _artistController.text.trim();
     final durMs = widget.track.durationMs?.toInt();
     final durSecs = (durMs != null && durMs > 0) ? (durMs ~/ 1000) : null;
@@ -120,12 +129,13 @@ class _LyricsSearchSheetState extends ConsumerState<LyricsSearchSheet> {
     });
 
     try {
-      final results =
-          await ref.read(lyricsControllerProvider.notifier).searchCandidates(
-                query: query,
-                artist: artist.isEmpty ? null : artist,
-                durationSecs: durSecs,
-              );
+      final results = await ref
+          .read(lyricsControllerProvider.notifier)
+          .searchCandidates(
+            query: query,
+            artist: artist.isEmpty ? null : artist,
+            durationSecs: durSecs,
+          );
       if (mounted) {
         setState(() {
           _candidates = results;
@@ -151,7 +161,9 @@ class _LyricsSearchSheetState extends ConsumerState<LyricsSearchSheet> {
     if (_isApplying) return;
     setState(() => _isApplying = true);
     try {
-      await ref.read(lyricsControllerProvider.notifier).applyCustomLyrics(
+      await ref
+          .read(lyricsControllerProvider.notifier)
+          .applyCustomLyrics(
             trackId: widget.track.id.toInt(),
             syncedLrc: candidate.syncedLrc,
             plainLyrics: candidate.plainLyrics,
@@ -186,7 +198,9 @@ class _LyricsSearchSheetState extends ConsumerState<LyricsSearchSheet> {
 
     final looksSynced = _lrcTimestampPattern.hasMatch(raw);
     try {
-      await ref.read(lyricsControllerProvider.notifier).applyCustomLyrics(
+      await ref
+          .read(lyricsControllerProvider.notifier)
+          .applyCustomLyrics(
             trackId: widget.track.id.toInt(),
             syncedLrc: looksSynced ? raw : null,
             plainLyrics: looksSynced ? null : raw,
@@ -209,7 +223,7 @@ class _LyricsSearchSheetState extends ConsumerState<LyricsSearchSheet> {
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(stringsProvider);
-    final tokens = SoneaThemeTokens.of(context);
+    final tokens = LirveloThemeTokens.of(context);
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
     return Padding(
@@ -340,8 +354,9 @@ class _LyricsSearchSheetState extends ConsumerState<LyricsSearchSheet> {
                           filled: true,
                           fillColor: tokens.elevatedSurfaceColor,
                           border: OutlineInputBorder(
-                            borderRadius:
-                                BorderRadius.circular(tokens.radiusMd),
+                            borderRadius: BorderRadius.circular(
+                              tokens.radiusMd,
+                            ),
                             borderSide: BorderSide(color: tokens.borderColor),
                           ),
                         ),
@@ -369,10 +384,12 @@ class _LyricsSearchSheetState extends ConsumerState<LyricsSearchSheet> {
                                 filled: true,
                                 fillColor: tokens.elevatedSurfaceColor,
                                 border: OutlineInputBorder(
-                                  borderRadius:
-                                      BorderRadius.circular(tokens.radiusMd),
-                                  borderSide:
-                                      BorderSide(color: tokens.borderColor),
+                                  borderRadius: BorderRadius.circular(
+                                    tokens.radiusMd,
+                                  ),
+                                  borderSide: BorderSide(
+                                    color: tokens.borderColor,
+                                  ),
                                 ),
                               ),
                             ),
@@ -392,8 +409,9 @@ class _LyricsSearchSheetState extends ConsumerState<LyricsSearchSheet> {
                             icon: const Icon(Icons.search_rounded, size: 18),
                             label: Text(
                               strings.searchLyricsButton,
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.w700),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                         ],
@@ -406,13 +424,9 @@ class _LyricsSearchSheetState extends ConsumerState<LyricsSearchSheet> {
                   height: 1,
                   color: tokens.borderColor.withValues(alpha: 0.6),
                 ),
-                Expanded(
-                  child: _buildResultsBody(strings, tokens),
-                ),
+                Expanded(child: _buildResultsBody(strings, tokens)),
               ] else ...[
-                Expanded(
-                  child: _buildPasteBody(strings, tokens),
-                ),
+                Expanded(child: _buildPasteBody(strings, tokens)),
               ],
             ],
           ),
@@ -426,7 +440,7 @@ class _LyricsSearchSheetState extends ConsumerState<LyricsSearchSheet> {
     required String label,
     required IconData icon,
     required bool selected,
-    required SoneaThemeTokens tokens,
+    required LirveloThemeTokens tokens,
     required VoidCallback onTap,
   }) {
     return Expanded(
@@ -434,8 +448,7 @@ class _LyricsSearchSheetState extends ConsumerState<LyricsSearchSheet> {
         key: key,
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
+        child: MotionSelectionSurface(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
           decoration: BoxDecoration(
             color: selected ? tokens.accentColor : Colors.transparent,
@@ -458,8 +471,9 @@ class _LyricsSearchSheetState extends ConsumerState<LyricsSearchSheet> {
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color:
-                        selected ? tokens.onAccentColor : tokens.subtextColor,
+                    color: selected
+                        ? tokens.onAccentColor
+                        : tokens.subtextColor,
                   ),
                 ),
               ),
@@ -470,7 +484,7 @@ class _LyricsSearchSheetState extends ConsumerState<LyricsSearchSheet> {
     );
   }
 
-  Widget _buildPasteBody(AppStrings strings, SoneaThemeTokens tokens) {
+  Widget _buildPasteBody(AppStrings strings, LirveloThemeTokens tokens) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
       child: Column(
@@ -544,7 +558,7 @@ class _LyricsSearchSheetState extends ConsumerState<LyricsSearchSheet> {
     );
   }
 
-  Widget _buildResultsBody(AppStrings strings, SoneaThemeTokens tokens) {
+  Widget _buildResultsBody(AppStrings strings, LirveloThemeTokens tokens) {
     if (_isSearching || _isApplying) {
       return Center(
         child: Padding(

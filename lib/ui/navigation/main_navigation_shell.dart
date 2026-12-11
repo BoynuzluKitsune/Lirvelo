@@ -1,17 +1,17 @@
+import 'package:lirvelo/ui/components/motion_tween.dart';
+import 'package:lirvelo/core/app_lifecycle_provider.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:sonea/l10n/app_strings.dart';
-import 'package:sonea/library/library_controller.dart' show libraryProvider;
-import 'package:sonea/playback/playback_controller.dart'
-    show widgetOpenNowPlayingProvider;
-import 'package:sonea/theme/sonea_theme_tokens.dart';
-import 'package:sonea/theme/theme_controller.dart';
-import 'package:sonea/ui/library/library_tab.dart';
-import 'package:sonea/ui/mini_player/floating_mini_player.dart';
-import 'package:sonea/ui/navigation/navigation_back_controller.dart';
-import 'package:sonea/ui/now_playing/now_playing_screen.dart';
-import 'package:sonea/ui/playlists/playlists_tab.dart';
-import 'package:sonea/ui/settings/settings_tab.dart';
+import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/library/library_controller.dart' show libraryProvider;
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/theme/theme_controller.dart';
+import 'package:lirvelo/ui/library/library_tab.dart';
+import 'package:lirvelo/ui/navigation/player_host.dart';
+import 'package:lirvelo/ui/navigation/navigation_back_controller.dart';
+import 'package:lirvelo/ui/playlists/playlists_tab.dart';
+import 'package:lirvelo/ui/settings/settings_tab.dart';
 
 class MainNavigationShell extends ConsumerStatefulWidget {
   const MainNavigationShell({super.key});
@@ -44,119 +44,186 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     });
   }
 
-  static const _pages = [
-    LibraryTab(),
-    PlaylistsTab(),
-    SettingsTab(),
-  ];
+  static const _pages = [LibraryTab(), PlaylistsTab(), SettingsTab()];
 
   @override
   Widget build(BuildContext context) {
-    ref.listen<int>(widgetOpenNowPlayingProvider, (prev, next) {
-      if (prev != null && next > prev && mounted) {
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const NowPlayingScreen()),
-        );
-      }
-    });
-
     final strings = ref.watch(stringsProvider);
-    final tokens = SoneaThemeTokens.of(context);
+    final tokens = LirveloThemeTokens.of(context);
+    final motion = LirveloMotionSpec.of(context);
+    final tabDuration = motion.fadeDuration(motion.durationControl);
+    final foreground = ref.watch(appForegroundProvider);
     final navState = ref.watch(navigationBackProvider);
     final navNotifier = ref.read(navigationBackProvider.notifier);
 
-    return PopScope(
-      canPop: navState.canPopApp,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
-        final poppedSubTab = navNotifier.handleBackPress();
-        if (poppedSubTab != null) {
-          ref.read(libraryProvider.notifier).setTab(poppedSubTab);
-        }
-      },
-      child: Scaffold(
-        backgroundColor: tokens.backgroundColor,
-        body: Stack(
-          children: [
-            IndexedStack(
-              index: navState.currentTab,
-              children: _pages,
-            ),
-
-            // Mini player + Floating Pill Dock at bottom
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: SafeArea(
-                top: false,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: tokens.isLight
+            ? Brightness.dark
+            : Brightness.light,
+        systemNavigationBarColor: tokens.backgroundColor,
+        systemNavigationBarDividerColor: Colors.transparent,
+        systemNavigationBarIconBrightness: tokens.isLight
+            ? Brightness.dark
+            : Brightness.light,
+      ),
+      child: TickerMode(
+        enabled: foreground,
+        child: PlayerHost(
+          shellCanPop: navState.canPopApp,
+          onShellBack: () {
+            final poppedSubTab = navNotifier.handleBackPress();
+            if (poppedSubTab != null) {
+              ref.read(libraryProvider.notifier).setTab(poppedSubTab);
+            }
+          },
+          shellBuilder: (mini) => Scaffold(
+            backgroundColor: tokens.backgroundColor,
+            body: Stack(
+              children: [
+                Stack(
+                  fit: StackFit.expand,
                   children: [
-                    const FloatingMiniPlayer(),
-
-                    // Floating Minimalist Icon Dock
-                    Container(
-                      key: const Key('floating_nav_dock'),
-                      margin: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 6,
+                    for (var index = 0; index < _pages.length; index++)
+                      _TabPage(
+                        key: ValueKey(index),
+                        selected: index == navState.currentTab,
+                        foreground: foreground,
+                        duration: tabDuration,
+                        slide: motion.spatialMotionEnabled,
+                        direction: index == 0 ? -1 : 1,
+                        child: _pages[index],
                       ),
-                      decoration: BoxDecoration(
-                        color: tokens.surfaceColor.withValues(alpha: 0.96),
-                        borderRadius: BorderRadius.circular(tokens.radiusLg),
-                        border: Border.all(
-                          color: tokens.borderColor.withValues(alpha: 0.7),
-                          width: 1,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(
-                              alpha: tokens.isLight ? 0.06 : 0.18,
-                            ),
-                            blurRadius: 6,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: Row(
-                        children: [
-                          _buildNavItem(
-                            index: 0,
-                            currentIndex: navState.currentTab,
-                            icon: Icons.library_music_outlined,
-                            activeIcon: Icons.library_music_rounded,
-                            label: strings.tabLibrary,
-                            tokens: tokens,
-                            onTap: () => navNotifier.selectTab(0),
-                          ),
-                          _buildNavItem(
-                            index: 1,
-                            currentIndex: navState.currentTab,
-                            icon: Icons.queue_music_outlined,
-                            activeIcon: Icons.queue_music_rounded,
-                            label: strings.tabPlaylists,
-                            tokens: tokens,
-                            onTap: () => navNotifier.selectTab(1),
-                          ),
-                          _buildNavItem(
-                            index: 2,
-                            currentIndex: navState.currentTab,
-                            icon: Icons.settings_outlined,
-                            activeIcon: Icons.settings_rounded,
-                            label: strings.tabSettings,
-                            tokens: tokens,
-                            onTap: () => navNotifier.selectTab(2),
-                          ),
-                        ],
-                      ),
-                    ),
                   ],
                 ),
-              ),
+
+                // Mini player + Floating Pill Dock at bottom
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: SafeArea(
+                    top: false,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        mini,
+
+                        // Floating Minimalist Icon Dock
+                        Container(
+                          key: const Key('floating_nav_dock'),
+                          margin: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Color.alphaBlend(
+                              tokens.surfaceColor,
+                              tokens.backgroundColor,
+                            ),
+                            borderRadius: BorderRadius.circular(
+                              tokens.radiusLg,
+                            ),
+                            border: Border.all(
+                              color: tokens.borderColor.withValues(alpha: 0.7),
+                              width: 1,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(
+                                  alpha: tokens.isLight ? 0.06 : 0.18,
+                                ),
+                                blurRadius: 6,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              Positioned.fill(
+                                child: LayoutBuilder(
+                                  builder: (context, constraints) {
+                                    final cellWidth =
+                                        constraints.maxWidth / _pages.length;
+                                    return MotionTween<double>(
+                                      tween: Tween(
+                                        end: navState.currentTab.toDouble(),
+                                      ),
+                                      duration: motion.spatialMotionEnabled
+                                          ? tabDuration
+                                          : Duration.zero,
+                                      curve: LirveloMotionSpec.curveStandard,
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: tokens.accentColor.withValues(
+                                            alpha: 0.16,
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            tokens.radiusPill,
+                                          ),
+                                        ),
+                                      ),
+                                      builder: (_, position, child) => Stack(
+                                        children: [
+                                          Positioned(
+                                            left:
+                                                (position + .5) * cellWidth -
+                                                32,
+                                            top: 0,
+                                            bottom: 0,
+                                            width: 64,
+                                            child: child!,
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                              Row(
+                                children: [
+                                  _buildNavItem(
+                                    index: 0,
+                                    currentIndex: navState.currentTab,
+                                    icon: Icons.library_music_outlined,
+                                    activeIcon: Icons.library_music_rounded,
+                                    label: strings.tabLibrary,
+                                    tokens: tokens,
+                                    onTap: () => navNotifier.selectTab(0),
+                                  ),
+                                  _buildNavItem(
+                                    index: 1,
+                                    currentIndex: navState.currentTab,
+                                    icon: Icons.queue_music_outlined,
+                                    activeIcon: Icons.queue_music_rounded,
+                                    label: strings.tabPlaylists,
+                                    tokens: tokens,
+                                    onTap: () => navNotifier.selectTab(1),
+                                  ),
+                                  _buildNavItem(
+                                    index: 2,
+                                    currentIndex: navState.currentTab,
+                                    icon: Icons.settings_outlined,
+                                    activeIcon: Icons.settings_rounded,
+                                    label: strings.tabSettings,
+                                    tokens: tokens,
+                                    onTap: () => navNotifier.selectTab(2),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -168,7 +235,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     required IconData icon,
     required IconData activeIcon,
     required String label,
-    required SoneaThemeTokens tokens,
+    required LirveloThemeTokens tokens,
     required VoidCallback onTap,
   }) {
     final isSelected = currentIndex == index;
@@ -185,46 +252,57 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
             onTap: onTap,
             behavior: HitTestBehavior.opaque,
             child: Center(
-              child: AnimatedContainer(
-                duration: tokens.reduceMotion
-                    ? Duration.zero
-                    : const Duration(milliseconds: 180),
-                curve: Curves.easeOutCubic,
-                width: 64,
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                decoration: BoxDecoration(
-                  color: isSelected
-                      ? tokens.accentColor.withValues(alpha: 0.16)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(tokens.radiusPill),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      isSelected ? activeIcon : icon,
-                      size: 23,
-                      color:
-                          isSelected ? tokens.accentColor : tokens.subtextColor,
-                    ),
-                    const SizedBox(height: 3),
-                    AnimatedContainer(
-                      duration: tokens.reduceMotion
-                          ? Duration.zero
-                          : const Duration(milliseconds: 180),
-                      curve: Curves.easeOutCubic,
-                      width: isSelected ? 14 : 0,
-                      height: 2.5,
-                      decoration: BoxDecoration(
-                        color: isSelected
-                            ? tokens.accentColor
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ],
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 9),
+                child: Icon(
+                  isSelected ? activeIcon : icon,
+                  size: 23,
+                  color: isSelected ? tokens.accentColor : tokens.subtextColor,
                 ),
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TabPage extends StatelessWidget {
+  const _TabPage({
+    super.key,
+    required this.selected,
+    required this.foreground,
+    required this.duration,
+    required this.slide,
+    required this.direction,
+    required this.child,
+  });
+
+  final bool selected, foreground, slide;
+  final Duration duration;
+  final double direction;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return MotionTween<double>(
+      tween: Tween(end: selected ? 1.0 : 0.0),
+      duration: duration,
+      curve: LirveloMotionSpec.curveStandard,
+      child: TickerMode(
+        enabled: selected && foreground,
+        child: RepaintBoundary(child: child),
+      ),
+      builder: (_, opacity, child) => Offstage(
+        offstage: opacity == 0 && !selected,
+        child: IgnorePointer(
+          ignoring: !selected,
+          child: ExcludeSemantics(
+            excluding: !selected,
+            child: Transform.translate(
+              offset: Offset(slide ? direction * 8 * (1 - opacity) : 0, 0),
+              child: Opacity(key: key, opacity: opacity, child: child),
             ),
           ),
         ),

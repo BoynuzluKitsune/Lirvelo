@@ -1,12 +1,13 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:sonea/theme/sonea_theme_tokens.dart';
+import 'package:lirvelo/theme/dynamic_cover_theme_service.dart';
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 final themeControllerProvider =
-    NotifierProvider<ThemeController, SoneaThemeTokens>(ThemeController.new);
+    NotifierProvider<ThemeController, LirveloThemeTokens>(ThemeController.new);
 
-class ThemeController extends Notifier<SoneaThemeTokens> {
+class ThemeController extends Notifier<LirveloThemeTokens> {
   static const _kPackIdKey = 'theme_pack_id';
   static const _kThemeModeKey = 'theme_appearance_mode';
   static const _kCornerRadiusKey = 'theme_corner_radius';
@@ -18,15 +19,19 @@ class ThemeController extends Notifier<SoneaThemeTokens> {
   static const _kProgressStyleKey = 'theme_progress_style';
   static const _kAlphabetScrollerKey = 'theme_alphabet_scroller';
   static const _kReduceMotionKey = 'theme_reduce_motion';
+  static const _kDynamicCoverKey = 'theme_dynamic_cover';
+  static const _kAnimationSpeedKey = 'theme_animation_speed';
+  static const _kPureBlackKey = 'theme_pure_black';
 
   SharedPreferences? _prefs;
   bool _hasCustomCornerRadius = false;
+  int? _activeDynamicSeedArgb;
 
   @override
-  SoneaThemeTokens build() {
+  LirveloThemeTokens build() {
     _initPrefs();
     final brightness = _effectiveBrightnessFor(ThemeMode.system);
-    return SoneaThemePalette.wada255
+    return LirveloThemePalette.wada255
         .forBrightness(brightness)
         .copyWith(themeMode: ThemeMode.system);
   }
@@ -61,10 +66,55 @@ class ThemeController extends Notifier<SoneaThemeTokens> {
     };
   }
 
+  LirveloThemeTokens _buildResolvedState({
+    required String packId,
+    required ThemeMode themeMode,
+    double? cornerRadius,
+    required bool showFormatBadges,
+    required bool showTrackDuration,
+    required bool compactListMode,
+    required bool useDynamicCoverGlow,
+    required int startupTab,
+    required ProgressBarStyle progressBarStyle,
+    required bool showAlphabetScroller,
+    required bool reduceMotion,
+    required bool dynamicCoverTheme,
+    AnimationSpeed? animationSpeed,
+    bool? isPureBlack,
+  }) {
+    final palette = LirveloThemePalette.findById(packId);
+    final brightness = _effectiveBrightnessFor(themeMode);
+    final base = palette
+        .forBrightness(brightness)
+        .copyWith(
+          themeMode: themeMode,
+          cornerRadius: cornerRadius,
+          showFormatBadges: showFormatBadges,
+          showTrackDuration: showTrackDuration,
+          compactListMode: compactListMode,
+          useDynamicCoverGlow: useDynamicCoverGlow,
+          startupTab: startupTab,
+          progressBarStyle: progressBarStyle,
+          showAlphabetScroller: showAlphabetScroller,
+          reduceMotion: reduceMotion,
+          animationSpeed: animationSpeed ?? state.animationSpeed,
+          dynamicCoverTheme: dynamicCoverTheme,
+          isPureBlack: isPureBlack ?? state.isPureBlack,
+          clearDynamicSeed: true,
+        );
+    final withSeed = (dynamicCoverTheme && _activeDynamicSeedArgb != null)
+        ? applyDynamicSeedToTokens(
+            base: base,
+            seedArgb: _activeDynamicSeedArgb!,
+          )
+        : base;
+    return withSeed.applyPureBlackIfNeeded();
+  }
+
   Future<void> _initPrefs() async {
     final prefs = await _ensurePrefs();
     final savedPackId = prefs.getString(_kPackIdKey);
-    final palette = SoneaThemePalette.findById(savedPackId);
+    final palette = LirveloThemePalette.findById(savedPackId);
 
     // Migrate removed legacy theme IDs cleanly to 'wada_255'.
     if (savedPackId != null && savedPackId != palette.id) {
@@ -72,8 +122,6 @@ class ThemeController extends Notifier<SoneaThemeTokens> {
     }
 
     final mode = _decodeThemeMode(prefs.getString(_kThemeModeKey));
-    final brightness = _effectiveBrightnessFor(mode);
-    final basePack = palette.forBrightness(brightness);
 
     final customRadius = prefs.getDouble(_kCornerRadiusKey);
     _hasCustomCornerRadius = customRadius != null;
@@ -86,8 +134,19 @@ class ThemeController extends Notifier<SoneaThemeTokens> {
         prefs.getInt(_kProgressStyleKey) ?? ProgressBarStyle.thinLine.index;
     final customScroller = prefs.getBool(_kAlphabetScrollerKey) ?? true;
     final customReduceMotion = prefs.getBool(_kReduceMotionKey) ?? false;
+    final speedIdx = prefs.getInt(_kAnimationSpeedKey);
+    var customSpeed = speedIdx == null
+        ? AnimationSpeed.normal
+        : AnimationSpeed.values[speedIdx.clamp(
+            0,
+            AnimationSpeed.values.length - 1,
+          )];
+    if (customReduceMotion) customSpeed = AnimationSpeed.off;
+    final customDynamicCover = prefs.getBool(_kDynamicCoverKey) ?? false;
+    final customPureBlack = prefs.getBool(_kPureBlackKey) ?? false;
 
-    state = basePack.copyWith(
+    state = _buildResolvedState(
+      packId: palette.id,
       themeMode: mode,
       cornerRadius: customRadius,
       showFormatBadges: customBadges,
@@ -95,19 +154,20 @@ class ThemeController extends Notifier<SoneaThemeTokens> {
       compactListMode: customCompact,
       useDynamicCoverGlow: customGlow,
       startupTab: customStartupTab,
-      progressBarStyle: ProgressBarStyle.values[
-          customStyleIdx.clamp(0, ProgressBarStyle.values.length - 1)],
+      progressBarStyle: ProgressBarStyle
+          .values[customStyleIdx.clamp(0, ProgressBarStyle.values.length - 1)],
       showAlphabetScroller: customScroller,
-      reduceMotion: customReduceMotion,
+      reduceMotion: customReduceMotion || customSpeed == AnimationSpeed.off,
+      animationSpeed: customSpeed,
+      dynamicCoverTheme: customDynamicCover,
+      isPureBlack: customPureBlack,
     );
   }
 
   Future<void> selectPack(String packId) async {
-    final palette = SoneaThemePalette.findById(packId);
-    final brightness = _effectiveBrightnessFor(state.themeMode);
-    final basePack = palette.forBrightness(brightness);
-
-    state = basePack.copyWith(
+    final palette = LirveloThemePalette.findById(packId);
+    state = _buildResolvedState(
+      packId: palette.id,
       themeMode: state.themeMode,
       cornerRadius: _hasCustomCornerRadius ? state.cornerRadius : null,
       showFormatBadges: state.showFormatBadges,
@@ -118,6 +178,7 @@ class ThemeController extends Notifier<SoneaThemeTokens> {
       progressBarStyle: state.progressBarStyle,
       showAlphabetScroller: state.showAlphabetScroller,
       reduceMotion: state.reduceMotion,
+      dynamicCoverTheme: state.dynamicCoverTheme,
     );
 
     final prefs = await _ensurePrefs();
@@ -126,11 +187,8 @@ class ThemeController extends Notifier<SoneaThemeTokens> {
 
   Future<void> setThemeMode(ThemeMode mode) async {
     if (state.themeMode == mode) return;
-    final palette = SoneaThemePalette.findById(state.packId);
-    final brightness = _effectiveBrightnessFor(mode);
-    final basePack = palette.forBrightness(brightness);
-
-    state = basePack.copyWith(
+    state = _buildResolvedState(
+      packId: state.packId,
       themeMode: mode,
       cornerRadius: _hasCustomCornerRadius ? state.cornerRadius : null,
       showFormatBadges: state.showFormatBadges,
@@ -141,6 +199,7 @@ class ThemeController extends Notifier<SoneaThemeTokens> {
       progressBarStyle: state.progressBarStyle,
       showAlphabetScroller: state.showAlphabetScroller,
       reduceMotion: state.reduceMotion,
+      dynamicCoverTheme: state.dynamicCoverTheme,
     );
 
     final prefs = await _ensurePrefs();
@@ -154,11 +213,11 @@ class ThemeController extends Notifier<SoneaThemeTokens> {
     await prefs.setDouble(_kCornerRadiusKey, radius);
   }
 
-  Future<void> setCornerStyle(SoneaCornerStyle style) async {
+  Future<void> setCornerStyle(LirveloCornerStyle style) async {
     final radius = switch (style) {
-      SoneaCornerStyle.sharp => 4.0,
-      SoneaCornerStyle.soft => 12.0,
-      SoneaCornerStyle.rounded => 20.0,
+      LirveloCornerStyle.sharp => 4.0,
+      LirveloCornerStyle.soft => 12.0,
+      LirveloCornerStyle.rounded => 20.0,
     };
     await setCornerRadius(radius);
   }
@@ -206,17 +265,103 @@ class ThemeController extends Notifier<SoneaThemeTokens> {
   }
 
   Future<void> setReduceMotion(bool enabled) async {
-    state = state.copyWith(reduceMotion: enabled);
+    final speed = enabled
+        ? AnimationSpeed.off
+        : (state.animationSpeed == AnimationSpeed.off
+              ? AnimationSpeed.normal
+              : state.animationSpeed);
+    state = state.copyWith(reduceMotion: enabled, animationSpeed: speed);
     final prefs = await _ensurePrefs();
     await prefs.setBool(_kReduceMotionKey, enabled);
+    await prefs.setInt(_kAnimationSpeedKey, speed.index);
   }
 
-  /// Restores Sonea's recommended visual defaults cleanly without touching
+  Future<void> setAnimationSpeed(AnimationSpeed speed) async {
+    state = state.copyWith(
+      animationSpeed: speed,
+      reduceMotion: speed == AnimationSpeed.off,
+    );
+    final prefs = await _ensurePrefs();
+    await prefs.setInt(_kAnimationSpeedKey, speed.index);
+    await prefs.setBool(_kReduceMotionKey, speed == AnimationSpeed.off);
+  }
+
+  Future<void> setPureBlack(bool enabled) async {
+    state = _buildResolvedState(
+      packId: state.packId,
+      themeMode: state.themeMode,
+      cornerRadius: _hasCustomCornerRadius ? state.cornerRadius : null,
+      showFormatBadges: state.showFormatBadges,
+      showTrackDuration: state.showTrackDuration,
+      compactListMode: state.compactListMode,
+      useDynamicCoverGlow: state.useDynamicCoverGlow,
+      startupTab: state.startupTab,
+      progressBarStyle: state.progressBarStyle,
+      showAlphabetScroller: state.showAlphabetScroller,
+      reduceMotion: state.reduceMotion,
+      dynamicCoverTheme: state.dynamicCoverTheme,
+      isPureBlack: enabled,
+    );
+    final prefs = await _ensurePrefs();
+    await prefs.setBool(_kPureBlackKey, enabled);
+  }
+
+  Future<void> setDynamicCoverTheme(bool enabled) async {
+    state = _buildResolvedState(
+      packId: state.packId,
+      themeMode: state.themeMode,
+      cornerRadius: _hasCustomCornerRadius ? state.cornerRadius : null,
+      showFormatBadges: state.showFormatBadges,
+      showTrackDuration: state.showTrackDuration,
+      compactListMode: state.compactListMode,
+      useDynamicCoverGlow: state.useDynamicCoverGlow,
+      startupTab: state.startupTab,
+      progressBarStyle: state.progressBarStyle,
+      showAlphabetScroller: state.showAlphabetScroller,
+      reduceMotion: state.reduceMotion,
+      dynamicCoverTheme: enabled,
+    );
+    final prefs = await _ensurePrefs();
+    await prefs.setBool(_kDynamicCoverKey, enabled);
+  }
+
+  void applyDynamicCoverSeed(int? seedArgb) {
+    _activeDynamicSeedArgb = seedArgb;
+    if (!state.dynamicCoverTheme) return;
+    if (seedArgb == null) {
+      state = _buildResolvedState(
+        packId: state.packId,
+        themeMode: state.themeMode,
+        cornerRadius: _hasCustomCornerRadius ? state.cornerRadius : null,
+        showFormatBadges: state.showFormatBadges,
+        showTrackDuration: state.showTrackDuration,
+        compactListMode: state.compactListMode,
+        useDynamicCoverGlow: state.useDynamicCoverGlow,
+        startupTab: state.startupTab,
+        progressBarStyle: state.progressBarStyle,
+        showAlphabetScroller: state.showAlphabetScroller,
+        reduceMotion: state.reduceMotion,
+        dynamicCoverTheme: true,
+      );
+      return;
+    }
+    state = applyDynamicSeedToTokens(
+      base: state,
+      seedArgb: seedArgb,
+    ).applyPureBlackIfNeeded();
+  }
+
+  void clearDynamicCoverSeed() => applyDynamicCoverSeed(null);
+
+  /// Restores Lirvelo's recommended visual defaults cleanly without touching
   /// any library, playlist, favorite, or lyrics data.
   Future<void> resetToDefaults() async {
     _hasCustomCornerRadius = false;
+    _activeDynamicSeedArgb = null;
     final brightness = _effectiveBrightnessFor(ThemeMode.system);
-    state = SoneaThemePalette.wada255.forBrightness(brightness).copyWith(
+    state = LirveloThemePalette.wada255
+        .forBrightness(brightness)
+        .copyWith(
           themeMode: ThemeMode.system,
           progressBarStyle: ProgressBarStyle.thinLine,
           useDynamicCoverGlow: true,
@@ -226,6 +371,10 @@ class ThemeController extends Notifier<SoneaThemeTokens> {
           showAlphabetScroller: true,
           startupTab: 1,
           reduceMotion: false,
+          animationSpeed: AnimationSpeed.normal,
+          dynamicCoverTheme: false,
+          isPureBlack: false,
+          clearDynamicSeed: true,
         );
 
     final prefs = await _ensurePrefs();
@@ -241,6 +390,9 @@ class ThemeController extends Notifier<SoneaThemeTokens> {
       prefs.remove(_kProgressStyleKey),
       prefs.remove(_kAlphabetScrollerKey),
       prefs.remove(_kReduceMotionKey),
+      prefs.remove(_kDynamicCoverKey),
+      prefs.remove(_kAnimationSpeedKey),
+      prefs.remove(_kPureBlackKey),
     ]);
   }
 }

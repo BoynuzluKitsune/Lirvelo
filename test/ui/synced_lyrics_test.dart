@@ -1,13 +1,21 @@
+import 'package:lirvelo/core/online_consent.dart';
+
+import 'dart:async';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../support/mock_rust_consent.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:sonea/playback/lyrics_controller.dart';
-import 'package:sonea/playback/playback_backend.dart';
-import 'package:sonea/playback/playback_controller.dart';
-import 'package:sonea/src/rust/api/library.dart';
-import 'package:sonea/src/rust/api/lyrics.dart';
-import 'package:sonea/theme/sonea_theme_tokens.dart';
-import 'package:sonea/ui/now_playing/synced_lyrics_view.dart';
+import 'package:lirvelo/playback/lyrics_controller.dart';
+import 'package:lirvelo/playback/playback_backend.dart';
+import 'package:lirvelo/playback/playback_controller.dart';
+import 'package:lirvelo/src/rust/api/library.dart';
+import 'package:lirvelo/src/rust/api/lyrics.dart';
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/ui/now_playing/synced_lyrics_view.dart';
 
 class _FakePlaybackController extends PlaybackController {
   _FakePlaybackController(this._initial);
@@ -23,10 +31,7 @@ class _FakePlaybackController extends PlaybackController {
 }
 
 class _FakeLyricsController extends LyricsController {
-  _FakeLyricsController(
-    this._initial, {
-    this.mockCandidates = const [],
-  });
+  _FakeLyricsController(this._initial, {this.mockCandidates = const []});
   final LyricsState _initial;
   final List<LyricsCandidateDto> mockCandidates;
   String? appliedSource;
@@ -73,10 +78,7 @@ class _FakeLyricsController extends LyricsController {
 List<LyricLine> _sampleLines(int count) {
   return List.generate(
     count,
-    (i) => LyricLine(
-      timeMs: (i + 1) * 5000,
-      text: 'Lyric line #$i',
-    ),
+    (i) => LyricLine(timeMs: (i + 1) * 5000, text: 'Lyric line #$i'),
   );
 }
 
@@ -86,11 +88,14 @@ void main() {
       expect(findActiveLyricIndex(const [], 0), -1);
     });
 
-    test('highlights opening line (0) immediately at 0ms before first timestamp', () {
-      final lines = _sampleLines(10); // starts at 5000ms
-      expect(findActiveLyricIndex(lines, 0), 0);
-      expect(findActiveLyricIndex(lines, 2000), 0);
-    });
+    test(
+      'highlights opening line (0) immediately at 0ms before first timestamp',
+      () {
+        final lines = _sampleLines(10); // starts at 5000ms
+        expect(findActiveLyricIndex(lines, 0), 0);
+        expect(findActiveLyricIndex(lines, 2000), 0);
+      },
+    );
 
     test('applies lookahead and tracks mid-song and end-of-song lines', () {
       final lines = _sampleLines(10); // 5000, 10000, 15000, ...
@@ -157,7 +162,7 @@ void main() {
               lyricsControllerProvider.overrideWith(() => fakeLyrics),
             ],
             child: MaterialApp(
-              theme: SoneaThemePalette.wada255.tokens.toThemeData(),
+              theme: LirveloThemePalette.wada255.tokens.toThemeData(),
               home: const Scaffold(
                 body: SizedBox(
                   height: 320,
@@ -173,12 +178,21 @@ void main() {
         await tester.pumpAndSettle();
 
         // Search & Retry buttons must be accessible in the synced lyrics header.
-        expect(find.byKey(const Key('lyrics_search_header_btn')), findsOneWidget);
-        expect(find.byKey(const Key('lyrics_retry_header_btn')), findsOneWidget);
+        expect(
+          find.byKey(const Key('lyrics_search_header_btn')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('lyrics_retry_header_btn')),
+          findsOneWidget,
+        );
 
         // Active line #25 must be highlighted in accent color without any user tap.
         final activeText = tester.widget<Text>(find.text('Lyric line #25'));
-        expect(activeText.style?.color, SoneaThemePalette.wada255.tokens.accentColor);
+        expect(
+          activeText.style?.color,
+          LirveloThemePalette.wada255.tokens.accentColor,
+        );
         expect(activeText.style?.fontWeight, FontWeight.w700);
 
         // The scroll view must have automatically scrolled down from 0.0.
@@ -239,7 +253,7 @@ void main() {
               lyricsControllerProvider.overrideWith(() => fakeLyrics),
             ],
             child: MaterialApp(
-              theme: SoneaThemePalette.wada255.tokens.toThemeData(),
+              theme: LirveloThemePalette.wada255.tokens.toThemeData(),
               home: const Scaffold(
                 body: SizedBox(
                   height: 460,
@@ -270,6 +284,8 @@ void main() {
     testWidgets(
       'opens manual lyrics search sheet from empty state and applies NetEase synced candidate',
       (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final rustConsent = mockRustConsent();
         final track = Track(
           id: 42,
           path: '/music/idol.flac',
@@ -323,7 +339,7 @@ void main() {
               lyricsControllerProvider.overrideWith(() => fakeLyrics),
             ],
             child: MaterialApp(
-              theme: SoneaThemePalette.wada255.dark.toThemeData(),
+              theme: LirveloThemePalette.wada255.dark.toThemeData(),
               home: const Scaffold(
                 body: SizedBox(
                   height: 600,
@@ -337,10 +353,18 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('lyrics_retry_empty_btn')), findsOneWidget);
-        expect(find.byKey(const Key('lyrics_search_empty_btn')), findsOneWidget);
+        expect(
+          find.byKey(const Key('lyrics_search_empty_btn')),
+          findsOneWidget,
+        );
         expect(find.byKey(const Key('lyrics_paste_empty_btn')), findsOneWidget);
         await tester.tap(find.byKey(const Key('lyrics_search_empty_btn')));
         await tester.pumpAndSettle();
+
+        expect(find.text('Online access'), findsOneWidget);
+        await tester.tap(find.text('Allow'));
+        await tester.pumpAndSettle();
+        expect(rustConsent.granted, isTrue);
 
         // Both candidates with KuGou/Musixmatch source badges and duration must render cleanly.
         expect(find.text('KuGou'), findsOneWidget);
@@ -355,6 +379,9 @@ void main() {
         expect(fakeLyrics.appliedSynced, '[00:01.00]Picked synced line');
         expect(find.text('Picked synced line'), findsOneWidget);
         expect(tester.takeException(), isNull);
+        unawaited(updateOnlineConsent(false));
+        await tester.pump();
+        expect(rustConsent.granted, isFalse);
       },
     );
 
@@ -391,7 +418,7 @@ void main() {
               lyricsControllerProvider.overrideWith(() => fakeLyrics),
             ],
             child: MaterialApp(
-              theme: SoneaThemePalette.wada255.dark.toThemeData(),
+              theme: LirveloThemePalette.wada255.dark.toThemeData(),
               home: const Scaffold(
                 body: SizedBox(
                   height: 600,
@@ -463,7 +490,7 @@ void main() {
               lyricsControllerProvider.overrideWith(() => fakeLyrics),
             ],
             child: MaterialApp(
-              theme: SoneaThemePalette.wada255.dark.toThemeData(),
+              theme: LirveloThemePalette.wada255.dark.toThemeData(),
               home: const Scaffold(
                 body: SizedBox(
                   height: 600,
@@ -476,7 +503,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const Key('lyrics_instrumental_view')), findsOneWidget);
+        expect(
+          find.byKey(const Key('lyrics_instrumental_view')),
+          findsOneWidget,
+        );
         expect(find.byIcon(Icons.piano_rounded), findsOneWidget);
         expect(
           find.byKey(const Key('lyrics_instrumental_search_btn')),
@@ -541,7 +571,7 @@ void main() {
               ),
             ],
             child: MaterialApp(
-              theme: SoneaThemePalette.wada255.dark.toThemeData(),
+              theme: LirveloThemePalette.wada255.dark.toThemeData(),
               home: const Scaffold(
                 body: SizedBox(
                   height: 600,
@@ -555,8 +585,14 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(const Key('lyrics_romaji_cycle_btn')), findsNothing);
-        expect(find.byKey(const Key('lyrics_retry_header_btn')), findsOneWidget);
-        expect(find.byKey(const Key('lyrics_search_header_btn')), findsOneWidget);
+        expect(
+          find.byKey(const Key('lyrics_retry_header_btn')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('lyrics_search_header_btn')),
+          findsOneWidget,
+        );
 
         // Non-Latin Japanese lyrics show the cycle pill and cycle off -> under -> latin -> off.
         final trackJp = Track(
@@ -578,11 +614,7 @@ void main() {
           isSynced: true,
           isInstrumental: false,
           lines: const [
-            LyricLine(
-              timeMs: 0,
-              text: '東京の夜',
-              transliterated: 'Tokyo no yoru',
-            ),
+            LyricLine(timeMs: 0, text: '東京の夜', transliterated: 'Tokyo no yoru'),
           ],
         );
 
@@ -612,7 +644,7 @@ void main() {
               ),
             ],
             child: MaterialApp(
-              theme: SoneaThemePalette.wada255.dark.toThemeData(),
+              theme: LirveloThemePalette.wada255.dark.toThemeData(),
               home: const Scaffold(
                 body: SizedBox(
                   height: 600,

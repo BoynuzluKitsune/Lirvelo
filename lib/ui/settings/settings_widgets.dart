@@ -1,25 +1,32 @@
+import 'package:lirvelo/ui/components/motion_routes.dart';
+import 'package:lirvelo/ui/components/lirvelo_toast.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:sonea/core/app_logger.dart';
-import 'package:sonea/l10n/app_strings.dart';
-import 'package:sonea/theme/sonea_theme_tokens.dart';
-import 'package:sonea/ui/components/sonea_logo_mark.dart';
+import 'package:lirvelo/core/app_logger.dart';
+import 'package:lirvelo/core/app_version.dart';
+import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/ui/components/lirvelo_logo_mark.dart';
 
-const String kSoneaVersionFull = '1.2.1+4';
-const String kSoneaGithubRepoUrl = 'https://github.com/BoynuzluKitsune/Sonea';
-const String kSoneaGithubIssuesUrl =
-    'https://github.com/BoynuzluKitsune/Sonea/issues/new/choose';
-const String kSoneaGithubNewBugBaseUrl =
-    'https://github.com/BoynuzluKitsune/Sonea/issues/new';
-const String kSoneaGithubSponsorsUrl =
+export 'package:lirvelo/core/app_version.dart' show kLirveloVersionFull;
+
+const String kLirveloGithubRepoUrl =
+    'https://github.com/BoynuzluKitsune/Lirvelo';
+const String kLirveloGithubIssuesUrl =
+    'https://github.com/BoynuzluKitsune/Lirvelo/issues/new/choose';
+const String kLirveloGithubNewBugBaseUrl =
+    'https://github.com/BoynuzluKitsune/Lirvelo/issues/new';
+const String kLirveloGithubSponsorsUrl =
     'https://github.com/sponsors/BoynuzluKitsune';
-const String kSoneaBuyMeACoffeeUrl = 'https://buymeacoffee.com/kitsunerei';
+const String kLirveloBuyMeACoffeeUrl = 'https://buymeacoffee.com/kitsunerei';
 
-const MethodChannel _soneaLinkChannel = MethodChannel('com.sonea.app/library');
+const MethodChannel _lirveloLinkChannel = MethodChannel(
+  'com.lirvelo.app/library',
+);
 
 Future<Map<String, String>> fetchDeviceDiagnostics() async {
   try {
-    final raw = await _soneaLinkChannel.invokeMapMethod<String, String>(
+    final raw = await _lirveloLinkChannel.invokeMapMethod<String, String>(
       'getDeviceDiagnostics',
     );
     if (raw != null) return raw;
@@ -30,19 +37,23 @@ Future<Map<String, String>> fetchDeviceDiagnostics() async {
 }
 
 String buildPreFilledBugReportUrl({
-  required SoneaThemeTokens tokens,
+  required LirveloThemeTokens tokens,
   String? androidVersion,
   String? deviceModel,
   List<String>? recentErrors,
 }) {
   final modeLabel = tokens.themeMode.name;
   final themeSummary = '${tokens.packId} ($modeLabel)';
-  final errors = recentErrors ?? AppLogger.recentDiagnosticErrors(maxEntries: 5);
+  final errors =
+      recentErrors ?? AppLogger.recentDiagnosticErrors(maxEntries: 5);
   final diagLines = errors.isEmpty
       ? '- None'
-      : errors.map((e) => '- ${AppLogger.sanitizeDiagnosticLine(e)}').join('\n');
+      : errors
+            .map((e) => '- ${AppLogger.sanitizeDiagnosticLine(e)}')
+            .join('\n');
 
-  final rawBody = '''
+  final rawBody =
+      '''
 **Description**
 What went wrong?
 
@@ -54,7 +65,7 @@ What went wrong?
 What should have happened?
 
 **Environment**
-- Sonea version: $kSoneaVersionFull
+- Lirvelo version: $kLirveloVersionFull
 - Android version: ${androidVersion?.isNotEmpty == true ? androidVersion : 'Unknown'}
 - Device model: ${deviceModel?.isNotEmpty == true ? deviceModel : 'Unknown'}
 - Theme: $themeSummary
@@ -63,7 +74,7 @@ What should have happened?
 $diagLines
 ''';
   final body = rawBody.length > 1500 ? rawBody.substring(0, 1500) : rawBody;
-  return Uri.parse(kSoneaGithubNewBugBaseUrl)
+  return Uri.parse(kLirveloGithubNewBugBaseUrl)
       .replace(
         queryParameters: <String, String>{
           'template': 'bug_report.md',
@@ -73,9 +84,9 @@ $diagLines
       .toString();
 }
 
-Future<bool> openSoneaExternalUrl(String url) async {
+Future<bool> openLirveloExternalUrl(String url) async {
   try {
-    final result = await _soneaLinkChannel.invokeMethod<bool>(
+    final result = await _lirveloLinkChannel.invokeMethod<bool>(
       'openExternalUrl',
       {'url': url},
     );
@@ -99,7 +110,7 @@ class SettingsSubScreenScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = SoneaThemeTokens.of(context);
+    final tokens = LirveloThemeTokens.of(context);
     return Scaffold(
       backgroundColor: tokens.backgroundColor,
       appBar: AppBar(
@@ -141,7 +152,7 @@ class SettingsGroupHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = SoneaThemeTokens.of(context);
+    final tokens = LirveloThemeTokens.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
       child: Text(
@@ -167,11 +178,11 @@ class SettingsGroupCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = SoneaThemeTokens.of(context);
+    final tokens = LirveloThemeTokens.of(context);
     return Material(
       color: tokens.surfaceColor,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(tokens.radiusMd),
+        borderRadius: BorderRadius.circular(tokens.cardRadius),
         side: BorderSide(
           color: tokens.borderColor.withValues(alpha: 0.7),
           width: 0.75,
@@ -192,7 +203,7 @@ class SettingsDivider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = SoneaThemeTokens.of(context);
+    final tokens = LirveloThemeTokens.of(context);
     return Divider(
       height: 1,
       indent: 16,
@@ -204,11 +215,7 @@ class SettingsDivider extends StatelessWidget {
 
 /// Tinted `34x34` icon badge used on the Settings Hub and sub-screen rows.
 class SettingsIconBadge extends StatelessWidget {
-  const SettingsIconBadge({
-    super.key,
-    required this.icon,
-    required this.color,
-  });
+  const SettingsIconBadge({super.key, required this.icon, required this.color});
 
   final IconData icon;
   final Color color;
@@ -220,7 +227,9 @@ class SettingsIconBadge extends StatelessWidget {
       height: 34,
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(
+          LirveloThemeTokens.of(context).controlRadius,
+        ),
       ),
       alignment: Alignment.center,
       child: Icon(icon, size: 18, color: color),
@@ -247,7 +256,7 @@ class SettingsHubTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = SoneaThemeTokens.of(context);
+    final tokens = LirveloThemeTokens.of(context);
     return InkWell(
       onTap: onTap,
       child: Padding(
@@ -316,7 +325,7 @@ class SettingsSegmentedTile<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = SoneaThemeTokens.of(context);
+    final tokens = LirveloThemeTokens.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       child: Column(
@@ -334,10 +343,7 @@ class SettingsSegmentedTile<T> extends StatelessWidget {
             const SizedBox(height: 2),
             Text(
               subtitle!,
-              style: TextStyle(
-                color: tokens.subtextColor,
-                fontSize: 12,
-              ),
+              style: TextStyle(color: tokens.subtextColor, fontSize: 12),
             ),
           ],
           const SizedBox(height: 8),
@@ -347,7 +353,11 @@ class SettingsSegmentedTile<T> extends StatelessWidget {
             children: options.map((opt) {
               final selected = opt.$1 == value;
               return ChoiceChip(
+                chipAnimationStyle: LirveloMotionSpec.of(context).chipStyle,
                 label: Text(opt.$2),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(tokens.controlRadius),
+                ),
                 selected: selected,
                 selectedColor: tokens.accentColor.withValues(alpha: 0.22),
                 labelStyle: TextStyle(
@@ -370,16 +380,22 @@ class SettingsSegmentedTile<T> extends StatelessWidget {
   }
 }
 
-/// Displays Sonea version, GPL-3.0 license badge, and open-source info dialog.
-Future<void> showAboutSoneaDialog(
+/// Displays Lirvelo version, GPL-3.0 license badge, and open-source info dialog.
+Future<void> showAboutLirveloDialog(
   BuildContext context,
   AppStrings strings,
-  SoneaThemeTokens tokens,
+  LirveloThemeTokens tokens,
 ) {
-  return showDialog<void>(
+  Future<void> openLink(String url) async {
+    if (!await openLirveloExternalUrl(url) && context.mounted) {
+      LirveloToast.show(ToastMessage(content: Text(strings.openLinkFailed)));
+    }
+  }
+
+  return showMotionDialog<void>(
     context: context,
     builder: (dialogContext) => AlertDialog(
-      key: const Key('about_sonea_dialog'),
+      key: const Key('about_lirvelo_dialog'),
       backgroundColor: tokens.surfaceColor,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(tokens.radiusLg),
@@ -392,7 +408,7 @@ Future<void> showAboutSoneaDialog(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SoneaLogoMark(
+            LirveloLogoMark(
               size: 52,
               tight: true,
               upperColor: tokens.textColor,
@@ -400,7 +416,7 @@ Future<void> showAboutSoneaDialog(
             ),
             const SizedBox(height: 12),
             Text(
-              'Sonea',
+              'Lirvelo',
               style: tokens.displayStyle(
                 fontSize: 22,
                 fontWeight: FontWeight.w700,
@@ -417,46 +433,20 @@ Future<void> showAboutSoneaDialog(
                 color: tokens.accentColor,
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             Text(
-              strings.aboutDescription,
+              strings.aboutLicenseLabel,
               textAlign: TextAlign.center,
               style: tokens.bodyStyle(
                 fontSize: 13.5,
-                color: tokens.textColor,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: tokens.accentColor.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(tokens.radiusPill),
-              ),
-              child: Text(
-                strings.aboutLicenseLabel,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                  color: tokens.accentColor,
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              strings.aboutOpenSourceBody,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 12,
-                height: 1.45,
                 color: tokens.subtextColor,
               ),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 16),
             Material(
               color: tokens.elevatedSurfaceColor.withValues(alpha: 0.55),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(tokens.radiusMd),
+                borderRadius: BorderRadius.circular(tokens.cardRadius),
                 side: BorderSide(
                   color: tokens.borderColor.withValues(alpha: 0.6),
                   width: 0.75,
@@ -466,93 +456,37 @@ Future<void> showAboutSoneaDialog(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  _AboutLinkRow(
+                    key: const Key('about_github_repo_tile'),
+                    icon: Icons.code_rounded,
+                    label: strings.aboutGithubRepo,
+                    tokens: tokens,
+                    onTap: () => openLink(kLirveloGithubRepoUrl),
+                  ),
+                  const SettingsDivider(),
                   _AboutLinkRow(
                     key: const Key('about_report_issue_tile'),
                     icon: Icons.bug_report_outlined,
                     label: strings.aboutReportIssue,
                     tokens: tokens,
                     onTap: () async {
-                      final diag = await fetchDeviceDiagnostics();
-                      final url = buildPreFilledBugReportUrl(
-                        tokens: tokens,
-                        androidVersion: diag['androidVersion'],
-                        deviceModel: diag['deviceModel'],
+                      final diagnostics = await fetchDeviceDiagnostics();
+                      await openLink(
+                        buildPreFilledBugReportUrl(
+                          tokens: tokens,
+                          androidVersion: diagnostics['androidVersion'],
+                          deviceModel: diagnostics['deviceModel'],
+                        ),
                       );
-                      final opened = await openSoneaExternalUrl(url);
-                      if (!opened && context.mounted) {
-                        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                          SnackBar(content: Text(strings.openLinkFailed)),
-                        );
-                      }
                     },
                   ),
                   const SettingsDivider(),
                   _AboutLinkRow(
-                    key: const Key('about_github_repo_tile'),
-                    icon: Icons.code_rounded,
-                    label: strings.aboutGithubRepo,
-                    tokens: tokens,
-                    onTap: () async {
-                      final opened =
-                          await openSoneaExternalUrl(kSoneaGithubRepoUrl);
-                      if (!opened && context.mounted) {
-                        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                          SnackBar(content: Text(strings.openLinkFailed)),
-                        );
-                      }
-                    },
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            Text(
-              strings.aboutSupportHeader.toUpperCase(),
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.5,
-                color: tokens.subtextColor,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              strings.aboutSupportSubtitle,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 12,
-                height: 1.4,
-                color: tokens.subtextColor,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Material(
-              color: tokens.elevatedSurfaceColor.withValues(alpha: 0.55),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(tokens.radiusMd),
-                side: BorderSide(
-                  color: tokens.borderColor.withValues(alpha: 0.6),
-                  width: 0.75,
-                ),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _AboutLinkRow(
                     key: const Key('about_github_sponsors_tile'),
-                    icon: Icons.favorite_outline_rounded,
+                    icon: Icons.favorite_border_rounded,
                     label: strings.aboutGithubSponsors,
                     tokens: tokens,
-                    onTap: () async {
-                      final opened =
-                          await openSoneaExternalUrl(kSoneaGithubSponsorsUrl);
-                      if (!opened && context.mounted) {
-                        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                          SnackBar(content: Text(strings.openLinkFailed)),
-                        );
-                      }
-                    },
+                    onTap: () => openLink(kLirveloGithubSponsorsUrl),
                   ),
                   const SettingsDivider(),
                   _AboutLinkRow(
@@ -560,14 +494,20 @@ Future<void> showAboutSoneaDialog(
                     icon: Icons.local_cafe_outlined,
                     label: strings.aboutBuyMeACoffee,
                     tokens: tokens,
-                    onTap: () async {
-                      final opened =
-                          await openSoneaExternalUrl(kSoneaBuyMeACoffeeUrl);
-                      if (!opened && context.mounted) {
-                        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                          SnackBar(content: Text(strings.openLinkFailed)),
-                        );
-                      }
+                    onTap: () => openLink(kLirveloBuyMeACoffeeUrl),
+                  ),
+                  const SettingsDivider(),
+                  _AboutLinkRow(
+                    key: const Key('about_licenses_tile'),
+                    icon: Icons.description_outlined,
+                    label: MaterialLocalizations.of(context).licensesPageTitle,
+                    tokens: tokens,
+                    onTap: () {
+                      showLicensePage(
+                        context: context,
+                        applicationName: 'Lirvelo',
+                        applicationVersion: strings.aboutVersion,
+                      );
                     },
                   ),
                 ],
@@ -597,7 +537,7 @@ class _AboutLinkRow extends StatelessWidget {
 
   final IconData icon;
   final String label;
-  final SoneaThemeTokens tokens;
+  final LirveloThemeTokens tokens;
   final VoidCallback onTap;
 
   @override

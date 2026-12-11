@@ -1,12 +1,120 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
+
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:lirvelo/theme/dynamic_cover_theme_service.dart';
 
-enum ProgressBarStyle { thinLine, waveform }
+enum ProgressBarStyle { thinLine, waveform, squiggly, segmented }
 
-enum SoneaCornerStyle { sharp, soft, rounded }
+enum LirveloCornerStyle { sharp, soft, rounded }
+
+enum AnimationSpeed { fast, normal, relaxed, off }
+
+/// Motion policy for timelines, spatial effects, and gesture-driven controllers.
+class LirveloMotionSpec {
+  const LirveloMotionSpec({required this.speed, this.reduceMotion = false});
+
+  factory LirveloMotionSpec.of(BuildContext context) {
+    final tokens = LirveloThemeTokens.of(context);
+    final platformReduced = MediaQuery.disableAnimationsOf(context);
+    return LirveloMotionSpec(
+      speed: tokens.animationSpeed,
+      reduceMotion: tokens.reduceMotion || platformReduced,
+    );
+  }
+
+  final AnimationSpeed speed;
+  final bool reduceMotion;
+
+  /// Controllers apply this policy explicitly, including the reduced dissolve.
+  static const animationBehavior = AnimationBehavior.preserve;
+  static const curveStandard = Cubic(0.20, 0.00, 0.00, 1.00);
+  static const curveEnter = Cubic(0.16, 1.00, 0.30, 1.00);
+
+  /// For exiting timelines. Gesture releases use a spring.
+  static const curveExit = Cubic(0.40, 0.00, 1.00, 1.00);
+  static const flickThreshold = 1.5;
+  static const projectionTime = 0.18;
+
+  bool get spatialMotionEnabled => speed != AnimationSpeed.off && !reduceMotion;
+
+  double get _scale => switch (speed) {
+    AnimationSpeed.fast => 0.72,
+    AnimationSpeed.normal => 1.0,
+    AnimationSpeed.relaxed => 1.35,
+    AnimationSpeed.off => 0.0,
+  };
+
+  Duration get durationInstant => const Duration(milliseconds: 100) * _scale;
+  Duration get durationFast => const Duration(milliseconds: 160) * _scale;
+  Duration get durationControl => const Duration(milliseconds: 200) * _scale;
+  Duration get durationContent => const Duration(milliseconds: 280) * _scale;
+  Duration get durationContainer => const Duration(milliseconds: 360) * _scale;
+  Duration get durationAmbient => const Duration(milliseconds: 650) * _scale;
+  Duration get staggerMicro => spatialMotionEnabled
+      ? const Duration(milliseconds: 16) * _scale
+      : Duration.zero;
+  Duration get staggerContent => spatialMotionEnabled
+      ? const Duration(milliseconds: 32) * _scale
+      : Duration.zero;
+
+  /// Pass a speed-scaled timeline duration, such as [durationContent].
+  Duration reducedDissolve(Duration scaledDuration) {
+    if (speed == AnimationSpeed.off) return Duration.zero;
+    const cap = Duration(milliseconds: 180);
+    return scaledDuration > cap ? cap : scaledDuration;
+  }
+
+  Duration fadeDuration(Duration scaledDuration) =>
+      reduceMotion ? reducedDissolve(scaledDuration) : scaledDuration;
+
+  Duration get fastFade => fadeDuration(durationFast);
+  Duration get controlFade => fadeDuration(durationControl);
+
+  AnimationStyle get dialogStyle => AnimationStyle(
+    duration: controlFade,
+    reverseDuration: controlFade,
+    curve: curveEnter,
+    reverseCurve: curveExit,
+  );
+
+  ChipAnimationStyle get chipStyle {
+    final style = AnimationStyle(duration: fastFade, reverseDuration: fastFade);
+    final drawer = spatialMotionEnabled ? style : AnimationStyle.noAnimation;
+    return ChipAnimationStyle(
+      selectAnimation: style,
+      enableAnimation: style,
+      avatarDrawerAnimation: drawer,
+      deleteDrawerAnimation: drawer,
+    );
+  }
+
+  SpringDescription? _spring(double stiffness, double ratio) {
+    if (!spatialMotionEnabled) return null;
+    final s = _scale;
+    return SpringDescription.withDampingRatio(
+      mass: 1.0,
+      stiffness: stiffness / (s * s),
+      ratio: ratio,
+    );
+  }
+
+  SpringDescription? get springControl => _spring(520, 0.90);
+  SpringDescription? get springInteractive => _spring(320, 0.88);
+  SpringDescription? get springContainer => _spring(260, 0.90);
+  SpringDescription? get springDismiss => _spring(340, 0.98);
+
+  /// For standalone opacity and scrim effects outside the player host.
+  SpringDescription? get springEffects => _spring(900, 1.00);
+
+  /// Resolves a release using its measured velocity in progress units per second.
+  static double resolvePlayerTarget(double progress, double velocity) {
+    if (velocity.abs() >= flickThreshold) return velocity > 0 ? 1 : 0;
+    return progress + velocity * projectionTime >= 0.5 ? 1 : 0;
+  }
+}
 
 /// Reusable tabular figures font feature for timers, durations, bitrates, and lyric timestamps.
 const List<ui.FontFeature> kTabularFigures = [ui.FontFeature.tabularFigures()];
@@ -17,7 +125,7 @@ const String kBodyFontFamily = 'Inter';
 
 /// Multi-script fallback chain preserving crisp Turkish diacritics (ğ, ü, ş, ı, İ, ö, ç)
 /// and CJK/Japanese glyphs across all themes even when completely offline.
-const List<String> kSoneaFontFallback = [
+const List<String> kLirveloFontFallback = [
   'Plus Jakarta Sans',
   'Inter',
   'Noto Sans',
@@ -36,18 +144,15 @@ bool get _isFlutterTestEnv {
 
 /// Ensures bundled fonts (`Plus Jakarta Sans` & `Inter`) never trigger
 /// runtime `fonts.gstatic.com` network calls on cold start.
-void configureSoneaOfflineFonts() {
+void configureLirveloOfflineFonts() {
   GoogleFonts.config.allowRuntimeFetching = false;
 }
 
 /// Resolves a curated font family into a [TextStyle] with bundled & multi-script fallbacks.
 /// Never throws when offline or inside Flutter widget/unit tests.
-TextStyle resolveSoneaFont(
-  String family, {
-  TextStyle? base,
-}) {
+TextStyle resolveLirveloFont(String family, {TextStyle? base}) {
   final seed = (base ?? const TextStyle()).copyWith(
-    fontFamilyFallback: kSoneaFontFallback,
+    fontFamilyFallback: kLirveloFontFallback,
   );
   if (family == kHeadingFontFamily || family == kBodyFontFamily) {
     return seed.copyWith(fontFamily: family);
@@ -63,7 +168,7 @@ TextStyle resolveSoneaFont(
     return resolved.copyWith(
       fontFamilyFallback: [
         ...?resolved.fontFamilyFallback,
-        ...kSoneaFontFallback,
+        ...kLirveloFontFallback,
       ],
     );
   } catch (_) {
@@ -73,8 +178,8 @@ TextStyle resolveSoneaFont(
 
 /// A dual-mode curated 4-color Sanzo Wada palette (*A Dictionary of Color Combinations*, 1933–34)
 /// providing handcrafted Dark and Light editorial token sets with bespoke typography.
-class SoneaThemePalette {
-  const SoneaThemePalette({
+class LirveloThemePalette {
+  const LirveloThemePalette({
     required this.id,
     required this.wadaNumber,
     required this.paletteSwatches,
@@ -89,21 +194,21 @@ class SoneaThemePalette {
   final List<Color> paletteSwatches;
   final String displayFontFamily;
   final String bodyFontFamily;
-  final SoneaThemeTokens dark;
-  final SoneaThemeTokens light;
+  final LirveloThemeTokens dark;
+  final LirveloThemeTokens light;
 
   String get fontPairingLabel => displayFontFamily == bodyFontFamily
       ? displayFontFamily
       : '$displayFontFamily + $bodyFontFamily';
 
   /// Default dark token set (kept as convenience alias for call sites).
-  SoneaThemeTokens get tokens => dark;
+  LirveloThemeTokens get tokens => dark;
 
-  SoneaThemeTokens forBrightness(Brightness brightness) =>
+  LirveloThemeTokens forBrightness(Brightness brightness) =>
       brightness == Brightness.light ? light : dark;
 
   /// 1. No. 255 — Kuro & Asagi (Default)
-  static const wada255 = SoneaThemePalette(
+  static const wada255 = LirveloThemePalette(
     id: 'wada_255',
     wadaNumber: 'No. 255',
     paletteSwatches: [
@@ -114,7 +219,7 @@ class SoneaThemePalette {
     ],
     displayFontFamily: 'Plus Jakarta Sans',
     bodyFontFamily: 'Plus Jakarta Sans',
-    dark: SoneaThemeTokens(
+    dark: LirveloThemeTokens(
       packId: 'wada_255',
       wadaNumber: 'No. 255',
       backgroundColor: Color(0xFF0B0C0E),
@@ -138,7 +243,7 @@ class SoneaThemePalette {
       cornerRadius: 16.0,
       isLight: false,
     ),
-    light: SoneaThemeTokens(
+    light: LirveloThemeTokens(
       packId: 'wada_255',
       wadaNumber: 'No. 255',
       backgroundColor: Color(0xFFF3F6F5),
@@ -165,7 +270,7 @@ class SoneaThemePalette {
   );
 
   /// 2. No. 340 — Taisho Avant-Garde
-  static const wada340 = SoneaThemePalette(
+  static const wada340 = LirveloThemePalette(
     id: 'wada_340',
     wadaNumber: 'No. 340',
     paletteSwatches: [
@@ -176,7 +281,7 @@ class SoneaThemePalette {
     ],
     displayFontFamily: 'Space Grotesk',
     bodyFontFamily: 'Inter',
-    dark: SoneaThemeTokens(
+    dark: LirveloThemeTokens(
       packId: 'wada_340',
       wadaNumber: 'No. 340',
       backgroundColor: Color(0xFF0B0C0E),
@@ -200,7 +305,7 @@ class SoneaThemePalette {
       cornerRadius: 12.0,
       isLight: false,
     ),
-    light: SoneaThemeTokens(
+    light: LirveloThemeTokens(
       packId: 'wada_340',
       wadaNumber: 'No. 340',
       backgroundColor: Color(0xFFF4F5F3),
@@ -227,7 +332,7 @@ class SoneaThemePalette {
   );
 
   /// 3. No. 303 — Showa Studio
-  static const wada303 = SoneaThemePalette(
+  static const wada303 = LirveloThemePalette(
     id: 'wada_303',
     wadaNumber: 'No. 303',
     paletteSwatches: [
@@ -238,7 +343,7 @@ class SoneaThemePalette {
     ],
     displayFontFamily: 'IBM Plex Sans',
     bodyFontFamily: 'IBM Plex Sans',
-    dark: SoneaThemeTokens(
+    dark: LirveloThemeTokens(
       packId: 'wada_303',
       wadaNumber: 'No. 303',
       backgroundColor: Color(0xFF171C16),
@@ -262,7 +367,7 @@ class SoneaThemePalette {
       cornerRadius: 10.0,
       isLight: false,
     ),
-    light: SoneaThemeTokens(
+    light: LirveloThemeTokens(
       packId: 'wada_303',
       wadaNumber: 'No. 303',
       backgroundColor: Color(0xFFF4F2E8),
@@ -289,7 +394,7 @@ class SoneaThemePalette {
   );
 
   /// 4. No. 288 — Kenpou Vinyl
-  static const wada288 = SoneaThemePalette(
+  static const wada288 = LirveloThemePalette(
     id: 'wada_288',
     wadaNumber: 'No. 288',
     paletteSwatches: [
@@ -300,7 +405,7 @@ class SoneaThemePalette {
     ],
     displayFontFamily: 'Newsreader',
     bodyFontFamily: 'Inter',
-    dark: SoneaThemeTokens(
+    dark: LirveloThemeTokens(
       packId: 'wada_288',
       wadaNumber: 'No. 288',
       backgroundColor: Color(0xFF0B0C0E),
@@ -324,7 +429,7 @@ class SoneaThemePalette {
       cornerRadius: 16.0,
       isLight: false,
     ),
-    light: SoneaThemeTokens(
+    light: LirveloThemeTokens(
       packId: 'wada_288',
       wadaNumber: 'No. 288',
       backgroundColor: Color(0xFFF7F1E8),
@@ -351,7 +456,7 @@ class SoneaThemePalette {
   );
 
   /// 5. No. 331 — Kachi Indigo
-  static const wada331 = SoneaThemePalette(
+  static const wada331 = LirveloThemePalette(
     id: 'wada_331',
     wadaNumber: 'No. 331',
     paletteSwatches: [
@@ -362,7 +467,7 @@ class SoneaThemePalette {
     ],
     displayFontFamily: 'Outfit',
     bodyFontFamily: 'Outfit',
-    dark: SoneaThemeTokens(
+    dark: LirveloThemeTokens(
       packId: 'wada_331',
       wadaNumber: 'No. 331',
       backgroundColor: Color(0xFF10102A),
@@ -386,7 +491,7 @@ class SoneaThemePalette {
       cornerRadius: 18.0,
       isLight: false,
     ),
-    light: SoneaThemeTokens(
+    light: LirveloThemeTokens(
       packId: 'wada_331',
       wadaNumber: 'No. 331',
       backgroundColor: Color(0xFFF3F1F9),
@@ -413,7 +518,7 @@ class SoneaThemePalette {
   );
 
   /// 6. No. 271 — Tetsu Jade
-  static const wada271 = SoneaThemePalette(
+  static const wada271 = LirveloThemePalette(
     id: 'wada_271',
     wadaNumber: 'No. 271',
     paletteSwatches: [
@@ -424,7 +529,7 @@ class SoneaThemePalette {
     ],
     displayFontFamily: 'DM Sans',
     bodyFontFamily: 'DM Sans',
-    dark: SoneaThemeTokens(
+    dark: LirveloThemeTokens(
       packId: 'wada_271',
       wadaNumber: 'No. 271',
       backgroundColor: Color(0xFF101E1B),
@@ -448,7 +553,7 @@ class SoneaThemePalette {
       cornerRadius: 16.0,
       isLight: false,
     ),
-    light: SoneaThemeTokens(
+    light: LirveloThemeTokens(
       packId: 'wada_271',
       wadaNumber: 'No. 271',
       backgroundColor: Color(0xFFEFF6F3),
@@ -475,7 +580,7 @@ class SoneaThemePalette {
   );
 
   /// 7. No. 329 — Kakitsubata Dusk
-  static const wada329 = SoneaThemePalette(
+  static const wada329 = LirveloThemePalette(
     id: 'wada_329',
     wadaNumber: 'No. 329',
     paletteSwatches: [
@@ -486,7 +591,7 @@ class SoneaThemePalette {
     ],
     displayFontFamily: 'Fraunces',
     bodyFontFamily: 'Inter',
-    dark: SoneaThemeTokens(
+    dark: LirveloThemeTokens(
       packId: 'wada_329',
       wadaNumber: 'No. 329',
       backgroundColor: Color(0xFF1A2226),
@@ -510,7 +615,7 @@ class SoneaThemePalette {
       cornerRadius: 18.0,
       isLight: false,
     ),
-    light: SoneaThemeTokens(
+    light: LirveloThemeTokens(
       packId: 'wada_329',
       wadaNumber: 'No. 329',
       backgroundColor: Color(0xFFF4F1F5),
@@ -537,7 +642,7 @@ class SoneaThemePalette {
   );
 
   /// 8. No. 263 — Kuriume Ceramic
-  static const wada263 = SoneaThemePalette(
+  static const wada263 = LirveloThemePalette(
     id: 'wada_263',
     wadaNumber: 'No. 263',
     paletteSwatches: [
@@ -548,7 +653,7 @@ class SoneaThemePalette {
     ],
     displayFontFamily: 'Manrope',
     bodyFontFamily: 'Manrope',
-    dark: SoneaThemeTokens(
+    dark: LirveloThemeTokens(
       packId: 'wada_263',
       wadaNumber: 'No. 263',
       backgroundColor: Color(0xFF1A2226),
@@ -572,7 +677,7 @@ class SoneaThemePalette {
       cornerRadius: 14.0,
       isLight: false,
     ),
-    light: SoneaThemeTokens(
+    light: LirveloThemeTokens(
       packId: 'wada_263',
       wadaNumber: 'No. 263',
       backgroundColor: Color(0xFFF5F0EB),
@@ -599,7 +704,7 @@ class SoneaThemePalette {
   );
 
   /// 9. No. 348 — Haishoku Finale
-  static const wada348 = SoneaThemePalette(
+  static const wada348 = LirveloThemePalette(
     id: 'wada_348',
     wadaNumber: 'No. 348',
     paletteSwatches: [
@@ -610,7 +715,7 @@ class SoneaThemePalette {
     ],
     displayFontFamily: 'Playfair Display',
     bodyFontFamily: 'Inter',
-    dark: SoneaThemeTokens(
+    dark: LirveloThemeTokens(
       packId: 'wada_348',
       wadaNumber: 'No. 348',
       backgroundColor: Color(0xFF171C16),
@@ -634,7 +739,7 @@ class SoneaThemePalette {
       cornerRadius: 16.0,
       isLight: false,
     ),
-    light: SoneaThemeTokens(
+    light: LirveloThemeTokens(
       packId: 'wada_348',
       wadaNumber: 'No. 348',
       backgroundColor: Color(0xFFF3F2E9),
@@ -661,7 +766,7 @@ class SoneaThemePalette {
   );
 
   /// 10. No. 343 — Shiracha Editorial
-  static const wada343 = SoneaThemePalette(
+  static const wada343 = LirveloThemePalette(
     id: 'wada_343',
     wadaNumber: 'No. 343',
     paletteSwatches: [
@@ -672,7 +777,7 @@ class SoneaThemePalette {
     ],
     displayFontFamily: 'Lora',
     bodyFontFamily: 'IBM Plex Sans',
-    dark: SoneaThemeTokens(
+    dark: LirveloThemeTokens(
       packId: 'wada_343',
       wadaNumber: 'No. 343',
       backgroundColor: Color(0xFF14181C),
@@ -696,7 +801,7 @@ class SoneaThemePalette {
       cornerRadius: 14.0,
       isLight: false,
     ),
-    light: SoneaThemeTokens(
+    light: LirveloThemeTokens(
       packId: 'wada_343',
       wadaNumber: 'No. 343',
       backgroundColor: Color(0xFFEFE8D4),
@@ -722,7 +827,7 @@ class SoneaThemePalette {
     ),
   );
 
-  static const List<SoneaThemePalette> all = [
+  static const List<LirveloThemePalette> all = [
     wada255,
     wada340,
     wada303,
@@ -737,7 +842,7 @@ class SoneaThemePalette {
 
   /// Safely resolves a palette by ID; migrates any removed legacy theme IDs
   /// (e.g. `glacier`, `obsidian`, `midnight_oled`, etc.) cleanly to [wada255].
-  static SoneaThemePalette findById(String? id) {
+  static LirveloThemePalette findById(String? id) {
     if (id == null || id.isEmpty) return wada255;
     for (final p in all) {
       if (p.id == id) return p;
@@ -746,8 +851,8 @@ class SoneaThemePalette {
   }
 }
 
-class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
-  const SoneaThemeTokens({
+class LirveloThemeTokens extends ThemeExtension<LirveloThemeTokens> {
+  const LirveloThemeTokens({
     required this.packId,
     required this.wadaNumber,
     required this.backgroundColor,
@@ -774,6 +879,10 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
     this.showAlphabetScroller = true,
     this.startupTab = 1,
     this.reduceMotion = false,
+    this.animationSpeed = AnimationSpeed.normal,
+    this.dynamicCoverTheme = false,
+    this.dynamicSeedArgb,
+    this.isPureBlack = false,
   });
 
   final String packId;
@@ -803,9 +912,52 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
   final bool showAlphabetScroller;
   final int startupTab; // 0 = Library, 1 = Playlists (Home), 2 = Files
   final bool reduceMotion;
+  final AnimationSpeed animationSpeed;
+  final bool dynamicCoverTheme;
+  final int? dynamicSeedArgb;
+  final bool isPureBlack;
 
   double get listDensityHeight => compactListMode ? 52.0 : 64.0;
   bool get isDark => !isLight;
+
+  bool get _motionOff => reduceMotion || animationSpeed == AnimationSpeed.off;
+
+  Duration _motion(int fast, int normal, int relaxed) {
+    if (_motionOff) return Duration.zero;
+    return Duration(
+      milliseconds: switch (animationSpeed) {
+        AnimationSpeed.fast => fast,
+        AnimationSpeed.relaxed => relaxed,
+        _ => normal,
+      },
+    );
+  }
+
+  Duration get motionFast => _motion(98, 150, 203);
+  Duration get motionMedium => _motion(156, 240, 324);
+  Duration get motionSlow => _motion(208, 320, 432);
+  Curve get motionCurve => const Cubic(0.22, 1.0, 0.36, 1.0);
+  static final spatialOpenSpring = SpringDescription.withDampingRatio(
+    mass: 1.0,
+    stiffness: 380.0,
+    ratio: 0.80,
+  );
+  static final spatialDismissSpring = SpringDescription.withDampingRatio(
+    mass: 1.0,
+    stiffness: 500.0,
+    ratio: 1.0,
+  );
+  static final effectsSpring = SpringDescription.withDampingRatio(
+    mass: 1.0,
+    stiffness: 1600.0,
+    ratio: 1.0,
+  );
+
+  AnimationStyle get sheetAnimationStyle => AnimationStyle(
+    duration: motionMedium,
+    reverseDuration: motionFast,
+    curve: motionCurve,
+  );
 
   String get fontPairingLabel => displayFontFamily == bodyFontFamily
       ? displayFontFamily
@@ -813,51 +965,56 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
 
   /// Active corner style derived from [cornerRadius]:
   /// Sharp (<= 6), Soft (6..18), Rounded (>= 18).
-  SoneaCornerStyle get cornerStyle {
-    if (cornerRadius <= 6.0) return SoneaCornerStyle.sharp;
-    if (cornerRadius >= 18.0) return SoneaCornerStyle.rounded;
-    return SoneaCornerStyle.soft;
+  LirveloCornerStyle get cornerStyle {
+    if (cornerRadius <= 6.0) return LirveloCornerStyle.sharp;
+    if (cornerRadius >= 18.0) return LirveloCornerStyle.rounded;
+    return LirveloCornerStyle.soft;
   }
 
   /// Small radius for compact artwork thumbnails, format badges, and chips.
   double get radiusSm => switch (cornerStyle) {
-        SoneaCornerStyle.sharp => 2.0,
-        SoneaCornerStyle.soft => 8.0,
-        SoneaCornerStyle.rounded => 14.0,
-      };
+    LirveloCornerStyle.sharp => 2.0,
+    LirveloCornerStyle.soft => 8.0,
+    LirveloCornerStyle.rounded => 14.0,
+  };
 
   /// Medium radius for cards, playlist rows, album tiles, mini player, and buttons.
   double get radiusMd => switch (cornerStyle) {
-        SoneaCornerStyle.sharp => 4.0,
-        SoneaCornerStyle.soft => 12.0,
-        SoneaCornerStyle.rounded => 20.0,
-      };
+    LirveloCornerStyle.sharp => 4.0,
+    LirveloCornerStyle.soft => 12.0,
+    LirveloCornerStyle.rounded => 20.0,
+  };
 
   /// Large radius for Now Playing artwork, dialogs, bottom sheets, and nav dock.
   double get radiusLg => switch (cornerStyle) {
-        SoneaCornerStyle.sharp => 4.0,
-        SoneaCornerStyle.soft => 16.0,
-        SoneaCornerStyle.rounded => 26.0,
-      };
+    LirveloCornerStyle.sharp => 4.0,
+    LirveloCornerStyle.soft => 16.0,
+    LirveloCornerStyle.rounded => 26.0,
+  };
 
   /// Pill radius for search inputs, segmented switches, and floating containers.
   double get radiusPill => switch (cornerStyle) {
-        SoneaCornerStyle.sharp => 4.0,
-        SoneaCornerStyle.soft => 14.0,
-        SoneaCornerStyle.rounded => 26.0,
-      };
+    LirveloCornerStyle.sharp => 4.0,
+    LirveloCornerStyle.soft => 14.0,
+    LirveloCornerStyle.rounded => 26.0,
+  };
 
-  static SoneaThemeTokens get defaultFallback => SoneaThemePalette.wada255.dark;
+  double get cardRadius => radiusMd;
+  double get controlRadius => radiusPill;
+  double get buttonRadius => radiusMd;
 
-  static SoneaThemeTokens of(BuildContext context) {
-    final ext = Theme.of(context).extension<SoneaThemeTokens>();
+  static LirveloThemeTokens get defaultFallback =>
+      LirveloThemePalette.wada255.dark;
+
+  static LirveloThemeTokens of(BuildContext context) {
+    final ext = Theme.of(context).extension<LirveloThemeTokens>();
     if (ext != null) return ext;
     final brightness = Theme.of(context).brightness;
-    return SoneaThemePalette.wada255.forBrightness(brightness);
+    return LirveloThemePalette.wada255.forBrightness(brightness);
   }
 
-  /// Resolves the active [SoneaThemeTokens] for [platformBrightness] honoring [themeMode].
-  SoneaThemeTokens resolveForPlatform(Brightness platformBrightness) {
+  /// Resolves the active [LirveloThemeTokens] for [platformBrightness] honoring [themeMode].
+  LirveloThemeTokens resolveForPlatform(Brightness platformBrightness) {
     final effectiveBrightness = switch (themeMode) {
       ThemeMode.light => Brightness.light,
       ThemeMode.dark => Brightness.dark,
@@ -867,10 +1024,10 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
   }
 
   /// Returns this palette's Light or Dark token variant preserving all user preferences.
-  SoneaThemeTokens withBrightness(Brightness brightness) {
-    final palette = SoneaThemePalette.findById(packId);
+  LirveloThemeTokens withBrightness(Brightness brightness) {
+    final palette = LirveloThemePalette.findById(packId);
     final base = palette.forBrightness(brightness);
-    return base.copyWith(
+    final resolved = base.copyWith(
       cornerRadius: cornerRadius,
       themeMode: themeMode,
       progressBarStyle: progressBarStyle,
@@ -881,6 +1038,25 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
       showAlphabetScroller: showAlphabetScroller,
       startupTab: startupTab,
       reduceMotion: reduceMotion,
+      animationSpeed: animationSpeed,
+      dynamicCoverTheme: dynamicCoverTheme,
+      dynamicSeedArgb: dynamicSeedArgb,
+      isPureBlack: isPureBlack,
+    );
+    final withSeed = (dynamicCoverTheme && dynamicSeedArgb != null)
+        ? applyDynamicSeedToTokens(base: resolved, seedArgb: dynamicSeedArgb!)
+        : resolved;
+    return withSeed.applyPureBlackIfNeeded();
+  }
+
+  /// Applies true `#000000` AMOLED Pure Black surfaces when [isPureBlack] is active in dark mode.
+  LirveloThemeTokens applyPureBlackIfNeeded() {
+    if (!isPureBlack || isLight) return this;
+    return copyWith(
+      backgroundColor: const Color(0xFF000000),
+      surfaceColor: const Color(0xFF0A0A0A),
+      elevatedSurfaceColor: const Color(0xFF121212),
+      borderColor: const Color(0xFF1F1F1F),
     );
   }
 
@@ -893,7 +1069,7 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
     Color? color,
     List<ui.FontFeature>? fontFeatures,
   }) {
-    return resolveSoneaFont(
+    return resolveLirveloFont(
       displayFontFamily,
       base: TextStyle(
         fontSize: fontSize,
@@ -915,7 +1091,7 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
     Color? color,
     List<ui.FontFeature>? fontFeatures,
   }) {
-    return resolveSoneaFont(
+    return resolveLirveloFont(
       bodyFontFamily,
       base: TextStyle(
         fontSize: fontSize,
@@ -939,7 +1115,7 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
   }
 
   @override
-  SoneaThemeTokens copyWith({
+  LirveloThemeTokens copyWith({
     String? packId,
     String? wadaNumber,
     Color? backgroundColor,
@@ -966,8 +1142,13 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
     bool? showAlphabetScroller,
     int? startupTab,
     bool? reduceMotion,
+    AnimationSpeed? animationSpeed,
+    bool? dynamicCoverTheme,
+    int? dynamicSeedArgb,
+    bool? isPureBlack,
+    bool clearDynamicSeed = false,
   }) {
-    return SoneaThemeTokens(
+    return LirveloThemeTokens(
       packId: packId ?? this.packId,
       wadaNumber: wadaNumber ?? this.wadaNumber,
       backgroundColor: backgroundColor ?? this.backgroundColor,
@@ -995,27 +1176,51 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
       showAlphabetScroller: showAlphabetScroller ?? this.showAlphabetScroller,
       startupTab: startupTab ?? this.startupTab,
       reduceMotion: reduceMotion ?? this.reduceMotion,
+      animationSpeed: animationSpeed ?? this.animationSpeed,
+      dynamicCoverTheme: dynamicCoverTheme ?? this.dynamicCoverTheme,
+      dynamicSeedArgb: clearDynamicSeed
+          ? null
+          : (dynamicSeedArgb ?? this.dynamicSeedArgb),
+      isPureBlack: isPureBlack ?? this.isPureBlack,
     );
   }
 
+  static LirveloThemeTokens lerpTokens(
+    LirveloThemeTokens a,
+    LirveloThemeTokens b,
+    double t,
+  ) => a.lerp(b, t);
+
   @override
-  SoneaThemeTokens lerp(ThemeExtension<SoneaThemeTokens>? other, double t) {
-    if (other is! SoneaThemeTokens) return this;
-    return SoneaThemeTokens(
+  LirveloThemeTokens lerp(ThemeExtension<LirveloThemeTokens>? other, double t) {
+    if (other is! LirveloThemeTokens) return this;
+    final lerpedOnAccent =
+        (onAccentColorOverride == null && other.onAccentColorOverride == null)
+        ? null
+        : Color.lerp(onAccentColor, other.onAccentColor, t);
+    return LirveloThemeTokens(
       packId: t < 0.5 ? packId : other.packId,
       wadaNumber: t < 0.5 ? wadaNumber : other.wadaNumber,
       backgroundColor: Color.lerp(backgroundColor, other.backgroundColor, t)!,
       surfaceColor: Color.lerp(surfaceColor, other.surfaceColor, t)!,
-      elevatedSurfaceColor:
-          Color.lerp(elevatedSurfaceColor, other.elevatedSurfaceColor, t)!,
+      elevatedSurfaceColor: Color.lerp(
+        elevatedSurfaceColor,
+        other.elevatedSurfaceColor,
+        t,
+      )!,
       accentColor: Color.lerp(accentColor, other.accentColor, t)!,
-      secondaryAccentColor:
-          Color.lerp(secondaryAccentColor, other.secondaryAccentColor, t)!,
-      tertiaryAccentColor:
-          Color.lerp(tertiaryAccentColor, other.tertiaryAccentColor, t)!,
+      secondaryAccentColor: Color.lerp(
+        secondaryAccentColor,
+        other.secondaryAccentColor,
+        t,
+      )!,
+      tertiaryAccentColor: Color.lerp(
+        tertiaryAccentColor,
+        other.tertiaryAccentColor,
+        t,
+      )!,
       paletteSwatches: t < 0.5 ? paletteSwatches : other.paletteSwatches,
-      onAccentColorOverride:
-          Color.lerp(onAccentColorOverride, other.onAccentColorOverride, t),
+      onAccentColorOverride: lerpedOnAccent,
       textColor: Color.lerp(textColor, other.textColor, t)!,
       subtextColor: Color.lerp(subtextColor, other.subtextColor, t)!,
       borderColor: Color.lerp(borderColor, other.borderColor, t)!,
@@ -1025,15 +1230,21 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
       isLight: t < 0.5 ? isLight : other.isLight,
       themeMode: t < 0.5 ? themeMode : other.themeMode,
       progressBarStyle: t < 0.5 ? progressBarStyle : other.progressBarStyle,
-      useDynamicCoverGlow:
-          t < 0.5 ? useDynamicCoverGlow : other.useDynamicCoverGlow,
+      useDynamicCoverGlow: t < 0.5
+          ? useDynamicCoverGlow
+          : other.useDynamicCoverGlow,
       showFormatBadges: t < 0.5 ? showFormatBadges : other.showFormatBadges,
       showTrackDuration: t < 0.5 ? showTrackDuration : other.showTrackDuration,
       compactListMode: t < 0.5 ? compactListMode : other.compactListMode,
-      showAlphabetScroller:
-          t < 0.5 ? showAlphabetScroller : other.showAlphabetScroller,
+      showAlphabetScroller: t < 0.5
+          ? showAlphabetScroller
+          : other.showAlphabetScroller,
       startupTab: t < 0.5 ? startupTab : other.startupTab,
       reduceMotion: t < 0.5 ? reduceMotion : other.reduceMotion,
+      animationSpeed: t < 0.5 ? animationSpeed : other.animationSpeed,
+      isPureBlack: t < 0.5 ? isPureBlack : other.isPureBlack,
+      dynamicCoverTheme: t < 0.5 ? dynamicCoverTheme : other.dynamicCoverTheme,
+      dynamicSeedArgb: t < 0.5 ? dynamicSeedArgb : other.dynamicSeedArgb,
     );
   }
 
@@ -1153,17 +1364,23 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
       withBrightness(brightness).toThemeData();
 
   ThemeData toThemeData() {
+    final motion = LirveloMotionSpec(
+      speed: animationSpeed,
+      reduceMotion: reduceMotion,
+    );
     final brightness = isLight ? Brightness.light : Brightness.dark;
-    final baseScheme =
-        isLight ? const ColorScheme.light() : const ColorScheme.dark();
+    final baseScheme = isLight
+        ? const ColorScheme.light()
+        : const ColorScheme.dark();
     final textTheme = _buildTextTheme();
-    final primaryFontFamily = textTheme.bodyMedium?.fontFamily ?? bodyFontFamily;
+    final primaryFontFamily =
+        textTheme.bodyMedium?.fontFamily ?? bodyFontFamily;
 
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
       fontFamily: primaryFontFamily,
-      fontFamilyFallback: kSoneaFontFallback,
+      fontFamilyFallback: kLirveloFontFallback,
       scaffoldBackgroundColor: backgroundColor,
       textTheme: textTheme,
       colorScheme: baseScheme.copyWith(
@@ -1180,21 +1397,21 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
       cardTheme: CardThemeData(
         color: surfaceColor,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(radiusMd),
+          borderRadius: BorderRadius.circular(cardRadius),
           side: BorderSide(color: borderColor.withValues(alpha: 0.7)),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(radiusMd),
+            borderRadius: BorderRadius.circular(buttonRadius),
           ),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(radiusMd),
+            borderRadius: BorderRadius.circular(buttonRadius),
           ),
         ),
       ),
@@ -1215,12 +1432,12 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
       ),
       pageTransitionsTheme: PageTransitionsTheme(
         builders: {
-          TargetPlatform.android: reduceMotion
-              ? const _InstantPageTransitionsBuilder()
-              : const SoneaCupertinoPageTransitionsBuilder(),
-          TargetPlatform.iOS: reduceMotion
-              ? const _InstantPageTransitionsBuilder()
-              : const SoneaCupertinoPageTransitionsBuilder(),
+          TargetPlatform.android: _AndroidPageTransitions(motion),
+          TargetPlatform.iOS: motion.spatialMotionEnabled
+              ? LirveloCupertinoPageTransitionsBuilder(
+                  duration: motion.durationContent,
+                )
+              : _DissolvePageTransitions(motion.controlFade),
         },
       ),
       extensions: [this],
@@ -1228,8 +1445,63 @@ class SoneaThemeTokens extends ThemeExtension<SoneaThemeTokens> {
   }
 }
 
-class SoneaCupertinoPageTransitionsBuilder extends PageTransitionsBuilder {
-  const SoneaCupertinoPageTransitionsBuilder();
+class _AndroidPageTransitions extends PredictiveBackPageTransitionsBuilder {
+  const _AndroidPageTransitions(this.motion);
+  final LirveloMotionSpec motion;
+
+  @override
+  Duration get transitionDuration =>
+      motion.fadeDuration(motion.durationContent);
+
+  @override
+  Duration get reverseTransitionDuration => transitionDuration;
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (motion.spatialMotionEnabled) {
+      return super.buildTransitions(
+        route,
+        context,
+        animation,
+        secondaryAnimation,
+        child,
+      );
+    }
+    // Keep Material's gesture detector mounted even during a programmatic fade.
+    return ValueListenableBuilder<bool>(
+      valueListenable: route.navigator!.userGestureInProgressNotifier,
+      child: child,
+      builder: (context, gesturing, child) => super.buildTransitions(
+        route,
+        context,
+        gesturing ? animation : kAlwaysCompleteAnimation,
+        gesturing ? secondaryAnimation : kAlwaysDismissedAnimation,
+        FadeTransition(
+          opacity: gesturing ? kAlwaysCompleteAnimation : animation,
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+class LirveloCupertinoPageTransitionsBuilder extends PageTransitionsBuilder {
+  const LirveloCupertinoPageTransitionsBuilder({
+    this.duration = const Duration(milliseconds: 280),
+  });
+  final Duration duration;
+
+  @override
+  Duration get transitionDuration => duration;
+
+  @override
+  Duration get reverseTransitionDuration => duration;
 
   static final Animatable<Offset> _primaryLinearTween = Tween<Offset>(
     begin: const Offset(1.0, 0.0),
@@ -1239,7 +1511,7 @@ class SoneaCupertinoPageTransitionsBuilder extends PageTransitionsBuilder {
   static final Animatable<Offset> _primaryCurvedTween = Tween<Offset>(
     begin: const Offset(1.0, 0.0),
     end: Offset.zero,
-  ).chain(CurveTween(curve: Curves.easeOutCubic));
+  ).chain(CurveTween(curve: const Cubic(0.22, 1.0, 0.36, 1.0)));
 
   static final Animatable<Offset> _secondaryLinearTween = Tween<Offset>(
     begin: Offset.zero,
@@ -1249,7 +1521,7 @@ class SoneaCupertinoPageTransitionsBuilder extends PageTransitionsBuilder {
   static final Animatable<Offset> _secondaryCurvedTween = Tween<Offset>(
     begin: Offset.zero,
     end: const Offset(-0.28, 0.0),
-  ).chain(CurveTween(curve: Curves.easeOutCubic));
+  ).chain(CurveTween(curve: const Cubic(0.22, 1.0, 0.36, 1.0)));
 
   @override
   Widget buildTransitions<T>(
@@ -1274,8 +1546,15 @@ class SoneaCupertinoPageTransitionsBuilder extends PageTransitionsBuilder {
   }
 }
 
-class _InstantPageTransitionsBuilder extends PageTransitionsBuilder {
-  const _InstantPageTransitionsBuilder();
+class _DissolvePageTransitions extends PageTransitionsBuilder {
+  const _DissolvePageTransitions(this.duration);
+  final Duration duration;
+
+  @override
+  Duration get transitionDuration => duration;
+
+  @override
+  Duration get reverseTransitionDuration => duration;
 
   @override
   Widget buildTransitions<T>(
@@ -1284,6 +1563,5 @@ class _InstantPageTransitionsBuilder extends PageTransitionsBuilder {
     Animation<double> animation,
     Animation<double> secondaryAnimation,
     Widget child,
-  ) =>
-      child;
+  ) => FadeTransition(opacity: animation, child: child);
 }

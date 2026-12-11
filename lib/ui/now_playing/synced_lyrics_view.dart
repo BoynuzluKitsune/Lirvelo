@@ -1,20 +1,26 @@
+import 'package:lirvelo/ui/components/motion_routes.dart';
+import 'package:lirvelo/ui/components/online_consent_dialog.dart';
+import 'package:lirvelo/ui/components/lirvelo_toast.dart';
+
 import 'dart:async';
+
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:sonea/l10n/app_strings.dart';
-import 'package:sonea/playback/lyrics_controller.dart';
-import 'package:sonea/playback/playback_controller.dart';
-import 'package:sonea/settings/app_settings_controller.dart';
-import 'package:sonea/src/rust/api/library.dart' as rust_lib;
-import 'package:sonea/src/rust/api/lyrics.dart' as rust_lyrics;
-import 'package:sonea/theme/sonea_theme_tokens.dart';
-import 'package:sonea/ui/components/sonea_logo_mark.dart';
-import 'package:sonea/ui/library/metadata_editor_dialog.dart';
-import 'package:sonea/ui/now_playing/lyrics_search_sheet.dart';
+import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/playback/lyrics_controller.dart';
+import 'package:lirvelo/playback/playback_controller.dart';
+import 'package:lirvelo/settings/app_settings_controller.dart';
+import 'package:lirvelo/src/rust/api/library.dart' as rust_lib;
+import 'package:lirvelo/src/rust/api/lyrics.dart' as rust_lyrics;
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/ui/components/lirvelo_logo_mark.dart';
+import 'package:lirvelo/ui/library/metadata_editor_dialog.dart';
+import 'package:lirvelo/ui/now_playing/lyrics_search_sheet.dart';
 
-final RegExp _kInlineWordTimestampRe =
-    RegExp(r'<\d{1,3}:\d{2}(?:[.,]\d{1,3})?>');
+final RegExp _kInlineWordTimestampRe = RegExp(
+  r'<\d{1,3}:\d{2}(?:[.,]\d{1,3})?>',
+);
 final RegExp _kNonLatinScriptRe = RegExp(
   r'[\u0370-\u03FF\u1F00-\u1FFF\u0400-\u052F\u1100-\u11FF\u3040-\u30FF\u3130-\u318F\u31F0-\u31FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF]',
 );
@@ -142,15 +148,16 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
       if (ctx == null || !ctx.mounted) return;
 
       try {
+        final motion = LirveloMotionSpec.of(context);
         unawaited(
           Scrollable.ensureVisible(
             ctx,
             alignment: 0.42,
             alignmentPolicy: ScrollPositionAlignmentPolicy.explicit,
-            duration: animate
-                ? const Duration(milliseconds: 280)
-                : const Duration(milliseconds: 160),
-            curve: Curves.easeOutCubic,
+            duration: motion.spatialMotionEnabled
+                ? (animate ? motion.durationControl : motion.durationFast)
+                : Duration.zero,
+            curve: LirveloMotionSpec.curveStandard,
           ).catchError((Object _) {}),
         );
       } catch (_) {}
@@ -170,22 +177,20 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
     );
     if (applied && mounted) {
       _lastScrolledIndex = -1;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(strings.searchLyricsApplied),
-          duration: const Duration(seconds: 2),
-        ),
+      LirveloToast.show(
+        ToastMessage(content: Text(strings.searchLyricsApplied)),
       );
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final motion = LirveloMotionSpec.of(context);
     final lyricsState = ref.watch(lyricsControllerProvider);
     final lyricsController = ref.read(lyricsControllerProvider.notifier);
     final controller = ref.read(playbackControllerProvider.notifier);
     final strings = ref.watch(stringsProvider);
-    final tokens = SoneaThemeTokens.of(context);
+    final tokens = LirveloThemeTokens.of(context);
 
     final currentTrack = ref.watch(
       playbackControllerProvider.select((s) => s.value?.currentTrack),
@@ -271,11 +276,7 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                     OutlinedButton.icon(
                       key: const Key('lyrics_instrumental_paste_btn'),
                       onPressed: () => unawaited(
-                        _openManualSearch(
-                          currentTrack,
-                          strings,
-                          initialTab: 1,
-                        ),
+                        _openManualSearch(currentTrack, strings, initialTab: 1),
                       ),
                       icon: const Icon(Icons.content_paste_rounded, size: 16),
                       label: Text(strings.pasteLyricsShort),
@@ -295,7 +296,7 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SoneaLogoMark(
+            LirveloLogoMark(
               size: 48,
               upperColor: tokens.textColor.withValues(alpha: 0.65),
               lowerColor: tokens.accentColor.withValues(alpha: 0.85),
@@ -313,7 +314,12 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
               children: [
                 OutlinedButton.icon(
                   key: const Key('lyrics_retry_empty_btn'),
-                  onPressed: lyricsController.refreshLyrics,
+                  onPressed: () async {
+                    if (await requestOnlineConsent(context, strings) &&
+                        context.mounted) {
+                      await lyricsController.refreshLyrics();
+                    }
+                  },
                   icon: const Icon(Icons.refresh_rounded, size: 18),
                   label: Text(strings.retryLyrics),
                 ),
@@ -321,8 +327,9 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                   FilledButton.tonalIcon(
                     key: const Key('lyrics_search_empty_btn'),
                     style: FilledButton.styleFrom(
-                      backgroundColor:
-                          tokens.accentColor.withValues(alpha: 0.16),
+                      backgroundColor: tokens.accentColor.withValues(
+                        alpha: 0.16,
+                      ),
                       foregroundColor: tokens.accentColor,
                     ),
                     onPressed: () =>
@@ -334,11 +341,7 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                   OutlinedButton.icon(
                     key: const Key('lyrics_paste_empty_btn'),
                     onPressed: () => unawaited(
-                      _openManualSearch(
-                        currentTrack,
-                        strings,
-                        initialTab: 1,
-                      ),
+                      _openManualSearch(currentTrack, strings, initialTab: 1),
                     ),
                     icon: const Icon(Icons.content_paste_rounded, size: 17),
                     label: Text(strings.pasteLyricsAction),
@@ -347,13 +350,13 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                   OutlinedButton.icon(
                     key: const Key('lyrics_mark_instrumental_btn'),
                     onPressed: () async {
-                      await lyricsController
-                          .markTrackInstrumental(currentTrack.id.toInt());
+                      await lyricsController.markTrackInstrumental(
+                        currentTrack.id.toInt(),
+                      );
                       if (!mounted) return;
-                      ScaffoldMessenger.of(this.context).showSnackBar(
-                        SnackBar(
+                      LirveloToast.show(
+                        ToastMessage(
                           content: Text(strings.markedAsInstrumental),
-                          duration: const Duration(seconds: 2),
                         ),
                       );
                     },
@@ -364,7 +367,7 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                   OutlinedButton.icon(
                     onPressed: () {
                       if (!mounted) return;
-                      showDialog<void>(
+                      showMotionDialog<void>(
                         context: this.context,
                         builder: (dialogContext) =>
                             MetadataEditorDialog(track: currentTrack),
@@ -441,14 +444,18 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
           child: LayoutBuilder(
             builder: (context, constraints) {
               final appSettings = ref.watch(appSettingsProvider);
-              final textAlign = appSettings.lyricsAlignment == LyricsAlignment.left
+              final textAlign =
+                  appSettings.lyricsAlignment == LyricsAlignment.left
                   ? TextAlign.left
                   : TextAlign.center;
-              final crossAlign = appSettings.lyricsAlignment == LyricsAlignment.left
+              final crossAlign =
+                  appSettings.lyricsAlignment == LyricsAlignment.left
                   ? CrossAxisAlignment.start
                   : CrossAxisAlignment.center;
-              final verticalPad =
-                  (constraints.maxHeight * 0.35).clamp(48.0, 260.0);
+              final verticalPad = (constraints.maxHeight * 0.35).clamp(
+                48.0,
+                260.0,
+              );
 
               if (activeIdx >= 0 && appSettings.lyricsAutoScroll) {
                 _scheduleScrollToActive(activeIdx, lines.length);
@@ -504,7 +511,7 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                             mainText = translit;
                           }
 
-                          final inactiveAlpha = isPast ? 0.40 : 0.66;
+                          final inactiveAlpha = isPast ? 0.48 : 0.72;
 
                           return RepaintBoundary(
                             key: _lineKeys[index],
@@ -521,68 +528,70 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                                   force: true,
                                 );
                               },
-                            behavior: HitTestBehavior.opaque,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 9,
-                                horizontal: 6,
-                              ),
-                              child: AnimatedScale(
-                                scale: isActive ? 1.03 : 1.0,
-                                alignment:
-                                    appSettings.lyricsAlignment ==
+                              behavior: HitTestBehavior.opaque,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 9,
+                                  horizontal: 6,
+                                ),
+                                child: AnimatedOpacity(
+                                  opacity: isActive ? 1.0 : inactiveAlpha,
+                                  duration: motion.controlFade,
+                                  curve: LirveloMotionSpec.curveStandard,
+                                  child: AnimatedScale(
+                                    scale: isActive ? 1.03 : 1.0,
+                                    alignment:
+                                        appSettings.lyricsAlignment ==
                                             LyricsAlignment.left
                                         ? Alignment.centerLeft
                                         : Alignment.center,
-                                duration: const Duration(milliseconds: 220),
-                                curve: Curves.easeOutCubic,
-                                child: Column(
-                                  crossAxisAlignment: crossAlign,
-                                  children: [
-                                    Text(
-                                      mainText,
-                                      textAlign: textAlign,
-                                      style: isActive
-                                          ? tokens.displayStyle(
-                                              fontSize: appSettings
-                                                  .lyricsActiveFontSize,
-                                              height: 1.35,
-                                              fontWeight: FontWeight.w700,
-                                              color: tokens.accentColor,
-                                              fontFeatures: kTabularFigures,
-                                            )
-                                          : tokens.bodyStyle(
-                                              fontSize: appSettings
-                                                  .lyricsInactiveFontSize,
-                                              height: 1.35,
-                                              fontWeight: FontWeight.w400,
-                                              color: tokens.subtextColor
-                                                  .withValues(
-                                                    alpha: inactiveAlpha,
-                                                  ),
-                                              fontFeatures: kTabularFigures,
-                                            ),
-                                    ),
-                                    if (subText != null) ...[
-                                      const SizedBox(height: 3),
-                                      Text(
-                                        subText,
-                                        textAlign: textAlign,
-                                        style: TextStyle(
-                                          fontSize: isActive ? 14 : 12,
-                                          fontWeight: isActive
-                                              ? FontWeight.w600
-                                              : FontWeight.w400,
-                                          color: isActive
-                                              ? tokens.accentColor
-                                                  .withValues(alpha: 0.85)
-                                              : tokens.subtextColor.withValues(
-                                                  alpha: isPast ? 0.32 : 0.48,
+                                    duration: motion.spatialMotionEnabled
+                                        ? motion.durationControl
+                                        : Duration.zero,
+                                    curve: LirveloMotionSpec.curveStandard,
+                                    child: Column(
+                                      crossAxisAlignment: crossAlign,
+                                      children: [
+                                        Text(
+                                          mainText,
+                                          textAlign: textAlign,
+                                          style: isActive
+                                              ? tokens.displayStyle(
+                                                  fontSize: appSettings
+                                                      .lyricsActiveFontSize,
+                                                  height: 1.35,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: tokens.accentColor,
+                                                  fontFeatures: kTabularFigures,
+                                                )
+                                              : tokens.bodyStyle(
+                                                  fontSize: appSettings
+                                                      .lyricsInactiveFontSize,
+                                                  height: 1.35,
+                                                  fontWeight: FontWeight.w400,
+                                                  color: tokens.textColor,
+                                                  fontFeatures: kTabularFigures,
                                                 ),
                                         ),
-                                      ),
-                                    ],
-                                    ],
+                                        if (subText != null) ...[
+                                          const SizedBox(height: 3),
+                                          Text(
+                                            subText,
+                                            textAlign: textAlign,
+                                            style: TextStyle(
+                                              fontSize: isActive ? 14 : 12,
+                                              fontWeight: isActive
+                                                  ? FontWeight.w600
+                                                  : FontWeight.w400,
+                                              color: isActive
+                                                  ? tokens.accentColor
+                                                        .withValues(alpha: 0.85)
+                                                  : tokens.subtextColor,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
@@ -606,7 +615,7 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
     required bool showRomajiToggle,
     required TransliterationMode mode,
     required AppStrings strings,
-    required SoneaThemeTokens tokens,
+    required LirveloThemeTokens tokens,
     required LyricsController lyricsController,
     required rust_lib.Track? currentTrack,
   }) {
@@ -647,7 +656,8 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                       onTap: () {
                         final next = switch (mode) {
                           TransliterationMode.off => TransliterationMode.under,
-                          TransliterationMode.under => TransliterationMode.latin,
+                          TransliterationMode.under =>
+                            TransliterationMode.latin,
                           TransliterationMode.latin => TransliterationMode.off,
                         };
                         lyricsController.setMode(next);
@@ -691,7 +701,12 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                   color: tokens.subtextColor,
                 ),
                 tooltip: strings.retryLyrics,
-                onPressed: lyricsController.refreshLyrics,
+                onPressed: () async {
+                  if (await requestOnlineConsent(context, strings) &&
+                      context.mounted) {
+                    await lyricsController.refreshLyrics();
+                  }
+                },
               ),
               if (currentTrack != null)
                 IconButton(
@@ -715,16 +730,14 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
 
   Widget _buildSourcePill({
     required String label,
-    required SoneaThemeTokens tokens,
+    required LirveloThemeTokens tokens,
   }) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       decoration: BoxDecoration(
         color: tokens.surfaceColor,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: tokens.borderColor.withValues(alpha: 0.6),
-        ),
+        border: Border.all(color: tokens.borderColor.withValues(alpha: 0.6)),
       ),
       child: Text(
         label,

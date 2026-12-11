@@ -1,11 +1,14 @@
+import 'package:lirvelo/ui/components/motion_routes.dart';
+import 'package:lirvelo/ui/components/online_consent_dialog.dart';
+import 'package:lirvelo/ui/components/lirvelo_toast.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:sonea/core/app_logger.dart';
-import 'package:sonea/l10n/app_strings.dart';
-import 'package:sonea/playback/lyrics_controller.dart';
-import 'package:sonea/settings/app_settings_controller.dart';
-import 'package:sonea/theme/sonea_theme_tokens.dart';
-import 'package:sonea/ui/settings/settings_widgets.dart';
+import 'package:lirvelo/core/app_logger.dart';
+import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/playback/lyrics_controller.dart';
+import 'package:lirvelo/settings/app_settings_controller.dart';
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/ui/settings/settings_widgets.dart';
 
 class LyricsSettingsScreen extends ConsumerWidget {
   const LyricsSettingsScreen({super.key});
@@ -15,7 +18,7 @@ class LyricsSettingsScreen extends ConsumerWidget {
     required AppStrings strings,
     required LyricsController lyricsNotifier,
   }) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showMotionDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(strings.clearAutoLyricsDialogTitle),
@@ -39,8 +42,8 @@ class LyricsSettingsScreen extends ConsumerWidget {
     try {
       final cleared = await lyricsNotifier.clearAutoCache();
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(strings.clearAutoLyricsSuccess(cleared))),
+        LirveloToast.show(
+          ToastMessage(content: Text(strings.clearAutoLyricsSuccess(cleared))),
         );
       }
     } catch (e, st) {
@@ -51,8 +54,8 @@ class LyricsSettingsScreen extends ConsumerWidget {
         st,
       );
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(strings.errorMessageLabel(e))),
+        LirveloToast.show(
+          ToastMessage(content: Text(strings.errorMessageLabel(e))),
         );
       }
     }
@@ -61,7 +64,7 @@ class LyricsSettingsScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final strings = ref.watch(stringsProvider);
-    final tokens = SoneaThemeTokens.of(context);
+    final tokens = LirveloThemeTokens.of(context);
     final appSettings = ref.watch(appSettingsProvider);
     final settingsCtrl = ref.read(appSettingsProvider.notifier);
     final lyricsState = ref.watch(lyricsControllerProvider);
@@ -125,10 +128,7 @@ class LyricsSettingsScreen extends ConsumerWidget {
               ),
               subtitle: Text(
                 strings.autoFetchLyricsSubtitle,
-                style: TextStyle(
-                  color: tokens.subtextColor,
-                  fontSize: 12,
-                ),
+                style: TextStyle(color: tokens.subtextColor, fontSize: 12),
               ),
               value: appSettings.autoFetchLyrics,
               activeThumbColor: tokens.accentColor,
@@ -146,10 +146,7 @@ class LyricsSettingsScreen extends ConsumerWidget {
               ),
               subtitle: Text(
                 strings.romajiTranslitSubtitle,
-                style: TextStyle(
-                  color: tokens.subtextColor,
-                  fontSize: 12,
-                ),
+                style: TextStyle(color: tokens.subtextColor, fontSize: 12),
               ),
               value: appSettings.japaneseTransliteration,
               activeThumbColor: tokens.accentColor,
@@ -207,17 +204,34 @@ class LyricsSettingsScreen extends ConsumerWidget {
                     ],
                   ),
                   const SizedBox(height: 6),
+                  if (lyricsState.bulkFailed > 0 ||
+                      lyricsState.bulkSkipped > 0 ||
+                      lyricsState.bulkWasCancelled ||
+                      lyricsState.bulkHadError)
+                    Text(
+                      strings.lyricsBulkDetails(
+                        lyricsState.bulkFailed,
+                        lyricsState.bulkSkipped,
+                        lyricsState.bulkWasCancelled,
+                        lyricsState.bulkHadError,
+                      ),
+                      style: TextStyle(
+                        color: tokens.subtextColor,
+                        fontSize: 12,
+                      ),
+                    ),
                   if (lyricsState.isBulkDownloading) ...[
                     LinearProgressIndicator(
                       value: lyricsState.bulkTotal > 0
                           ? (lyricsState.bulkProcessed / lyricsState.bulkTotal)
-                              .clamp(0.0, 1.0)
+                                .clamp(0.0, 1.0)
                           : null,
                       valueColor: AlwaysStoppedAnimation<Color>(
                         tokens.accentColor,
                       ),
-                      backgroundColor:
-                          tokens.borderColor.withValues(alpha: 0.4),
+                      backgroundColor: tokens.borderColor.withValues(
+                        alpha: 0.4,
+                      ),
                     ),
                     const SizedBox(height: 6),
                     Text(
@@ -264,7 +278,12 @@ class LyricsSettingsScreen extends ConsumerWidget {
                       children: [
                         FilledButton.tonalIcon(
                           key: const Key('bulk_lyrics_start_btn'),
-                          onPressed: lyricsNotifier.startBulkDownload,
+                          onPressed: () async {
+                            if (await requestOnlineConsent(context, strings) &&
+                                context.mounted) {
+                              await lyricsNotifier.startBulkDownload();
+                            }
+                          },
                           icon: const Icon(Icons.download_rounded, size: 18),
                           label: Text(strings.downloadAllLyricsTitle),
                         ),

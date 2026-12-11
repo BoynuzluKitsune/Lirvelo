@@ -1,7 +1,8 @@
 import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
-import 'package:sonea/theme/sonea_theme_tokens.dart';
-import 'package:sonea/ui/components/sonea_logo_mark.dart';
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/ui/components/lirvelo_logo_mark.dart';
 
 /// Consistent, memory-bounded album artwork widget with dynamic corner radius
 /// and resilient disk verification / fallback styling.
@@ -21,7 +22,7 @@ class ArtworkThumbnail extends StatelessWidget {
 
   final String? coverPath;
   final double size;
-  final SoneaThemeTokens tokens;
+  final LirveloThemeTokens tokens;
   final double? radius;
   final Color? borderColor;
   final double borderWidth;
@@ -47,12 +48,13 @@ class ArtworkThumbnail extends StatelessWidget {
         borderColor ?? tokens.borderColor.withValues(alpha: 0.6);
     final trimmedPath = coverPath?.trim();
     final hasValidCover = isValidCoverFile(trimmedPath);
-    final decodeDim = cacheWidth ?? (size * 2.0).round().clamp(72, 720);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final decodeDim = cacheWidth ?? (size * dpr).ceil().clamp(64, 1024);
 
     final fallback = Container(
       color: tokens.elevatedSurfaceColor,
       alignment: Alignment.center,
-      child: SoneaLogoMark(
+      child: LirveloLogoMark(
         size: (size * 0.52).clamp(20.0, 84.0),
         upperColor: tokens.textColor.withValues(alpha: 0.7),
         lowerColor: tokens.accentColor.withValues(alpha: 0.85),
@@ -72,18 +74,18 @@ class ArtworkThumbnail extends StatelessWidget {
             (effectiveRadius - borderWidth).clamp(0.0, 32.0),
           ),
           child: hasValidCover
-              ? Image.file(
-                  File(trimmedPath!),
+              ? Image(
+                  image: artworkImage(trimmedPath!, decodeDim, cacheRevision),
                   key: ValueKey('art_${trimmedPath}_$cacheRevision'),
-                  cacheWidth: decodeDim,
-                  cacheHeight: decodeDim,
                   filterQuality: FilterQuality.low,
                   fit: BoxFit.cover,
                   gaplessPlayback: false,
                   errorBuilder: (_, _, _) => fallback,
                 )
               : KeyedSubtree(
-                  key: ValueKey('art_fallback_${trimmedPath ?? 'none'}_$cacheRevision'),
+                  key: ValueKey(
+                    'art_fallback_${trimmedPath ?? 'none'}_$cacheRevision',
+                  ),
                   child: fallback,
                 ),
         ),
@@ -94,5 +96,93 @@ class ArtworkThumbnail extends StatelessWidget {
       return Hero(tag: heroTag!, child: content);
     }
     return content;
+  }
+}
+
+ImageProvider artworkImage(String path, int size, int revision) =>
+    ResizeImage(_ArtworkFileImage(path, revision), width: size, height: size);
+
+class _ArtworkFileImage extends FileImage {
+  _ArtworkFileImage(String path, this.revision) : super(File(path));
+  final int revision;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _ArtworkFileImage &&
+      super == other &&
+      revision == other.revision;
+
+  @override
+  int get hashCode => Object.hash(super.hashCode, revision);
+}
+
+/// Retains the current cover while the replacement's bounded decode runs.
+class PlayerArtwork extends StatefulWidget {
+  const PlayerArtwork({
+    super.key,
+    required this.coverPath,
+    required this.size,
+    required this.tokens,
+    required this.cacheWidth,
+    this.cacheRevision = 0,
+    this.radius,
+  });
+  final String? coverPath;
+  final double size;
+  final LirveloThemeTokens tokens;
+  final int cacheWidth;
+  final int cacheRevision;
+  final double? radius;
+
+  @override
+  State<PlayerArtwork> createState() => _PlayerArtworkState();
+}
+
+class _PlayerArtworkState extends State<PlayerArtwork> {
+  late (String?, int) _current = (widget.coverPath, widget.cacheRevision);
+  int _generation = 0;
+
+  @override
+  void didUpdateWidget(PlayerArtwork oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next = (widget.coverPath, widget.cacheRevision);
+    if (next != (oldWidget.coverPath, oldWidget.cacheRevision)) _load(next);
+  }
+
+  Future<void> _load((String?, int) next) async {
+    final generation = ++_generation;
+    final path = next.$1?.trim();
+    if (path != null && path.isNotEmpty) {
+      await precacheImage(
+        artworkImage(path, widget.cacheWidth, next.$2),
+        context,
+        onError: (_, _) {},
+      );
+    }
+    if (mounted && generation == _generation) setState(() => _current = next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final motion = LirveloMotionSpec.of(context);
+    return SizedBox.square(
+      dimension: widget.size,
+      child: AnimatedSwitcher(
+        duration: motion.fadeDuration(motion.durationControl),
+        layoutBuilder: (current, previous) => Stack(
+          fit: StackFit.expand,
+          children: [if (previous.isNotEmpty) previous.last, ?current],
+        ),
+        child: ArtworkThumbnail(
+          key: ValueKey(_current),
+          coverPath: _current.$1,
+          size: widget.size,
+          tokens: widget.tokens,
+          cacheWidth: widget.cacheWidth,
+          cacheRevision: _current.$2,
+          radius: widget.radius,
+        ),
+      ),
+    );
   }
 }

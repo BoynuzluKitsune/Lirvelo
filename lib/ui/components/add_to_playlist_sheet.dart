@@ -1,17 +1,21 @@
+import 'package:lirvelo/ui/components/motion_bottom_sheet.dart';
+import 'package:lirvelo/ui/components/lirvelo_toast.dart';
+
 import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:sonea/core/app_logger.dart';
-import 'package:sonea/core/app_paths.dart';
-import 'package:sonea/l10n/app_strings.dart';
-import 'package:sonea/library/playlist_cover_service.dart';
-import 'package:sonea/src/rust/api/library.dart' as rust_lib;
-import 'package:sonea/src/rust/api/playlists.dart' as rust_pl;
-import 'package:sonea/theme/sonea_theme_tokens.dart';
-import 'package:sonea/ui/components/playlist_artwork_collage.dart';
-import 'package:sonea/ui/playlists/playlists_tab.dart'
+import 'package:lirvelo/core/app_logger.dart';
+import 'package:lirvelo/core/app_paths.dart';
+import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/library/playlist_cover_service.dart';
+import 'package:lirvelo/src/rust/api/library.dart' as rust_lib;
+import 'package:lirvelo/src/rust/api/playlists.dart' as rust_pl;
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/ui/components/playlist_artwork_collage.dart';
+import 'package:lirvelo/ui/playlists/playlists_tab.dart'
     show playlistsRefreshProvider;
 
 class AddToPlaylistEntry {
@@ -29,13 +33,17 @@ class AddToPlaylistEntry {
 Future<bool> showAddToPlaylistSheet(
   BuildContext context, {
   required List<rust_lib.Track> tracks,
+  String? initialPlaylistName,
 }) async {
   if (tracks.isEmpty || !context.mounted) return false;
-  final result = await showModalBottomSheet<bool>(
+  final result = await showMotionBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (_) => AddToPlaylistSheet(tracks: tracks),
+    builder: (_) => AddToPlaylistSheet(
+      tracks: tracks,
+      initialPlaylistName: initialPlaylistName,
+    ),
   );
   return result ?? false;
 }
@@ -44,26 +52,28 @@ class AddToPlaylistSheet extends ConsumerStatefulWidget {
   const AddToPlaylistSheet({
     super.key,
     required this.tracks,
+    this.initialPlaylistName,
     this.initialEntriesOverride,
     this.onCreateAndAddOverride,
     this.onAddToExistingOverride,
   });
 
   final List<rust_lib.Track> tracks;
+  final String? initialPlaylistName;
 
   /// Optional test seam for deterministic widget testing without FFI.
   final List<AddToPlaylistEntry>? initialEntriesOverride;
   final Future<String> Function(String name, List<rust_lib.Track> tracks)?
-      onCreateAndAddOverride;
+  onCreateAndAddOverride;
   final Future<int> Function(int playlistId, List<rust_lib.Track> tracks)?
-      onAddToExistingOverride;
+  onAddToExistingOverride;
 
   @override
   ConsumerState<AddToPlaylistSheet> createState() => _AddToPlaylistSheetState();
 }
 
 class _AddToPlaylistSheetState extends ConsumerState<AddToPlaylistSheet> {
-  final _nameController = TextEditingController();
+  late final TextEditingController _nameController;
   List<AddToPlaylistEntry> _entries = const [];
   bool _loading = true;
   bool _creatingInline = false;
@@ -73,6 +83,9 @@ class _AddToPlaylistSheetState extends ConsumerState<AddToPlaylistSheet> {
   @override
   void initState() {
     super.initState();
+    final initial = widget.initialPlaylistName?.trim() ?? '';
+    _nameController = TextEditingController(text: initial);
+    _canCreate = initial.isNotEmpty;
     _nameController.addListener(() {
       final valid = _nameController.text.trim().isNotEmpty;
       if (valid != _canCreate && mounted) {
@@ -168,10 +181,10 @@ class _AddToPlaylistSheetState extends ConsumerState<AddToPlaylistSheet> {
       ref.read(playlistsRefreshProvider.notifier).bump();
       unawaited(HapticFeedback.lightImpact());
       if (!mounted) return;
-      final messenger = ScaffoldMessenger.maybeOf(context);
+
       Navigator.of(context).pop(true);
-      messenger?.showSnackBar(
-        SnackBar(
+      LirveloToast.show(
+        ToastMessage(
           content: Text(
             strings.playlistCreatedAndAdded(createdName, widget.tracks.length),
           ),
@@ -181,8 +194,8 @@ class _AddToPlaylistSheetState extends ConsumerState<AddToPlaylistSheet> {
       appLog('AddToPlaylistSheet', '_submitNewPlaylist failed', e, st);
       if (mounted) {
         setState(() => _submitting = false);
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text(strings.errorMessageLabel(e))),
+        LirveloToast.show(
+          ToastMessage(content: Text(strings.errorMessageLabel(e))),
         );
       }
     }
@@ -196,10 +209,10 @@ class _AddToPlaylistSheetState extends ConsumerState<AddToPlaylistSheet> {
     final plName = entry.playlist.name;
     if (_allAlreadyIn(entry)) {
       unawaited(HapticFeedback.selectionClick());
-      final messenger = ScaffoldMessenger.maybeOf(context);
+
       Navigator.of(context).pop(false);
-      messenger?.showSnackBar(
-        SnackBar(content: Text(strings.trackAlreadyInPlaylist(plName))),
+      LirveloToast.show(
+        ToastMessage(content: Text(strings.trackAlreadyInPlaylist(plName))),
       );
       return;
     }
@@ -224,20 +237,20 @@ class _AddToPlaylistSheetState extends ConsumerState<AddToPlaylistSheet> {
       ref.read(playlistsRefreshProvider.notifier).bump();
       unawaited(HapticFeedback.lightImpact());
       if (!mounted) return;
-      final messenger = ScaffoldMessenger.maybeOf(context);
+
       Navigator.of(context).pop(addedCount > 0);
       final msg = addedCount == 0
           ? strings.trackAlreadyInPlaylist(plName)
           : (widget.tracks.length == 1 && addedCount == 1
-              ? strings.addedSingleToPlaylist(plName)
-              : strings.addedTracksToPlaylist(addedCount, plName));
-      messenger?.showSnackBar(SnackBar(content: Text(msg)));
+                ? strings.addedSingleToPlaylist(plName)
+                : strings.addedTracksToPlaylist(addedCount, plName));
+      LirveloToast.show(ToastMessage(content: Text(msg)));
     } catch (e, st) {
       appLog('AddToPlaylistSheet', '_selectExistingPlaylist failed', e, st);
       if (mounted) {
         setState(() => _submitting = false);
-        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-          SnackBar(content: Text(strings.errorMessageLabel(e))),
+        LirveloToast.show(
+          ToastMessage(content: Text(strings.errorMessageLabel(e))),
         );
       }
     }
@@ -246,7 +259,7 @@ class _AddToPlaylistSheetState extends ConsumerState<AddToPlaylistSheet> {
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(stringsProvider);
-    final tokens = SoneaThemeTokens.of(context);
+    final tokens = LirveloThemeTokens.of(context);
     final playlistCovers = ref.watch(playlistCoversProvider);
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
 
@@ -366,10 +379,12 @@ class _AddToPlaylistSheetState extends ConsumerState<AddToPlaylistSheet> {
                               filled: true,
                               fillColor: tokens.surfaceColor,
                               border: OutlineInputBorder(
-                                borderRadius:
-                                    BorderRadius.circular(tokens.radiusSm),
-                                borderSide:
-                                    BorderSide(color: tokens.borderColor),
+                                borderRadius: BorderRadius.circular(
+                                  tokens.radiusSm,
+                                ),
+                                borderSide: BorderSide(
+                                  color: tokens.borderColor,
+                                ),
                               ),
                             ),
                           ),
@@ -382,9 +397,7 @@ class _AddToPlaylistSheetState extends ConsumerState<AddToPlaylistSheet> {
                                     ? null
                                     : () {
                                         _nameController.clear();
-                                        setState(
-                                          () => _creatingInline = false,
-                                        );
+                                        setState(() => _creatingInline = false);
                                       },
                                 child: Text(strings.cancel),
                               ),
@@ -432,8 +445,9 @@ class _AddToPlaylistSheetState extends ConsumerState<AddToPlaylistSheet> {
                               height: 40,
                               decoration: BoxDecoration(
                                 color: tokens.accentColor,
-                                borderRadius:
-                                    BorderRadius.circular(tokens.radiusSm),
+                                borderRadius: BorderRadius.circular(
+                                  tokens.radiusSm,
+                                ),
                               ),
                               alignment: Alignment.center,
                               child: Icon(
@@ -470,143 +484,137 @@ class _AddToPlaylistSheetState extends ConsumerState<AddToPlaylistSheet> {
                       child: Center(child: CircularProgressIndicator()),
                     )
                   : _entries.isEmpty
-                      ? Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 24,
-                            vertical: 28,
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 24,
+                        vertical: 28,
+                      ),
+                      child: Center(
+                        child: Text(
+                          strings.noUserPlaylists,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            color: tokens.subtextColor,
                           ),
-                          child: Center(
-                            child: Text(
-                              strings.noUserPlaylists,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                color: tokens.subtextColor,
-                              ),
+                        ),
+                      ),
+                    )
+                  : ListView.builder(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      itemCount: _entries.length,
+                      itemBuilder: (context, index) {
+                        final entry = _entries[index];
+                        final pl = entry.playlist;
+                        final plId = pl.id.toInt();
+                        final alreadyIn = _allAlreadyIn(entry);
+                        final customCover = playlistCovers.coverPathFor(plId);
+                        final coverRev = playlistCovers.revisionFor(plId);
+
+                        return InkWell(
+                          key: Key('add_to_playlist_item_$plId'),
+                          borderRadius: BorderRadius.circular(tokens.radiusMd),
+                          onTap: () => _selectExistingPlaylist(entry, strings),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 7,
+                            ),
+                            child: Row(
+                              children: [
+                                PlaylistArtworkCollage(
+                                  coverPaths: entry.coverPaths,
+                                  customCoverPath: customCover,
+                                  cacheRevision: coverRev,
+                                  size: 46,
+                                  tokens: tokens,
+                                  radius: tokens.radiusSm,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        pl.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 14.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: alreadyIn
+                                              ? tokens.subtextColor
+                                              : tokens.textColor,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        strings.trackCountLabel(pl.trackCount),
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontFeatures: kTabularFigures,
+                                          color: tokens.subtextColor,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (alreadyIn)
+                                  Container(
+                                    key: Key('add_to_playlist_already_$plId'),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: tokens.elevatedSurfaceColor,
+                                      borderRadius: BorderRadius.circular(
+                                        tokens.radiusPill,
+                                      ),
+                                      border: Border.all(
+                                        color: tokens.borderColor.withValues(
+                                          alpha: 0.7,
+                                        ),
+                                        width: 0.75,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.check_rounded,
+                                          size: 13,
+                                          color: tokens.accentColor,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          strings.alreadyInPlaylistBadge,
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                            color: tokens.subtextColor,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  )
+                                else
+                                  Icon(
+                                    Icons.add_circle_outline_rounded,
+                                    size: 20,
+                                    color: tokens.accentColor,
+                                  ),
+                              ],
                             ),
                           ),
-                        )
-                      : ListView.builder(
-                          shrinkWrap: true,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          itemCount: _entries.length,
-                          itemBuilder: (context, index) {
-                            final entry = _entries[index];
-                            final pl = entry.playlist;
-                            final plId = pl.id.toInt();
-                            final alreadyIn = _allAlreadyIn(entry);
-                            final customCover =
-                                playlistCovers.coverPathFor(plId);
-                            final coverRev = playlistCovers.revisionFor(plId);
-
-                            return InkWell(
-                              key: Key('add_to_playlist_item_$plId'),
-                              borderRadius:
-                                  BorderRadius.circular(tokens.radiusMd),
-                              onTap: () =>
-                                  _selectExistingPlaylist(entry, strings),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 7,
-                                ),
-                                child: Row(
-                                  children: [
-                                    PlaylistArtworkCollage(
-                                      coverPaths: entry.coverPaths,
-                                      customCoverPath: customCover,
-                                      cacheRevision: coverRev,
-                                      size: 46,
-                                      tokens: tokens,
-                                      radius: tokens.radiusSm,
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            pl.name,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 14.5,
-                                              fontWeight: FontWeight.w600,
-                                              color: alreadyIn
-                                                  ? tokens.subtextColor
-                                                  : tokens.textColor,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            strings.trackCountLabel(
-                                              pl.trackCount,
-                                            ),
-                                            style: TextStyle(
-                                              fontSize: 12,
-                                              fontFeatures: kTabularFigures,
-                                              color: tokens.subtextColor,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    if (alreadyIn)
-                                      Container(
-                                        key: Key(
-                                          'add_to_playlist_already_$plId',
-                                        ),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 8,
-                                          vertical: 3,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: tokens.elevatedSurfaceColor,
-                                          borderRadius: BorderRadius.circular(
-                                            tokens.radiusPill,
-                                          ),
-                                          border: Border.all(
-                                            color: tokens.borderColor
-                                                .withValues(alpha: 0.7),
-                                            width: 0.75,
-                                          ),
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Icon(
-                                              Icons.check_rounded,
-                                              size: 13,
-                                              color: tokens.accentColor,
-                                            ),
-                                            const SizedBox(width: 4),
-                                            Text(
-                                              strings.alreadyInPlaylistBadge,
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w600,
-                                                color: tokens.subtextColor,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      )
-                                    else
-                                      Icon(
-                                        Icons.add_circle_outline_rounded,
-                                        size: 20,
-                                        color: tokens.accentColor,
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        ),
+                        );
+                      },
+                    ),
             ),
             const SizedBox(height: 8),
           ],

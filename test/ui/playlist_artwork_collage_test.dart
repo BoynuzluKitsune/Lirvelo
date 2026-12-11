@@ -1,13 +1,13 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:sonea/theme/sonea_theme_tokens.dart';
-import 'package:sonea/ui/components/playlist_artwork_collage.dart';
-import 'package:sonea/ui/playlists/playlists_tab.dart'
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/ui/components/playlist_artwork_collage.dart';
+import 'package:lirvelo/ui/playlists/playlists_tab.dart'
     show formatPlaylistTotalDuration;
 
 Widget _wrap(Widget child) {
   return MaterialApp(
-    theme: SoneaThemePalette.wada255.tokens.toThemeData(),
+    theme: LirveloThemePalette.wada255.tokens.toThemeData(),
     home: Scaffold(body: Center(child: child)),
   );
 }
@@ -37,15 +37,19 @@ void main() {
   });
 
   group('PlaylistArtworkCollage widget fallbacks', () {
-    final tokens = SoneaThemePalette.wada255.tokens;
+    final tokens = LirveloThemePalette.wada255.tokens;
 
-    testWidgets('0 covers renders fallback icon and 0 Image widgets', (tester) async {
+    testWidgets('0 covers renders fallback icon and 0 Image widgets', (
+      tester,
+    ) async {
       await tester.pumpWidget(
-        _wrap(PlaylistArtworkCollage(
-          coverPaths: const [],
-          size: 64,
-          tokens: tokens,
-        )),
+        _wrap(
+          PlaylistArtworkCollage(
+            coverPaths: const [],
+            size: 64,
+            tokens: tokens,
+          ),
+        ),
       );
 
       expect(find.byIcon(Icons.queue_music_rounded), findsOneWidget);
@@ -54,53 +58,73 @@ void main() {
 
     testWidgets('1 cover renders single full-bleed Image', (tester) async {
       await tester.pumpWidget(
-        _wrap(PlaylistArtworkCollage(
-          coverPaths: const ['/tmp/cover1.jpg', '/tmp/cover1.jpg'],
-          size: 64,
-          tokens: tokens,
-        )),
+        _wrap(
+          PlaylistArtworkCollage(
+            coverPaths: const ['/tmp/cover1.jpg', '/tmp/cover1.jpg'],
+            size: 64,
+            tokens: tokens,
+          ),
+        ),
       );
 
       expect(find.byType(Image), findsOneWidget);
     });
 
-    testWidgets('2 covers renders 2 balanced Image tiles', (tester) async {
+    testWidgets('2 covers renders 2-column vertical split layout', (
+      tester,
+    ) async {
       await tester.pumpWidget(
-        _wrap(PlaylistArtworkCollage(
-          coverPaths: const ['/tmp/c1.jpg', '/tmp/c2.jpg'],
-          size: 64,
-          tokens: tokens,
-        )),
+        _wrap(
+          PlaylistArtworkCollage(
+            coverPaths: const ['/tmp/c1.jpg', '/tmp/c2.jpg'],
+            size: 64,
+            tokens: tokens,
+          ),
+        ),
       );
 
-      expect(find.byType(Image), findsNWidgets(2));
+      final images = find.byType(Image);
+      expect(images, findsNWidgets(2));
+
+      final leftRect = tester.getRect(images.at(0));
+      final rightRect = tester.getRect(images.at(1));
+      expect(leftRect.top, closeTo(rightRect.top, 0.5));
+      expect(leftRect.height, closeTo(rightRect.height, 0.5));
+      expect(leftRect.left, lessThan(rightRect.left));
+      expect(leftRect.width, closeTo(rightRect.width, 0.5));
     });
 
     testWidgets('3 covers renders 3 balanced Image tiles', (tester) async {
       await tester.pumpWidget(
-        _wrap(PlaylistArtworkCollage(
-          coverPaths: const ['/tmp/c1.jpg', '/tmp/c2.jpg', '/tmp/c3.jpg'],
-          size: 64,
-          tokens: tokens,
-        )),
+        _wrap(
+          PlaylistArtworkCollage(
+            coverPaths: const ['/tmp/c1.jpg', '/tmp/c2.jpg', '/tmp/c3.jpg'],
+            size: 64,
+            tokens: tokens,
+          ),
+        ),
       );
 
       expect(find.byType(Image), findsNWidgets(3));
     });
 
-    testWidgets('4+ covers renders 2x2 grid capped at 4 Image tiles', (tester) async {
+    testWidgets('4+ covers renders 2x2 grid capped at 4 Image tiles', (
+      tester,
+    ) async {
       await tester.pumpWidget(
-        _wrap(PlaylistArtworkCollage(
-          coverPaths: const [
-            '/tmp/c1.jpg',
-            '/tmp/c2.jpg',
-            '/tmp/c3.jpg',
-            '/tmp/c4.jpg',
-            '/tmp/c5.jpg',
-          ],
-          size: 64,
-          tokens: tokens,
-        )),
+        _wrap(
+          PlaylistArtworkCollage(
+            coverPaths: const [
+              '/tmp/c1.jpg',
+              '/tmp/c2.jpg',
+              '/tmp/c3.jpg',
+              '/tmp/c4.jpg',
+              '/tmp/c5.jpg',
+            ],
+            size: 64,
+            tokens: tokens,
+          ),
+        ),
       );
 
       expect(find.byType(Image), findsNWidgets(4));
@@ -113,9 +137,18 @@ void main() {
       expect(formatPlaylistTotalDuration(45000, isTurkish: true), '45 sn');
       expect(formatPlaylistTotalDuration(45000, isTurkish: false), '45s');
       expect(formatPlaylistTotalDuration(15 * 60000, isTurkish: true), '15 dk');
-      expect(formatPlaylistTotalDuration(15 * 60000, isTurkish: false), '15 min');
-      expect(formatPlaylistTotalDuration(95 * 60000, isTurkish: true), '1sa 35dk');
-      expect(formatPlaylistTotalDuration(95 * 60000, isTurkish: false), '1h 35m');
+      expect(
+        formatPlaylistTotalDuration(15 * 60000, isTurkish: false),
+        '15 min',
+      );
+      expect(
+        formatPlaylistTotalDuration(95 * 60000, isTurkish: true),
+        '1sa 35dk',
+      );
+      expect(
+        formatPlaylistTotalDuration(95 * 60000, isTurkish: false),
+        '1h 35m',
+      );
     });
   });
 }

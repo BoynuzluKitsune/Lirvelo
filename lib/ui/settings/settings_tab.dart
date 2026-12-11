@@ -1,21 +1,24 @@
+import 'package:lirvelo/ui/components/motion_bottom_sheet.dart';
+import 'package:lirvelo/ui/components/motion_routes.dart';
+import 'package:lirvelo/core/online_consent.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:sonea/l10n/app_strings.dart';
-import 'package:sonea/library/library_controller.dart' show libraryProvider;
-import 'package:sonea/library/library_filter_controller.dart';
-import 'package:sonea/playback/lyrics_controller.dart';
-import 'package:sonea/playback/replay_gain_controller.dart';
-import 'package:sonea/settings/app_settings_controller.dart';
-import 'package:sonea/theme/sonea_theme_tokens.dart';
-import 'package:sonea/ui/components/equalizer_dialog.dart';
-import 'package:sonea/ui/navigation/navigation_back_controller.dart';
-import 'package:sonea/ui/settings/appearance_settings_screen.dart';
-import 'package:sonea/ui/settings/audio_settings_screen.dart';
-import 'package:sonea/ui/settings/backup_settings_screen.dart';
-import 'package:sonea/ui/settings/library_settings_screen.dart';
-import 'package:sonea/ui/settings/lyrics_settings_screen.dart';
-import 'package:sonea/ui/settings/settings_widgets.dart';
-import 'package:sonea/ui/settings/theme_gallery_screen.dart';
+import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/library/library_controller.dart' show libraryProvider;
+import 'package:lirvelo/library/library_filter_controller.dart';
+import 'package:lirvelo/playback/lyrics_controller.dart';
+import 'package:lirvelo/playback/replay_gain_controller.dart';
+import 'package:lirvelo/settings/app_settings_controller.dart';
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/ui/components/equalizer_dialog.dart';
+import 'package:lirvelo/ui/navigation/navigation_back_controller.dart';
+import 'package:lirvelo/ui/settings/appearance_settings_screen.dart';
+import 'package:lirvelo/ui/settings/audio_settings_screen.dart';
+import 'package:lirvelo/ui/settings/backup_settings_screen.dart';
+import 'package:lirvelo/ui/settings/library_settings_screen.dart';
+import 'package:lirvelo/ui/settings/lyrics_settings_screen.dart';
+import 'package:lirvelo/ui/settings/settings_widgets.dart';
+import 'package:lirvelo/ui/settings/theme_gallery_screen.dart';
 
 class _SearchableSettingEntry {
   const _SearchableSettingEntry({
@@ -61,12 +64,87 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
   }
 
   void _pushSubScreen(Widget screen) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => screen),
+    Navigator.of(context)
+        .push(MotionMaterialPageRoute<void>(builder: (_) => screen));
+  }
+
+  void _showLanguageSheet(AppStrings strings, LirveloThemeTokens tokens) {
+    showMotionBottomSheet<void>(
+      context: context,
+      backgroundColor: tokens.surfaceColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(tokens.radiusLg),
+        ),
+      ),
+      builder: (sheetContext) => Consumer(
+        builder: (_, sheetRef, _) {
+          final current = sheetRef.watch(appLanguageProvider);
+          final sheetStrings = sheetRef.watch(stringsProvider);
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: tokens.borderColor,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    sheetStrings.languageLabel,
+                    style: tokens.displayStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: tokens.textColor,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  for (final entry in [
+                    (AppLanguage.tr, sheetStrings.languageTR),
+                    (AppLanguage.en, sheetStrings.languageEN),
+                  ])
+                    ListTile(
+                      key: Key('settings_language_option_${entry.$1.name}'),
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        entry.$2,
+                        style: TextStyle(
+                          color: tokens.textColor,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      trailing: current == entry.$1
+                          ? Icon(
+                              Icons.check_circle_rounded,
+                              color: tokens.accentColor,
+                            )
+                          : null,
+                      onTap: () {
+                        sheetRef
+                            .read(appLanguageProvider.notifier)
+                            .setLanguage(entry.$1);
+                        Navigator.of(sheetContext).pop();
+                      },
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 
-  String _appearanceSummary(AppStrings strings, SoneaThemeTokens tokens) {
+  String _appearanceSummary(AppStrings strings, LirveloThemeTokens tokens) {
     final themeLabel = strings.themeName(tokens.packId);
     final modeLabel = strings.themeModeLabel(tokens.themeMode.name);
     return '$themeLabel · $modeLabel';
@@ -123,7 +201,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
 
   List<_SearchableSettingEntry> _buildSearchEntries(
     AppStrings strings,
-    SoneaThemeTokens tokens,
+    LirveloThemeTokens tokens,
   ) {
     void openAppearance() => _pushSubScreen(const AppearanceSettingsScreen());
     void openAudio() => _pushSubScreen(const AudioSettingsScreen());
@@ -175,8 +253,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
       _SearchableSettingEntry(
         title: strings.reduceMotionTitle,
         category: strings.settingsCategoryAppearance,
-        keywords:
-            'reduce motion low power battery animation glow marquee düşük güç pil animasyon',
+        keywords: 'reduce motion low power battery animation glow marquee düşük güç pil animasyon',
         icon: Icons.battery_saver_rounded,
         iconColor: tokens.accentColor,
         onTap: openAppearance,
@@ -195,7 +272,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
         keywords: 'language dil türkçe english tr en locale',
         icon: Icons.translate_rounded,
         iconColor: tokens.accentColor,
-        onTap: openAppearance,
+        onTap: () => _showLanguageSheet(strings, tokens),
       ),
       _SearchableSettingEntry(
         title: strings.equalizerTitle,
@@ -203,10 +280,15 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
         keywords: 'eq equalizer ekolayzer ekolayzır bass preset frekans',
         icon: Icons.equalizer_rounded,
         iconColor: tokens.accentColor,
-        onTap: () => showDialog<void>(
-          context: context,
-          builder: (_) => const EqualizerDialog(),
-        ),
+        onTap: () => showEqualizerSheet(context),
+      ),
+      _SearchableSettingEntry(
+        title: strings.disableBuiltInDspTitle,
+        category: strings.settingsCategoryAudio,
+        keywords: 'dsp wavelet poweramp external eq harici ekolayzer',
+        icon: Icons.tune_rounded,
+        iconColor: tokens.accentColor,
+        onTap: openAudio,
       ),
       _SearchableSettingEntry(
         title: strings.replayGainTitle,
@@ -243,7 +325,8 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
       _SearchableSettingEntry(
         title: strings.autoFetchLyricsTitle,
         category: strings.settingsCategoryLyrics,
-        keywords: 'lyrics şarkı sözü romaji transliteration scroll font alignment',
+        keywords:
+            'lyrics şarkı sözü romaji transliteration scroll font alignment',
         icon: Icons.lyrics_outlined,
         iconColor: tokens.accentColor,
         onTap: openLyrics,
@@ -251,7 +334,8 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
       _SearchableSettingEntry(
         title: strings.downloadAllLyricsTitle,
         category: strings.settingsCategoryLyrics,
-        keywords: 'bulk download offline cache clear toplu indir önbellek temizle',
+        keywords:
+            'bulk download offline cache clear toplu indir önbellek temizle',
         icon: Icons.cloud_download_outlined,
         iconColor: tokens.accentColor,
         onTap: openLyrics,
@@ -275,7 +359,8 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
       _SearchableSettingEntry(
         title: strings.exportBackup,
         category: strings.settingsCategoryBackup,
-        keywords: 'backup import export json cover cache kapak önbellek veritabanı',
+        keywords:
+            'backup import export json cover cache kapak önbellek veritabanı',
         icon: Icons.storage_rounded,
         iconColor: tokens.accentColor,
         onTap: openBackup,
@@ -283,7 +368,8 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
       _SearchableSettingEntry(
         title: strings.resetDefaultsTitle,
         category: strings.settingsCategoryBackup,
-        keywords: 'wizard setup reset defaults kurulum sihirbazı varsayılan sıfırla',
+        keywords:
+            'wizard setup reset defaults kurulum sihirbazı varsayılan sıfırla',
         icon: Icons.restart_alt_rounded,
         iconColor: tokens.accentColor,
         onTap: openBackup,
@@ -291,32 +377,28 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
       _SearchableSettingEntry(
         title: strings.settingsCategoryAbout,
         category: strings.settingsCategoryAbout,
-        keywords:
-            'about hakkında sonea version sürüm gpl license open source bug issue feedback github sorun geri bildirim depo sponsor support destek bağış coffee',
+        keywords: 'about hakkında lirvelo version sürüm gpl license open source bug issue feedback github sorun geri bildirim depo sponsor support destek bağış coffee',
         icon: Icons.info_outline_rounded,
         iconColor: tokens.accentColor,
-        onTap: () => showAboutSoneaDialog(context, strings, tokens),
+        onTap: () => showAboutLirveloDialog(context, strings, tokens),
       ),
     ];
   }
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(
-      navigationBackProvider.select((s) => s.backActionNonce),
-      (_, _) {
-        final action = ref.read(navigationBackProvider).lastBackAction;
-        if (action == 'close_settings_search' && mounted) {
-          setState(() {
-            _filter = '';
-            _searchController.clear();
-          });
-        }
-      },
-    );
+    ref.listen(navigationBackProvider.select((s) => s.backActionNonce), (_, _) {
+      final action = ref.read(navigationBackProvider).lastBackAction;
+      if (action == 'close_settings_search' && mounted) {
+        setState(() {
+          _filter = '';
+          _searchController.clear();
+        });
+      }
+    });
 
     final strings = ref.watch(stringsProvider);
-    final tokens = SoneaThemeTokens.of(context);
+    final tokens = LirveloThemeTokens.of(context);
     final appSettings = ref.watch(appSettingsProvider);
     final rgState = ref.watch(replayGainControllerProvider);
     final filterState = ref.watch(libraryFilterProvider);
@@ -330,8 +412,8 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
 
     final searchMatches = isSearching
         ? _buildSearchEntries(strings, tokens)
-            .where((entry) => entry.matches(trimmedQuery))
-            .toList(growable: false)
+              .where((entry) => entry.matches(trimmedQuery))
+              .toList(growable: false)
         : const <_SearchableSettingEntry>[];
 
     return Scaffold(
@@ -392,11 +474,11 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                   fillColor: tokens.surfaceColor,
                   contentPadding: EdgeInsets.zero,
                   border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(tokens.radiusPill),
+                    borderRadius: BorderRadius.circular(tokens.controlRadius),
                     borderSide: BorderSide(color: tokens.borderColor),
                   ),
                   enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(tokens.radiusPill),
+                    borderRadius: BorderRadius.circular(tokens.controlRadius),
                     borderSide: BorderSide(
                       color: tokens.borderColor.withValues(alpha: 0.7),
                     ),
@@ -470,8 +552,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                     icon: Icons.lyrics_outlined,
                     iconColor: tokens.accentColor,
                     title: strings.settingsCategoryLyrics,
-                    subtitle:
-                        _lyricsSummary(strings, appSettings, lyricsState),
+                    subtitle: _lyricsSummary(strings, appSettings, lyricsState),
                     onTap: () => _pushSubScreen(const LyricsSettingsScreen()),
                   ),
                 ],
@@ -503,11 +584,54 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                     subtitle: strings.settingsBackupSummary,
                     onTap: () => _pushSubScreen(const BackupSettingsScreen()),
                   ),
+                  const SettingsDivider(),
+                  ValueListenableBuilder(
+                    valueListenable: onlineConsent,
+                    builder: (context, granted, _) => SwitchListTile(
+                      key: const Key('settings_hub_online_access'),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 4,
+                      ),
+                      secondary: SettingsIconBadge(
+                        icon: Icons.language_rounded,
+                        color: tokens.accentColor,
+                      ),
+                      title: Text(
+                        strings.onlineConsentTitle,
+                        style: TextStyle(
+                          color: tokens.textColor,
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      subtitle: Text(
+                        strings.onlineConsentDescription,
+                        style: TextStyle(
+                          color: tokens.subtextColor,
+                          fontSize: 12,
+                        ),
+                      ),
+                      value: granted,
+                      onChanged: updateOnlineConsent,
+                    ),
+                  ),
+                  const SettingsDivider(),
+                  SettingsHubTile(
+                    key: const Key('settings_hub_language'),
+                    icon: Icons.translate_rounded,
+                    iconColor: tokens.accentColor,
+                    title: strings.languageLabel,
+                    subtitle: strings.isTurkish
+                        ? strings.languageTR
+                        : strings.languageEN,
+                    onTap: () => _showLanguageSheet(strings, tokens),
+                  ),
                 ],
               ),
               const SizedBox(height: 16),
 
-              // Group 3: About Sonea
+              // Group 3: About Lirvelo
               SettingsGroupCard(
                 children: [
                   SettingsHubTile(
@@ -516,10 +640,12 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                     iconColor: tokens.subtextColor,
                     title: strings.settingsCategoryAbout,
                     subtitle: strings.settingsAboutSummary,
-                    onTap: () => showAboutSoneaDialog(context, strings, tokens),
+                    onTap: () =>
+                        showAboutLirveloDialog(context, strings, tokens),
                   ),
                 ],
               ),
+              const SizedBox(height: 16),
             ],
           ],
         ),

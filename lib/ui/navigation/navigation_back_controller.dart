@@ -12,6 +12,7 @@ class NavigationBackState {
     this.libraryAlbumDetailOpen = false,
     this.libraryArtistDetailOpen = false,
     this.playlistDetailOpen = false,
+    this.playlistMultiSelectActive = false,
     this.settingsSearchActive = false,
     this.backActionNonce = 0,
     this.lastBackAction,
@@ -27,6 +28,7 @@ class NavigationBackState {
   final bool libraryAlbumDetailOpen;
   final bool libraryArtistDetailOpen;
   final bool playlistDetailOpen;
+  final bool playlistMultiSelectActive;
   final bool settingsSearchActive;
   final int backActionNonce;
   final String? lastBackAction;
@@ -44,7 +46,7 @@ class NavigationBackState {
         return false;
       }
     } else if (currentTab == 1) {
-      if (playlistDetailOpen) return false;
+      if (playlistMultiSelectActive || playlistDetailOpen) return false;
     } else if (currentTab == 2) {
       if (settingsSearchActive) return false;
     }
@@ -63,6 +65,7 @@ class NavigationBackState {
     bool? libraryAlbumDetailOpen,
     bool? libraryArtistDetailOpen,
     bool? playlistDetailOpen,
+    bool? playlistMultiSelectActive,
     bool? settingsSearchActive,
     int? backActionNonce,
     String? lastBackAction,
@@ -82,6 +85,8 @@ class NavigationBackState {
       libraryArtistDetailOpen:
           libraryArtistDetailOpen ?? this.libraryArtistDetailOpen,
       playlistDetailOpen: playlistDetailOpen ?? this.playlistDetailOpen,
+      playlistMultiSelectActive:
+          playlistMultiSelectActive ?? this.playlistMultiSelectActive,
       settingsSearchActive: settingsSearchActive ?? this.settingsSearchActive,
       backActionNonce: backActionNonce ?? this.backActionNonce,
       lastBackAction: lastBackAction ?? this.lastBackAction,
@@ -91,8 +96,8 @@ class NavigationBackState {
 
 final navigationBackProvider =
     NotifierProvider<NavigationBackController, NavigationBackState>(
-  NavigationBackController.new,
-);
+      NavigationBackController.new,
+    );
 
 class NavigationBackController extends Notifier<NavigationBackState> {
   static const _maxHistory = 12;
@@ -116,10 +121,7 @@ class NavigationBackController extends Notifier<NavigationBackState> {
     if (history.length > _maxHistory) {
       history.removeRange(0, history.length - _maxHistory);
     }
-    state = state.copyWith(
-      currentTab: safe,
-      tabHistory: history,
-    );
+    state = state.copyWith(currentTab: safe, tabHistory: history);
   }
 
   void recordLibrarySubTabChange(int fromSubTab, int toSubTab) {
@@ -153,6 +155,11 @@ class NavigationBackController extends Notifier<NavigationBackState> {
   void setPlaylistDetailOpen(bool open) {
     if (state.playlistDetailOpen == open) return;
     state = state.copyWith(playlistDetailOpen: open);
+  }
+
+  void setPlaylistMultiSelectActive(bool active) {
+    if (state.playlistMultiSelectActive == active) return;
+    state = state.copyWith(playlistMultiSelectActive: active);
   }
 
   void setSettingsSearchActive(bool active) {
@@ -220,6 +227,13 @@ class NavigationBackController extends Notifier<NavigationBackState> {
         );
         return prevSubTab;
       }
+    } else if (state.currentTab == 1 && state.playlistMultiSelectActive) {
+      state = state.copyWith(
+        playlistMultiSelectActive: false,
+        backActionNonce: state.backActionNonce + 1,
+        lastBackAction: 'close_playlist_multiselect',
+      );
+      return null;
     } else if (state.currentTab == 1 && state.playlistDetailOpen) {
       state = state.copyWith(
         playlistDetailOpen: false,

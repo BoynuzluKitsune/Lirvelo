@@ -1,22 +1,22 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:sonea/l10n/app_strings.dart';
-import 'package:sonea/library/library_controller.dart';
-import 'package:sonea/library/library_filter_controller.dart';
-import 'package:sonea/playback/playback_backend.dart';
-import 'package:sonea/playback/playback_controller.dart';
-import 'package:sonea/playback/replay_gain_controller.dart';
-import 'package:sonea/settings/app_settings_controller.dart';
-import 'package:sonea/src/rust/api/library.dart' as rust;
-import 'package:sonea/theme/sonea_theme_tokens.dart';
-import 'package:sonea/theme/theme_controller.dart';
-import 'package:sonea/ui/components/sonea_logo_mark.dart';
-import 'package:sonea/ui/library/library_tab.dart';
-import 'package:sonea/ui/navigation/main_navigation_shell.dart';
-import 'package:sonea/ui/onboarding/onboarding_screen.dart';
-import 'package:sonea/ui/playlists/playlists_tab.dart';
-import 'package:sonea/ui/settings/settings_tab.dart';
+import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/library/library_controller.dart';
+import 'package:lirvelo/library/library_filter_controller.dart';
+import 'package:lirvelo/playback/playback_backend.dart';
+import 'package:lirvelo/playback/playback_controller.dart';
+import 'package:lirvelo/playback/replay_gain_controller.dart';
+import 'package:lirvelo/settings/app_settings_controller.dart';
+import 'package:lirvelo/src/rust/api/library.dart' as rust;
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/theme/theme_controller.dart';
+import 'package:lirvelo/ui/components/lirvelo_logo_mark.dart';
+import 'package:lirvelo/ui/library/library_tab.dart';
+import 'package:lirvelo/ui/navigation/main_navigation_shell.dart';
+import 'package:lirvelo/ui/onboarding/onboarding_screen.dart';
+import 'package:lirvelo/ui/playlists/playlists_tab.dart';
+import 'package:lirvelo/ui/settings/settings_tab.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _StubLibraryController extends LibraryController {
@@ -28,6 +28,9 @@ class _StubLibraryController extends LibraryController {
 
   @override
   Future<void> scan() async {}
+
+  @override
+  Future<void> reloadSort() async {}
 }
 
 class _StubPlaybackController extends PlaybackController {
@@ -36,17 +39,17 @@ class _StubPlaybackController extends PlaybackController {
 }
 
 rust.Track _track(int id, String title) => rust.Track(
-      id: id,
-      path: '/music/$title.flac',
-      title: title,
-      artist: 'Artist $id',
-      album: 'Album $id',
-      durationMs: 180000,
-      format: 'FLAC',
-      fileModified: 1000,
-      addedAt: 1000,
-      playCount: 0,
-    );
+  id: id,
+  path: '/music/$title.flac',
+  title: title,
+  artist: 'Artist $id',
+  album: 'Album $id',
+  durationMs: 180000,
+  format: 'FLAC',
+  fileModified: 1000,
+  addedAt: 1000,
+  playCount: 0,
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -65,10 +68,7 @@ void main() {
         overrides: [
           libraryProvider.overrideWith(
             () => _StubLibraryController(
-              LibraryState(
-                permission: 'granted',
-                tracks: tracks,
-              ),
+              LibraryState(permission: 'granted', tracks: tracks),
             ),
           ),
           playbackControllerProvider.overrideWith(_StubPlaybackController.new),
@@ -104,6 +104,23 @@ void main() {
       final stripRect = tester.getRect(stripFinder);
       // Verify zero horizontal overlap between track list (duration / ... menu) and A-Z strip.
       expect(listRect.right, lessThanOrEqualTo(stripRect.left + 0.5));
+
+      // Changing to duration hides the alphabetical rail and persists per tab.
+      final sortButton = find.byKey(const Key('library_sort_button'));
+      await tester.tap(sortButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('library_sort_duration')));
+      await tester.pumpAndSettle();
+      expect(stripFinder, findsNothing);
+      final preferences = await SharedPreferences.getInstance();
+      expect(preferences.getString('library_sort_tracks'), 'duration');
+      expect(preferences.getString('library_sort_albums'), isNull);
+
+      await tester.tap(sortButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('library_sort_nameAsc')));
+      await tester.pumpAndSettle();
+      expect(stripFinder, findsOneWidget);
 
       // Disable A-Z scroller and verify list expands to full width.
       await container
@@ -155,7 +172,7 @@ void main() {
       // Switch theme while dialog is open, then cancel dialog cleanly
       await container
           .read(themeControllerProvider.notifier)
-          .selectPack(SoneaThemePalette.wada343.id);
+          .selectPack(LirveloThemePalette.wada343.id);
       await tester.pump();
 
       await tester.tap(find.byType(TextButton).first);
@@ -177,7 +194,9 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           libraryProvider.overrideWith(
-            () => _StubLibraryController(const LibraryState(permission: 'granted')),
+            () => _StubLibraryController(
+              const LibraryState(permission: 'granted'),
+            ),
           ),
           playbackControllerProvider.overrideWith(_StubPlaybackController.new),
         ],
@@ -210,17 +229,25 @@ void main() {
       // AppearanceSettingsScreen is compact: no inline 10-theme grid, shows brightness bar & active theme card.
       expect(find.byKey(const Key('wada_theme_gallery_grid')), findsNothing);
       expect(find.byKey(const Key('theme_mode_selector_bar')), findsOneWidget);
-      expect(find.byKey(const Key('settings_open_theme_gallery_card')), findsOneWidget);
+      expect(
+        find.byKey(const Key('settings_open_theme_gallery_card')),
+        findsOneWidget,
+      );
 
       // Independent Light toggle updates active wada_255 palette to Light mode.
       await tester.tap(find.byKey(const Key('theme_mode_btn_light')));
       await tester.pumpAndSettle();
       expect(container.read(themeControllerProvider).packId, 'wada_255');
-      expect(container.read(themeControllerProvider).themeMode, ThemeMode.light);
+      expect(
+        container.read(themeControllerProvider).themeMode,
+        ThemeMode.light,
+      );
       expect(container.read(themeControllerProvider).isLight, isTrue);
 
       // Navigate to dedicated ThemeGalleryScreen
-      await tester.tap(find.byKey(const Key('settings_open_theme_gallery_card')));
+      await tester.tap(
+        find.byKey(const Key('settings_open_theme_gallery_card')),
+      );
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('wada_theme_gallery_grid')), findsOneWidget);
@@ -253,7 +280,9 @@ void main() {
   testWidgets(
     'SettingsTab Reset to Recommended Defaults restores all smart defaults and Re-run Setup Wizard opens OnboardingScreen',
     (tester) async {
-      SharedPreferences.setMockInitialValues({'settings_onboarding_completed': true});
+      SharedPreferences.setMockInitialValues({
+        'settings_onboarding_completed': true,
+      });
       tester.view.physicalSize = const Size(360, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -262,7 +291,9 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           libraryProvider.overrideWith(
-            () => _StubLibraryController(const LibraryState(permission: 'granted')),
+            () => _StubLibraryController(
+              const LibraryState(permission: 'granted'),
+            ),
           ),
           playbackControllerProvider.overrideWith(_StubPlaybackController.new),
         ],
@@ -289,16 +320,28 @@ void main() {
       await tester.pumpAndSettle();
 
       // Mutate preferences away from recommended defaults.
-      await container.read(themeControllerProvider.notifier).selectPack('wada_343');
-      await container.read(themeControllerProvider.notifier).setThemeMode(ThemeMode.light);
+      await container
+          .read(themeControllerProvider.notifier)
+          .selectPack('wada_343');
+      await container
+          .read(themeControllerProvider.notifier)
+          .setThemeMode(ThemeMode.light);
       await container
           .read(themeControllerProvider.notifier)
           .setProgressBarStyle(ProgressBarStyle.waveform);
       await container.read(libraryFilterProvider.notifier).setMinDurationSec(0);
-      await container.read(replayGainControllerProvider.notifier).setMode(ReplayGainMode.off);
-      await container.read(appSettingsProvider.notifier).setGaplessPlayback(false);
-      await container.read(appSettingsProvider.notifier).setAutoFetchLyrics(true);
-      await container.read(appSettingsProvider.notifier).setJapaneseTransliteration(false);
+      await container
+          .read(replayGainControllerProvider.notifier)
+          .setMode(ReplayGainMode.off);
+      await container
+          .read(appSettingsProvider.notifier)
+          .setGaplessPlayback(false);
+      await container
+          .read(appSettingsProvider.notifier)
+          .setAutoFetchLyrics(true);
+      await container
+          .read(appSettingsProvider.notifier)
+          .setJapaneseTransliteration(false);
       await tester.pumpAndSettle();
 
       // Navigate to Backup & Setup sub-screen and trigger Reset to Recommended Defaults.
@@ -326,10 +369,16 @@ void main() {
       expect(theme.useDynamicCoverGlow, isTrue);
       expect(theme.showAlphabetScroller, isTrue);
       expect(container.read(libraryFilterProvider).minTrackDurationSec, 30);
-      expect(container.read(replayGainControllerProvider).mode, ReplayGainMode.track);
+      expect(
+        container.read(replayGainControllerProvider).mode,
+        ReplayGainMode.track,
+      );
       expect(container.read(appSettingsProvider).gaplessPlayback, isTrue);
       expect(container.read(appSettingsProvider).autoFetchLyrics, isFalse);
-      expect(container.read(appSettingsProvider).japaneseTransliteration, isTrue);
+      expect(
+        container.read(appSettingsProvider).japaneseTransliteration,
+        isTrue,
+      );
 
       // Tap Re-run Setup Wizard and confirm OnboardingScreen opens cleanly.
       final rerunTile = find.byKey(const Key('settings_rerun_wizard_tile'));
@@ -365,7 +414,9 @@ void main() {
         ],
       );
       addTearDown(container.dispose);
-      await container.read(appLanguageProvider.notifier).setLanguage(AppLanguage.tr);
+      await container
+          .read(appLanguageProvider.notifier)
+          .setLanguage(AppLanguage.tr);
       await container.read(libraryProvider.future);
       await container.read(playbackControllerProvider.future);
 
@@ -373,7 +424,7 @@ void main() {
         UncontrolledProviderScope(
           container: container,
           child: MaterialApp(
-            theme: SoneaThemePalette.wada288.dark.toThemeData(),
+            theme: LirveloThemePalette.wada288.dark.toThemeData(),
             home: const MainNavigationShell(),
           ),
         ),
@@ -385,10 +436,10 @@ void main() {
       await tester.tap(find.byKey(const Key('nav_tab_0')));
       await tester.pump(const Duration(milliseconds: 250));
 
-      // 1. Header SoneaLogoMark is unboxed, tight-fitted, and properly sized.
+      // 1. Header LirveloLogoMark is unboxed, tight-fitted, and properly sized.
       final logoFinder = find.byKey(const Key('library_header_logo'));
       expect(logoFinder, findsOneWidget);
-      final logoWidget = tester.widget<SoneaLogoMark>(logoFinder);
+      final logoWidget = tester.widget<LirveloLogoMark>(logoFinder);
       expect(logoWidget.tight, isTrue);
       expect(logoWidget.size, greaterThanOrEqualTo(34));
 
