@@ -1,8 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sonea/core/backup_validator.dart';
-import 'package:sonea/settings/app_settings_controller.dart';
+import 'package:lirvelo/core/backup_validator.dart';
+import 'package:lirvelo/settings/app_settings_controller.dart';
 
 void main() {
   group('BackupValidator security & schema checks', () {
@@ -45,9 +46,10 @@ void main() {
         throwsFormatException,
       );
 
-      final tmpDir = Directory.systemTemp.createTempSync('sonea_bkp_val_');
+      final tmpDir = Directory.systemTemp.createTempSync('lirvelo_bkp_val_');
       addTearDown(() => tmpDir.deleteSync(recursive: true));
-      final emptyFile = File('${tmpDir.path}/empty.json')..writeAsStringSync('');
+      final emptyFile = File('${tmpDir.path}/empty.json')
+        ..writeAsStringSync('');
       await expectLater(
         BackupValidator.validateLibraryBackupFile(emptyFile),
         throwsFormatException,
@@ -63,19 +65,27 @@ void main() {
         "__proto__": {"admin": true}
       }
       ''';
-      final sanitized =
-          BackupValidator.validateAndSanitizeSettingsJsonString(raw);
-      expect(sanitized.keys, containsAll(['playbackSpeed', 'autoScanOnStartup']));
+      final sanitized = BackupValidator.validateAndSanitizeSettingsJsonString(
+        raw,
+      );
+      expect(
+        sanitized.keys,
+        containsAll(['playbackSpeed', 'autoScanOnStartup']),
+      );
       expect(sanitized.containsKey('injectedEvilKey'), isFalse);
       expect(sanitized.containsKey('__proto__'), isFalse);
     });
 
-    test('allowlist retains every key serialized by AppSettings.toJson()', () {
+    test('allowlist retains every key serialized by AppSettings.toJson() and theme_pure_black', () {
       final defaults = const AppSettings().toJson();
       final sanitized = BackupValidator.validateAndSanitizeSettingsJsonString(
-        jsonEncode(defaults),
+        jsonEncode({...defaults, 'theme_pure_black': true}),
       );
-      expect(sanitized.keys.toSet(), equals(defaults.keys.toSet()));
+      expect(
+        sanitized.keys.toSet(),
+        equals({...defaults.keys, 'theme_pure_black'}),
+      );
+      expect(sanitized['theme_pure_black'], isTrue);
     });
   });
 }

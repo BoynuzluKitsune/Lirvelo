@@ -1,5 +1,6 @@
 import 'dart:math';
-import 'package:sonea/src/rust/api/library.dart';
+
+import 'package:lirvelo/src/rust/api/library.dart';
 
 enum RepeatMode { off, all, one }
 
@@ -10,8 +11,8 @@ class QueueManager {
     bool isShuffleEnabled = false,
     RepeatMode repeatMode = RepeatMode.off,
     Random? random,
-  })  : _random = random ?? Random(),
-        _originalQueue = List<Track>.from(tracks ?? const []) {
+  }) : _random = random ?? Random(),
+       _originalQueue = List<Track>.from(tracks ?? const []) {
     _isShuffleEnabled = isShuffleEnabled;
     _repeatMode = repeatMode;
     if (_originalQueue.isNotEmpty) {
@@ -39,13 +40,12 @@ class QueueManager {
   bool get isShuffleEnabled => _isShuffleEnabled;
   RepeatMode get repeatMode => _repeatMode;
   int get currentIndex => _currentIndex;
+  int get length => _originalQueue.length;
 
   List<Track> get effectiveQueue {
     if (_originalQueue.isEmpty) return const [];
-    if (!_isShuffleEnabled) return List.unmodifiable(_originalQueue);
-    return List.unmodifiable(
-      _shuffledIndices.map((i) => _originalQueue[i]),
-    );
+    if (_shuffledIndices.isEmpty) return List.unmodifiable(_originalQueue);
+    return List.unmodifiable(_shuffledIndices.map((i) => _originalQueue[i]));
   }
 
   Track? get currentTrack {
@@ -95,36 +95,65 @@ class QueueManager {
       return;
     }
 
-    final currentItem = currentTrack;
+    final originalIndex = _shuffledIndices.isNotEmpty
+        ? _shuffledIndices[_currentIndex]
+        : _currentIndex;
     _isShuffleEnabled = enabled;
 
     if (enabled) {
-      final currentOriginalIndex = currentItem != null
-          ? _originalQueue.indexOf(currentItem)
-          : 0;
-      final safeIndex = currentOriginalIndex < 0 ? 0 : currentOriginalIndex;
-      _generateShuffledIndices(startingOriginalIndex: safeIndex);
+      _generateShuffledIndices(startingOriginalIndex: originalIndex);
       _currentIndex = 0;
     } else {
-      if (currentItem != null) {
-        final originalIdx = _originalQueue.indexOf(currentItem);
-        _currentIndex = originalIdx < 0 ? 0 : originalIdx;
-      } else {
-        _currentIndex = 0;
-      }
+      _currentIndex = originalIndex;
       _shuffledIndices = [];
     }
+  }
+
+  List<int> _effectiveOrder() => _shuffledIndices.isNotEmpty
+      ? List.of(_shuffledIndices)
+      : List.generate(_originalQueue.length, (index) => index);
+
+  /// Reorders queue occurrences while keeping the active slot pinned.
+  Future<void> shuffleInPlace(
+    bool enabled,
+    Future<void> Function(int activeIndex, List<int> sourceOrder) reorder,
+  ) async {
+    if (_isShuffleEnabled == enabled) return;
+    if (_originalQueue.isEmpty) {
+      _isShuffleEnabled = enabled;
+      return;
+    }
+
+    final order = _effectiveOrder();
+    final active = order[_currentIndex];
+    final desired = List.generate(_originalQueue.length, (index) => index)
+      ..removeAt(active);
+    if (enabled) desired.shuffle(_random);
+    desired.insert(_currentIndex, active);
+
+    final sourcePositions = List<int>.filled(order.length, 0);
+    for (final (index, originalIndex) in order.indexed) {
+      sourcePositions[originalIndex] = index;
+    }
+    await reorder(_currentIndex, [
+      for (final originalIndex in desired) sourcePositions[originalIndex],
+    ]);
+    _isShuffleEnabled = enabled;
+    _shuffledIndices =
+        enabled || desired.indexed.any((entry) => entry.$1 != entry.$2)
+        ? desired
+        : [];
   }
 
   void setRepeatMode(RepeatMode mode) {
     _repeatMode = mode;
   }
 
-  int? getNextIndex() {
+  int? getNextIndex({bool ignoreRepeatOne = false}) {
     final queue = effectiveQueue;
     if (queue.isEmpty) return null;
 
-    if (_repeatMode == RepeatMode.one) {
+    if (_repeatMode == RepeatMode.one && !ignoreRepeatOne) {
       return _currentIndex;
     }
 
@@ -132,26 +161,27 @@ class QueueManager {
       return _currentIndex + 1;
     }
 
-    if (_repeatMode == RepeatMode.all) {
+    if (_repeatMode == RepeatMode.all ||
+        (_repeatMode == RepeatMode.one && ignoreRepeatOne)) {
       return 0;
     }
 
     return null;
   }
 
-  int? next() {
-    final idx = getNextIndex();
+  int? next({bool ignoreRepeatOne = false}) {
+    final idx = getNextIndex(ignoreRepeatOne: ignoreRepeatOne);
     if (idx != null) {
       _currentIndex = idx;
     }
     return idx;
   }
 
-  int? getPreviousIndex() {
+  int? getPreviousIndex({bool ignoreRepeatOne = false}) {
     final queue = effectiveQueue;
     if (queue.isEmpty) return null;
 
-    if (_repeatMode == RepeatMode.one) {
+    if (_repeatMode == RepeatMode.one && !ignoreRepeatOne) {
       return _currentIndex;
     }
 
@@ -159,15 +189,16 @@ class QueueManager {
       return _currentIndex - 1;
     }
 
-    if (_repeatMode == RepeatMode.all) {
+    if (_repeatMode == RepeatMode.all ||
+        (_repeatMode == RepeatMode.one && ignoreRepeatOne)) {
       return queue.length - 1;
     }
 
     return null;
   }
 
-  int? previous() {
-    final idx = getPreviousIndex();
+  int? previous({bool ignoreRepeatOne = false}) {
+    final idx = getPreviousIndex(ignoreRepeatOne: ignoreRepeatOne);
     if (idx != null) {
       _currentIndex = idx;
     }
@@ -192,7 +223,7 @@ class QueueManager {
     final queue = effectiveQueue;
     final insertEffectiveIdx = (_currentIndex + 1).clamp(0, queue.length);
 
-    if (!_isShuffleEnabled) {
+    if (_shuffledIndices.isEmpty) {
       _originalQueue.insert(insertEffectiveIdx, track);
     } else {
       final newOrigIdx = _originalQueue.length;
@@ -207,7 +238,7 @@ class QueueManager {
       return;
     }
 
-    if (!_isShuffleEnabled) {
+    if (_shuffledIndices.isEmpty) {
       _originalQueue.add(track);
     } else {
       final newOrigIdx = _originalQueue.length;
@@ -224,11 +255,14 @@ class QueueManager {
 
   void reorderQueue(int oldIndex, int newIndex) {
     final queue = effectiveQueue;
-    if (oldIndex < 0 || oldIndex >= queue.length || newIndex < 0 || newIndex >= queue.length) {
+    if (oldIndex < 0 ||
+        oldIndex >= queue.length ||
+        newIndex < 0 ||
+        newIndex >= queue.length) {
       return;
     }
 
-    if (!_isShuffleEnabled) {
+    if (_shuffledIndices.isEmpty) {
       final item = _originalQueue.removeAt(oldIndex);
       _originalQueue.insert(newIndex, item);
     } else {
@@ -249,7 +283,7 @@ class QueueManager {
     final queue = effectiveQueue;
     if (queue.isEmpty || index < 0 || index >= queue.length) return;
 
-    if (!_isShuffleEnabled) {
+    if (_shuffledIndices.isEmpty) {
       _originalQueue.removeAt(index);
     } else {
       final origIdx = _shuffledIndices.removeAt(index);
@@ -340,9 +374,7 @@ List<Track> selectAutoContinueTracks({
       .toList();
 
   if (pool.isEmpty && lastPlayedTrackId != null) {
-    pool = valid
-        .where((t) => t.id.toInt() != lastPlayedTrackId)
-        .toList();
+    pool = valid.where((t) => t.id.toInt() != lastPlayedTrackId).toList();
   }
   if (pool.isEmpty) {
     pool = List<Track>.from(valid);

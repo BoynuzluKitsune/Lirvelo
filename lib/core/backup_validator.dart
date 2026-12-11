@@ -21,14 +21,23 @@ class BackupValidator {
     'skipSeconds',
     'playbackSpeed',
     'gaplessPlayback',
+    'library_sort_tracks',
+    'library_sort_albums',
+    'library_sort_artists',
     'autoScanOnStartup',
     'autoFetchLyrics',
+    'online_consent_granted',
     'lyricsFontSize',
     'lyricsAlignment',
     'lyricsAutoScroll',
     'japaneseTransliteration',
+    'disableBuiltInDsp',
+    'nowPlayingSwipeUpAction',
     'autoContinue',
     'repeatMode',
+    'theme_dynamic_cover',
+    'theme_animation_speed',
+    'theme_pure_black',
   };
 
   static Future<void> _validateRegularFileBounds(
@@ -43,7 +52,9 @@ class BackupValidator {
       followLinks: false,
     );
     if (entityType != FileSystemEntityType.file) {
-      throw const FormatException('Backup path must be a regular non-symlink file.');
+      throw const FormatException(
+        'Backup path must be a regular non-symlink file.',
+      );
     }
     final stat = await file.stat();
     if (stat.size <= 0 || stat.size > maxBytes) {
@@ -122,7 +133,9 @@ class BackupValidator {
   ) {
     final decoded = jsonDecode(rawJson);
     if (decoded is! Map<String, dynamic>) {
-      throw const FormatException('Settings backup root must be a JSON object.');
+      throw const FormatException(
+        'Settings backup root must be a JSON object.',
+      );
     }
     final sanitized = <String, dynamic>{};
     for (final entry in decoded.entries) {

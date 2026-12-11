@@ -1,19 +1,28 @@
+import 'dart:io';
+
+import 'package:lirvelo/core/online_consent.dart';
+import 'package:lirvelo/ui/components/lirvelo_toast.dart';
+
+import 'dart:async';
 import 'dart:ui' as ui;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:sonea/core/app_lifecycle_provider.dart';
-import 'package:sonea/core/app_logger.dart';
-import 'package:sonea/playback/playback_controller.dart';
-import 'package:sonea/settings/app_settings_controller.dart';
-import 'package:sonea/src/rust/frb_generated.dart';
-import 'package:sonea/theme/sonea_theme_tokens.dart';
-import 'package:sonea/theme/theme_controller.dart';
-import 'package:sonea/ui/navigation/main_navigation_shell.dart';
-import 'package:sonea/ui/onboarding/onboarding_screen.dart';
+import 'package:lirvelo/core/app_lifecycle_provider.dart';
+import 'package:lirvelo/core/app_logger.dart';
+import 'package:lirvelo/playback/playback_controller.dart';
+import 'package:lirvelo/settings/app_settings_controller.dart';
+import 'package:lirvelo/src/rust/frb_generated.dart';
+import 'package:lirvelo/theme/dynamic_cover_theme_service.dart';
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/theme/theme_controller.dart';
+import 'package:lirvelo/ui/navigation/main_navigation_shell.dart';
+import 'package:lirvelo/ui/onboarding/onboarding_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  configureSoneaOfflineFonts();
+  HttpOverrides.global = ConsentHttpOverrides();
+  configureLirveloOfflineFonts();
 
   // Gracefully catch offline Google Fonts download failures so the app never
   // crashes without internet and seamlessly falls back to bundled local fonts.
@@ -35,18 +44,22 @@ Future<void> main() async {
     ..maximumSizeBytes = 64 << 20; // 64 MiB
 
   await RustLib.init();
-  runApp(const ProviderScope(child: SoneaApp()));
+  await loadOnlineConsent();
+  runApp(const ProviderScope(child: LirveloApp()));
 }
 
-class SoneaApp extends ConsumerStatefulWidget {
-  const SoneaApp({super.key});
+class LirveloApp extends ConsumerStatefulWidget {
+  const LirveloApp({super.key});
 
   @override
-  ConsumerState<SoneaApp> createState() => _SoneaAppState();
+  ConsumerState<LirveloApp> createState() => _LirveloAppState();
 }
 
-class _SoneaAppState extends ConsumerState<SoneaApp>
+class _LirveloAppState extends ConsumerState<LirveloApp>
     with WidgetsBindingObserver {
+  Timer? _dynamicCoverDebounce;
+  int _dynamicCoverRequestId = 0;
+
   @override
   void initState() {
     super.initState();
@@ -64,8 +77,24 @@ class _SoneaAppState extends ConsumerState<SoneaApp>
 
   @override
   void dispose() {
+    _dynamicCoverDebounce?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _scheduleDynamicCoverSync(String? coverPath, {required bool enabled}) {
+    _dynamicCoverDebounce?.cancel();
+    if (!enabled) return;
+
+    _dynamicCoverDebounce = Timer(const Duration(milliseconds: 250), () async {
+      final reqId = ++_dynamicCoverRequestId;
+      final seed = await DynamicCoverThemeService.extractSeedFromFile(
+        coverPath,
+      );
+      if (!mounted || reqId != _dynamicCoverRequestId) return;
+      if (!ref.read(themeControllerProvider).dynamicCoverTheme) return;
+      ref.read(themeControllerProvider.notifier).applyDynamicCoverSeed(seed);
+    });
   }
 
   @override
@@ -80,19 +109,49 @@ class _SoneaAppState extends ConsumerState<SoneaApp>
     // Eagerly initialize PlaybackController even during headless cold-start
     // (e.g. WidgetActionActivity waking AudioService before MainActivity runs).
     ref.read(playbackControllerProvider);
-    final themeTokens = ref.watch(themeControllerProvider);
+    ref.listen<String?>(
+      playbackControllerProvider.select(
+        (s) => s.value?.currentTrack?.coverPath,
+      ),
+      (prev, next) {
+        if (prev != next) {
+          _scheduleDynamicCoverSync(
+            next,
+            enabled: ref.read(themeControllerProvider).dynamicCoverTheme,
+          );
+        }
+      },
+    );
+    ref.listen<bool>(
+      themeControllerProvider.select((t) => t.dynamicCoverTheme),
+      (prev, enabled) {
+        if (enabled && prev != true) {
+          _scheduleDynamicCoverSync(
+            ref.read(playbackControllerProvider).value?.currentTrack?.coverPath,
+            enabled: true,
+          );
+        }
+      },
+    );
+
+    final configuredTheme = ref.watch(themeControllerProvider);
+    final themeTokens = MediaQuery.maybeDisableAnimationsOf(context) == true
+        ? configuredTheme.copyWith(reduceMotion: true)
+        : configuredTheme;
     final textScaleFactor = ref.watch(
       appSettingsProvider.select((s) => s.textScaleFactor),
     );
     final showOnboarding = ref.watch(
-      appSettingsProvider.select((s) => s.isLoaded && !s.hasCompletedOnboarding),
+      appSettingsProvider.select(
+        (s) => s.isLoaded && !s.hasCompletedOnboarding,
+      ),
     );
 
     // Keep MaterialApp key stable across theme & brightness changes to avoid
-    // InheritedWidget _dependents.isEmpty lifecycle assertions, and disable
-    // 200ms frame-by-frame theme Color.lerp animation for instant 60 FPS switching.
+    // InheritedWidget _dependents.isEmpty lifecycle assertions, while honoring
+    // reduceMotion for dynamic cover transitions.
     return MaterialApp(
-      title: 'Sonea',
+      title: 'Lirvelo',
       debugShowCheckedModeBanner: false,
       themeAnimationDuration: Duration.zero,
       theme: themeTokens.toThemeDataFor(Brightness.light),
@@ -101,10 +160,8 @@ class _SoneaAppState extends ConsumerState<SoneaApp>
       builder: (context, child) {
         final media = MediaQuery.of(context);
         return MediaQuery(
-          data: media.copyWith(
-            textScaler: TextScaler.linear(textScaleFactor),
-          ),
-          child: child ?? const SizedBox.shrink(),
+          data: media.copyWith(textScaler: TextScaler.linear(textScaleFactor)),
+          child: LirveloToast(child: child ?? const SizedBox.shrink()),
         );
       },
       home: showOnboarding

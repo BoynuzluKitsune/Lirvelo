@@ -1,8 +1,22 @@
 import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lirvelo/src/rust/api/library.dart' as rust_lib;
 import 'package:shared_preferences/shared_preferences.dart';
 
 enum ReplayGainMode { off, track, album }
+
+class ReplayGainReadout {
+  const ReplayGainReadout({
+    required this.tagDb,
+    required this.preAmpDb,
+    required this.effectiveDb,
+  });
+
+  final double? tagDb;
+  final double preAmpDb;
+  final double effectiveDb;
+}
 
 class ReplayGainState {
   const ReplayGainState({
@@ -32,11 +46,11 @@ class ReplayGainState {
     double? albumGainDb,
     double? trackPeak,
   }) {
-    if (mode == ReplayGainMode.off) return 1.0;
-
-    double? selectedGain = (mode == ReplayGainMode.album)
-        ? (albumGainDb ?? trackGainDb)
-        : (trackGainDb ?? albumGainDb);
+    final double? selectedGain = switch (mode) {
+      ReplayGainMode.off => null,
+      ReplayGainMode.album => albumGainDb ?? trackGainDb,
+      ReplayGainMode.track => trackGainDb ?? albumGainDb,
+    };
 
     if (selectedGain == null && preAmpGainDb == 0.0) return 1.0;
 
@@ -49,13 +63,14 @@ class ReplayGainState {
       multiplier = math.min(multiplier, maxAllowed);
     }
 
-    return multiplier.clamp(0.0, 1.0);
+    return multiplier.clamp(0.0, 4.0);
   }
 }
 
 final replayGainControllerProvider =
     NotifierProvider<ReplayGainController, ReplayGainState>(
-        ReplayGainController.new);
+      ReplayGainController.new,
+    );
 
 class ReplayGainController extends Notifier<ReplayGainState> {
   static const _kModeKey = 'rg_mode';
@@ -77,7 +92,8 @@ class ReplayGainController extends Notifier<ReplayGainState> {
       final clipping = prefs.getBool(_kClippingKey) ?? true;
 
       state = ReplayGainState(
-        mode: ReplayGainMode.values[modeIdx.clamp(0, ReplayGainMode.values.length - 1)],
+        mode: ReplayGainMode
+            .values[modeIdx.clamp(0, ReplayGainMode.values.length - 1)],
         preAmpGainDb: preAmp,
         preventClipping: clipping,
       );
@@ -106,6 +122,29 @@ class ReplayGainController extends Notifier<ReplayGainState> {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_kClippingKey, prevent);
     } catch (_) {}
+  }
+
+  ReplayGainReadout describeActiveGain(rust_lib.Track? track) {
+    final tagDb = switch (state.mode) {
+      ReplayGainMode.off => null,
+      ReplayGainMode.album =>
+        track?.replaygainAlbumGain ?? track?.replaygainTrackGain,
+      ReplayGainMode.track =>
+        track?.replaygainTrackGain ?? track?.replaygainAlbumGain,
+    };
+    final multiplier = state.computeVolumeMultiplier(
+      trackGainDb: track?.replaygainTrackGain,
+      albumGainDb: track?.replaygainAlbumGain,
+      trackPeak: track?.replaygainTrackPeak,
+    );
+    final effectiveDb = multiplier > 0
+        ? 20.0 * (math.log(multiplier) / math.ln10)
+        : -96.0;
+    return ReplayGainReadout(
+      tagDb: tagDb,
+      preAmpDb: state.preAmpGainDb,
+      effectiveDb: effectiveDb,
+    );
   }
 
   Future<void> resetToDefaults() async {

@@ -1,6 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// Tracks whether the Sonea UI is actively resumed in the foreground.
+/// Tracks whether the Lirvelo UI is actively resumed in the foreground.
 ///
 /// Used to pause background UI animations (marquee text, cover glow, progress
 /// repaints) when the app moves to inactive/paused/hidden/detached states so
@@ -16,5 +16,6 @@ class AppForegroundNotifier extends Notifier<bool> {
   }
 }
 
-final appForegroundProvider =
-    NotifierProvider<AppForegroundNotifier, bool>(AppForegroundNotifier.new);
+final appForegroundProvider = NotifierProvider<AppForegroundNotifier, bool>(
+  AppForegroundNotifier.new,
+);

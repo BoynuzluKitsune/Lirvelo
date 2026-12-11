@@ -1,6 +1,7 @@
 import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:sonea/src/rust/api/library.dart' as rust;
+import 'package:lirvelo/src/rust/api/library.dart' as rust;
 import 'package:shared_preferences/shared_preferences.dart';
 
 const Set<String> _kLosslessFormats = {
@@ -98,7 +99,8 @@ String _normalizeDedupKey(String input) {
   final out = StringBuffer();
   var lastSpace = true;
   for (final unit in lower.runes) {
-    final isAlnum = (unit >= 0x30 && unit <= 0x39) ||
+    final isAlnum =
+        (unit >= 0x30 && unit <= 0x39) ||
         (unit >= 0x61 && unit <= 0x7A) ||
         unit >= 0xC0;
     if (isAlnum) {
@@ -292,7 +294,8 @@ class LibraryFilterState {
 
 final libraryFilterProvider =
     NotifierProvider<LibraryFilterController, LibraryFilterState>(
-        LibraryFilterController.new);
+      LibraryFilterController.new,
+    );
 
 class LibraryFilterController extends Notifier<LibraryFilterState> {
   static const _kMinDurKey = 'filter_min_duration_sec';
@@ -308,9 +311,11 @@ class LibraryFilterController extends Notifier<LibraryFilterState> {
   Future<void> _loadFromPrefs() async {
     final prefs = await SharedPreferences.getInstance();
     final minDur =
-        prefs.getInt(_kMinDurKey) ?? LibraryFilterState.defaultMinTrackDurationSec;
+        prefs.getInt(_kMinDurKey) ??
+        LibraryFilterState.defaultMinTrackDurationSec;
     final excluded = prefs.getStringList(_kExcludedFoldersKey) ?? [];
-    final hideDups = prefs.getBool(_kHideDuplicatesKey) ??
+    final hideDups =
+        prefs.getBool(_kHideDuplicatesKey) ??
         LibraryFilterState.defaultHideDuplicates;
 
     state = LibraryFilterState(

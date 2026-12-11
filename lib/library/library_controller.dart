@@ -1,14 +1,17 @@
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:lirvelo/settings/app_settings_controller.dart';
+
 import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:sonea/core/app_logger.dart';
-import 'package:sonea/core/app_paths.dart';
-import 'package:sonea/src/rust/api/library.dart' as rust;
+import 'package:lirvelo/core/app_logger.dart';
+import 'package:lirvelo/core/app_paths.dart';
+import 'package:lirvelo/src/rust/api/library.dart' as rust;
 
-const _nativeLibraryChannel = MethodChannel('com.sonea.app/library');
+const _nativeLibraryChannel = MethodChannel('com.lirvelo.app/library');
 
 class LibraryState {
   const LibraryState({
@@ -65,38 +68,32 @@ class LibraryState {
     bool? scanning,
     String? error,
     bool clearError = false,
-  }) =>
-      LibraryState(
-        permission: permission ?? this.permission,
-        tab: tab ?? this.tab,
-        query: query ?? this.query,
-        tracks: tracks ?? this.tracks,
-        groups: groups ?? this.groups,
-        albums: albums ?? this.albums,
-        artists: artists ?? this.artists,
-        processed: processed ?? this.processed,
-        total: total ?? this.total,
-        found: found ?? this.found,
-        indexed: indexed ?? this.indexed,
-        skipped: skipped ?? this.skipped,
-        unreadable: unreadable ?? this.unreadable,
-        scanDurationMs: scanDurationMs ?? this.scanDurationMs,
-        scanning: scanning ?? this.scanning,
-        error: clearError ? null : error ?? this.error,
-      );
+  }) => LibraryState(
+    permission: permission ?? this.permission,
+    tab: tab ?? this.tab,
+    query: query ?? this.query,
+    tracks: tracks ?? this.tracks,
+    groups: groups ?? this.groups,
+    albums: albums ?? this.albums,
+    artists: artists ?? this.artists,
+    processed: processed ?? this.processed,
+    total: total ?? this.total,
+    found: found ?? this.found,
+    indexed: indexed ?? this.indexed,
+    skipped: skipped ?? this.skipped,
+    unreadable: unreadable ?? this.unreadable,
+    scanDurationMs: scanDurationMs ?? this.scanDurationMs,
+    scanning: scanning ?? this.scanning,
+    error: clearError ? null : error ?? this.error,
+  );
 }
 
-final libraryProvider =
-    AsyncNotifierProvider<LibraryController, LibraryState>(
+final libraryProvider = AsyncNotifierProvider<LibraryController, LibraryState>(
   LibraryController.new,
 );
 
 class LibraryJumpTarget {
-  const LibraryJumpTarget({
-    this.album,
-    this.artist,
-    this.nonce = 0,
-  });
+  const LibraryJumpTarget({this.album, this.artist, this.nonce = 0});
 
   final String? album;
   final String? artist;
@@ -105,8 +102,8 @@ class LibraryJumpTarget {
 
 final libraryJumpTargetProvider =
     NotifierProvider<LibraryJumpTargetNotifier, LibraryJumpTarget>(
-  LibraryJumpTargetNotifier.new,
-);
+      LibraryJumpTargetNotifier.new,
+    );
 
 class LibraryJumpTargetNotifier extends Notifier<LibraryJumpTarget> {
   @override
@@ -144,8 +141,9 @@ class LibraryController extends AsyncNotifier<LibraryState> {
   @protected
   Future<String> fetchPermissionStatus() async {
     try {
-      return await _nativeLibraryChannel
-              .invokeMethod<String>('permissionStatus') ??
+      return await _nativeLibraryChannel.invokeMethod<String>(
+            'permissionStatus',
+          ) ??
           'denied';
     } on MissingPluginException {
       return 'denied';
@@ -154,14 +152,17 @@ class LibraryController extends AsyncNotifier<LibraryState> {
 
   @protected
   Future<String> invokeRequestAudioPermission() async {
-    return await _nativeLibraryChannel
-            .invokeMethod<String>('requestAudioPermission') ??
+    return await _nativeLibraryChannel.invokeMethod<String>(
+          'requestAudioPermission',
+        ) ??
         'denied';
   }
 
   @protected
   Future<List<Object?>> invokeQueryAudio() async {
-    return await _nativeLibraryChannel.invokeListMethod<Object?>('queryAudio') ??
+    return await _nativeLibraryChannel.invokeListMethod<Object?>(
+          'queryAudio',
+        ) ??
         const [];
   }
 
@@ -171,21 +172,28 @@ class LibraryController extends AsyncNotifier<LibraryState> {
     required String cacheDir,
     required List<rust.MediaPath> paths,
   }) {
-    return rust.scanPaths(
-      dbPath: dbPath,
-      cacheDir: cacheDir,
-      paths: paths,
-    );
+    return rust.scanPaths(dbPath: dbPath, cacheDir: cacheDir, paths: paths);
   }
 
   @protected
   Future<LibraryState> loadFromDatabase(LibraryState current) async {
     await ensureDatabase();
     final db = _dbPath!;
+    final sort = AppSettingsController.readLibrarySort(
+      await SharedPreferences.getInstance(),
+    );
     final results = await Future.wait([
-      rust.searchTracks(dbPath: db, query: current.query),
-      rust.listAlbums(dbPath: db, query: current.query),
-      rust.listArtists(dbPath: db, query: current.query),
+      rust.searchTracks(
+        dbPath: db,
+        query: current.query,
+        sort: sort.tracks.name,
+      ),
+      rust.listAlbums(dbPath: db, query: current.query, sort: sort.albums.name),
+      rust.listArtists(
+        dbPath: db,
+        query: current.query,
+        sort: sort.artists.name,
+      ),
     ]);
     return current.copyWith(
       tracks: results[0] as List<rust.Track>,
@@ -237,16 +245,42 @@ class LibraryController extends AsyncNotifier<LibraryState> {
     }
   }
 
-  Future<void> search(String query) async {
+  int _searchRevision = 0;
+  String? _pendingQuery;
+
+  Future<void> search(String query, {bool force = false}) async {
     final current = state.value ?? const LibraryState();
-    if (current.query == query) return;
+    if (!force && (_pendingQuery ?? current.query) == query) return;
+    _pendingQuery = query;
+    final revision = ++_searchRevision;
     try {
-      state = AsyncData(await loadFromDatabase(current.copyWith(query: query)));
+      final loaded = await loadFromDatabase(current.copyWith(query: query));
+      if (ref.mounted && revision == _searchRevision) {
+        final latest = state.value ?? current;
+        state = AsyncData(
+          latest.copyWith(
+            query: query,
+            tracks: loaded.tracks,
+            albums: loaded.albums,
+            artists: loaded.artists,
+            clearError: true,
+          ),
+        );
+      }
     } catch (e, st) {
       appLog('LibraryController', 'search failed', e, st);
-      state = AsyncData(current.copyWith(query: query, error: e.toString()));
+      if (ref.mounted && revision == _searchRevision) {
+        state = AsyncData(
+          (state.value ?? current).copyWith(query: query, error: e.toString()),
+        );
+      }
+    } finally {
+      if (revision == _searchRevision) _pendingQuery = null;
     }
   }
+
+  Future<void> reloadSort() =>
+      search(_pendingQuery ?? state.value?.query ?? '', force: true);
 
   /// Re-checks Android audio permission (e.g. when returning from App Settings).
   Future<void> refreshPermission() async {
@@ -317,17 +351,19 @@ class LibraryController extends AsyncNotifier<LibraryState> {
         state = AsyncData(baseline);
       }
 
-      state = AsyncData(baseline.copyWith(
-        scanning: true,
-        processed: 0,
-        total: 0,
-        found: 0,
-        indexed: 0,
-        skipped: 0,
-        unreadable: 0,
-        scanDurationMs: 0,
-        clearError: true,
-      ));
+      state = AsyncData(
+        baseline.copyWith(
+          scanning: true,
+          processed: 0,
+          total: 0,
+          found: 0,
+          indexed: 0,
+          skipped: 0,
+          unreadable: 0,
+          scanDurationMs: 0,
+          clearError: true,
+        ),
+      );
       await ensureDatabase();
       final rows = await invokeQueryAudio();
       final paths = <rust.MediaPath>[];
@@ -337,10 +373,7 @@ class LibraryController extends AsyncNotifier<LibraryState> {
         final path = item['path'];
         final modified = item['fileModified'];
         if (path is String && path.trim().isNotEmpty && modified is num) {
-          paths.add(rust.MediaPath(
-            path: path,
-            fileModified: modified.toInt(),
-          ));
+          paths.add(rust.MediaPath(path: path, fileModified: modified.toInt()));
         }
       }
 
@@ -352,21 +385,25 @@ class LibraryController extends AsyncNotifier<LibraryState> {
             scanDurationMs: stopwatch.elapsedMilliseconds,
           ),
         );
-        state = AsyncData(reloaded.copyWith(
-          error: reloaded.tracks.isEmpty
-              ? 'No audio files found on device storage.'
-              : null,
-        ));
+        state = AsyncData(
+          reloaded.copyWith(
+            error: reloaded.tracks.isEmpty
+                ? 'No audio files found on device storage.'
+                : null,
+          ),
+        );
         return;
       }
 
       // Immediately reflect discovered total count so UI never sits at "0 / 0".
-      state = AsyncData((state.value ?? baseline).copyWith(
-        scanning: true,
-        processed: 0,
-        total: paths.length,
-        found: 0,
-      ));
+      state = AsyncData(
+        (state.value ?? baseline).copyWith(
+          scanning: true,
+          processed: 0,
+          total: paths.length,
+          found: 0,
+        ),
+      );
 
       await for (final raw in invokeScanPaths(
         dbPath: _dbPath ?? '',
@@ -376,37 +413,46 @@ class LibraryController extends AsyncNotifier<LibraryState> {
         final decoded = jsonDecode(raw);
         if (decoded is! Map<String, dynamic>) continue;
         final now = state.value ?? baseline;
-        final nextTotal = (decoded['total_count'] as num?)?.toInt() ??
+        final nextTotal =
+            (decoded['total_count'] as num?)?.toInt() ??
             (decoded['total'] as num?)?.toInt() ??
             now.total;
-        final nextProcessed = (decoded['scanned_count'] as num?)?.toInt() ??
+        final nextProcessed =
+            (decoded['scanned_count'] as num?)?.toInt() ??
             (decoded['processed'] as num?)?.toInt() ??
             now.processed;
-        final nextIndexed = (decoded['indexed'] as num?)?.toInt() ?? now.indexed;
-        final nextSkipped = (decoded['skipped'] as num?)?.toInt() ?? now.skipped;
+        final nextIndexed =
+            (decoded['indexed'] as num?)?.toInt() ?? now.indexed;
+        final nextSkipped =
+            (decoded['skipped'] as num?)?.toInt() ?? now.skipped;
         final nextUnreadable =
             (decoded['unreadable'] as num?)?.toInt() ?? now.unreadable;
-        final nextFound = (decoded['found_count'] as num?)?.toInt() ??
+        final nextFound =
+            (decoded['found_count'] as num?)?.toInt() ??
             (nextIndexed + nextSkipped - nextUnreadable).clamp(0, nextTotal);
         final finished = decoded['finished'] as bool? ?? false;
 
-        state = AsyncData(now.copyWith(
-          processed: nextProcessed,
-          total: nextTotal,
-          found: nextFound,
-          indexed: nextIndexed,
-          skipped: nextSkipped,
-          unreadable: nextUnreadable,
-          scanning: !finished,
-        ));
+        state = AsyncData(
+          now.copyWith(
+            processed: nextProcessed,
+            total: nextTotal,
+            found: nextFound,
+            indexed: nextIndexed,
+            skipped: nextSkipped,
+            unreadable: nextUnreadable,
+            scanning: !finished,
+          ),
+        );
       }
 
       stopwatch.stop();
       final latest = state.value ?? baseline;
       final durationMs = stopwatch.elapsedMilliseconds;
-      state = AsyncData(await loadFromDatabase(
-        latest.copyWith(scanning: false, scanDurationMs: durationMs),
-      ));
+      state = AsyncData(
+        await loadFromDatabase(
+          latest.copyWith(scanning: false, scanDurationMs: durationMs),
+        ),
+      );
       appLog(
         'LibraryController',
         'scan complete: ${latest.indexed} indexed, ${latest.skipped} skipped, '

@@ -7,19 +7,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:sonea/core/app_logger.dart';
-import 'package:sonea/l10n/app_strings.dart';
-import 'package:sonea/playback/playback_backend.dart';
-import 'package:sonea/playback/playback_controller.dart';
-import 'package:sonea/playback/queue_manager.dart';
-import 'package:sonea/playback/sonea_audio_handler.dart';
-import 'package:sonea/settings/app_settings_controller.dart';
-import 'package:sonea/src/rust/api/library.dart' as rust;
-import 'package:sonea/theme/sonea_theme_tokens.dart';
-import 'package:sonea/ui/components/sonea_logo_mark.dart';
-import 'package:sonea/ui/library/metadata_editor_dialog.dart';
-import 'package:sonea/ui/mini_player/floating_mini_player.dart';
-import 'package:sonea/ui/settings/settings_widgets.dart';
+import 'package:lirvelo/core/app_logger.dart';
+import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/playback/playback_backend.dart';
+import 'package:lirvelo/playback/playback_controller.dart';
+import 'package:lirvelo/playback/queue_manager.dart';
+import 'package:lirvelo/playback/lirvelo_audio_handler.dart';
+import 'package:lirvelo/settings/app_settings_controller.dart';
+import 'package:lirvelo/src/rust/api/library.dart' as rust;
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/ui/components/lirvelo_logo_mark.dart';
+import 'package:lirvelo/ui/library/metadata_editor_dialog.dart';
+import 'package:lirvelo/ui/mini_player/floating_mini_player.dart';
+import 'package:lirvelo/ui/settings/settings_widgets.dart';
 
 // 1x1 transparent PNG
 final List<int> _kPng1x1 = base64Decode(
@@ -31,22 +31,21 @@ rust.Track _makeTrack(
   String? title,
   String? path,
   String? coverPath,
-}) =>
-    rust.Track(
-      id: id,
-      path: path ?? '/music/track_$id.flac',
-      title: title ?? 'Track $id',
-      artist: 'Artist $id',
-      album: 'Album $id',
-      durationMs: 180000,
-      format: 'FLAC',
-      coverPath: coverPath,
-      fileModified: 1000,
-      addedAt: 1000,
-      playCount: 0,
-    );
+}) => rust.Track(
+  id: id,
+  path: path ?? '/music/track_$id.flac',
+  title: title ?? 'Track $id',
+  artist: 'Artist $id',
+  album: 'Album $id',
+  durationMs: 180000,
+  format: 'FLAC',
+  coverPath: coverPath,
+  fileModified: 1000,
+  addedAt: 1000,
+  playCount: 0,
+);
 
-class _GaplessSpyBackend implements PlaybackBackend {
+class _GaplessSpyBackend extends PlaybackBackend {
   final _ctrl = StreamController<PlaybackStateData>.broadcast();
   PlaybackStateData _state = const PlaybackStateData();
 
@@ -167,15 +166,13 @@ class _TestPlaybackCtrl extends PlaybackController {
   @override
   Future<rust.SavedPlaybackState?> loadSavedSessionFromStore(
     String dbPath,
-  ) async =>
-      null;
+  ) async => null;
 
   @override
   Future<List<rust.Track>> resolveSessionTracks(
     String dbPath,
     List<int> ids,
-  ) async =>
-      const [];
+  ) async => const [];
 
   @override
   Future<void> persistSessionToStore({
@@ -201,7 +198,7 @@ void main() {
       'gapless auto-advance updates FloatingMiniPlayer title and clears cover on artwork-less next track',
       (tester) async {
         SharedPreferences.setMockInitialValues({});
-        final tempDir = Directory.systemTemp.createTempSync('sonea_cover_');
+        final tempDir = Directory.systemTemp.createTempSync('lirvelo_cover_');
         addTearDown(() => tempDir.deleteSync(recursive: true));
 
         final coverFile = File('${tempDir.path}/cover.png');
@@ -233,7 +230,7 @@ void main() {
         await container.read(playbackControllerProvider.future);
         await ctrl.playTrackList([trackWithArt, trackWithoutArt], 0);
 
-        final tokens = SoneaThemePalette.wada255.dark;
+        final tokens = LirveloThemePalette.wada255.dark;
         await tester.pumpWidget(
           UncontrolledProviderScope(
             container: container,
@@ -252,7 +249,7 @@ void main() {
 
         expect(find.text('First With Art'), findsOneWidget);
         expect(find.byType(Image), findsOneWidget);
-        expect(find.byType(SoneaLogoMark), findsNothing);
+        expect(find.byType(LirveloLogoMark), findsNothing);
 
         // Simulate gapless auto-advance from Track 1 (with cover) -> Track 2 (no cover).
         backend.emitAutoAdvance(1);
@@ -260,12 +257,17 @@ void main() {
         await tester.pump();
 
         expect(
-          container.read(playbackControllerProvider).value?.currentTrack?.id.toInt(),
+          container
+              .read(playbackControllerProvider)
+              .value
+              ?.currentTrack
+              ?.id
+              .toInt(),
           2,
         );
         expect(find.text('Second No Art'), findsOneWidget);
         expect(find.byType(Image), findsNothing);
-        expect(find.byType(SoneaLogoMark), findsOneWidget);
+        expect(find.byType(LirveloLogoMark), findsOneWidget);
       },
     );
 
@@ -301,7 +303,9 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 30));
       expect(fresh.read(appSettingsProvider).autoFetchLyrics, isFalse);
 
-      SharedPreferences.setMockInitialValues({'settings_auto_fetch_lyrics': true});
+      SharedPreferences.setMockInitialValues({
+        'settings_auto_fetch_lyrics': true,
+      });
       final existing = ProviderContainer();
       addTearDown(existing.dispose);
       existing.read(appSettingsProvider);
@@ -309,54 +313,69 @@ void main() {
       expect(existing.read(appSettingsProvider).autoFetchLyrics, isTrue);
     });
 
-    test('filterExistingAutoContinueTracks never queues missing files', () async {
-      final tempDir = await Directory.systemTemp.createTemp('sonea_autocont_');
-      addTearDown(() => tempDir.delete(recursive: true));
+    test(
+      'filterExistingAutoContinueTracks never queues missing files',
+      () async {
+        final tempDir = await Directory.systemTemp.createTemp(
+          'lirvelo_autocont_',
+        );
+        addTearDown(() => tempDir.delete(recursive: true));
 
-      final existingFile = File('${tempDir.path}/real.flac');
-      await existingFile.writeAsBytes(const [1, 2, 3, 4]);
+        final existingFile = File('${tempDir.path}/real.flac');
+        await existingFile.writeAsBytes(const [1, 2, 3, 4]);
 
-      final missing1 = _makeTrack(1, path: '${tempDir.path}/missing_1.flac');
-      final missing2 = _makeTrack(2, path: '${tempDir.path}/missing_2.flac');
-      final real = _makeTrack(3, path: existingFile.path);
+        final missing1 = _makeTrack(1, path: '${tempDir.path}/missing_1.flac');
+        final missing2 = _makeTrack(2, path: '${tempDir.path}/missing_2.flac');
+        final real = _makeTrack(3, path: existingFile.path);
 
-      expect(
-        await filterExistingAutoContinueTracks([missing1, missing2]),
-        isEmpty,
-      );
-      final mixed = await filterExistingAutoContinueTracks([missing1, real, missing2]);
-      expect(mixed.map((t) => t.id.toInt()).toList(), [3]);
-    });
+        expect(
+          await filterExistingAutoContinueTracks([missing1, missing2]),
+          isEmpty,
+        );
+        final mixed = await filterExistingAutoContinueTracks([
+          missing1,
+          real,
+          missing2,
+        ]);
+        expect(mixed.map((t) => t.id.toInt()).toList(), [3]);
+      },
+    );
 
-    testWidgets('MetadataEditorDialog displays localized local-only notice in TR and EN', (tester) async {
-      for (final lang in [AppLanguage.tr, AppLanguage.en]) {
-        SharedPreferences.setMockInitialValues({
-          'app_language_code': lang == AppLanguage.tr ? 'tr' : 'en',
-        });
-        final container = ProviderContainer();
-        addTearDown(container.dispose);
-        await container.read(appLanguageProvider.notifier).setLanguage(lang);
+    testWidgets(
+      'MetadataEditorDialog displays localized local-only notice in TR and EN',
+      (tester) async {
+        for (final lang in [AppLanguage.tr, AppLanguage.en]) {
+          SharedPreferences.setMockInitialValues({
+            'app_language_code': lang == AppLanguage.tr ? 'tr' : 'en',
+          });
+          final container = ProviderContainer();
+          addTearDown(container.dispose);
+          await container.read(appLanguageProvider.notifier).setLanguage(lang);
 
-        final tokens = SoneaThemePalette.wada255.dark;
-        final expected = AppStrings(lang).metadataLocalOnlyNotice;
+          final tokens = LirveloThemePalette.wada255.dark;
+          final expected = AppStrings(lang).metadataLocalOnlyNotice;
 
-        await tester.pumpWidget(
-          UncontrolledProviderScope(
-            container: container,
-            child: MaterialApp(
-              theme: tokens.toThemeData(),
-              home: Scaffold(
-                body: MetadataEditorDialog(track: _makeTrack(1)),
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: MaterialApp(
+                theme: tokens.toThemeData(),
+                home: Scaffold(
+                  body: MetadataEditorDialog(track: _makeTrack(1)),
+                ),
               ),
             ),
-          ),
-        );
-        await tester.pumpAndSettle();
+          );
+          await tester.pumpAndSettle();
 
-        expect(find.byKey(const Key('metadata_local_only_notice')), findsOneWidget);
-        expect(find.text(expected), findsOneWidget);
-      }
-    });
+          expect(
+            find.byKey(const Key('metadata_local_only_notice')),
+            findsOneWidget,
+          );
+          expect(find.text(expected), findsOneWidget);
+        }
+      },
+    );
 
     test('buildPreFilledBugReportUrl and AppLogger sanitize paths and include diagnostics', () {
       AppLogger.clearDiagnostics();
@@ -373,25 +392,28 @@ void main() {
       expect(scrubbed.first, contains('<path>'));
 
       final url = buildPreFilledBugReportUrl(
-        tokens: SoneaThemePalette.wada255.dark,
+        tokens: LirveloThemePalette.wada255.dark,
         androidVersion: 'Android 15 (API 35)',
         deviceModel: 'Pixel 8',
       );
       final uri = Uri.parse(url);
       expect(uri.host, 'github.com');
-      expect(uri.path, '/BoynuzluKitsune/Sonea/issues/new');
+      expect(uri.path, '/BoynuzluKitsune/Lirvelo/issues/new');
       expect(uri.queryParameters['template'], 'bug_report.md');
       final body = uri.queryParameters['body']!;
-      expect(body, contains(kSoneaVersionFull));
+      expect(body, contains(kLirveloVersionFull));
       expect(body, contains('Android 15 (API 35)'));
       expect(body, contains('Pixel 8'));
       expect(body, contains('wada_255 (system)'));
       expect(body, isNot(contains('/storage/emulated/0')));
     });
 
-    test('configureSoneaOfflineFonts disables runtime Google Fonts fetching', () {
-      configureSoneaOfflineFonts();
-      expect(GoogleFonts.config.allowRuntimeFetching, isFalse);
-    });
+    test(
+      'configureLirveloOfflineFonts disables runtime Google Fonts fetching',
+      () {
+        configureLirveloOfflineFonts();
+        expect(GoogleFonts.config.allowRuntimeFetching, isFalse);
+      },
+    );
   });
 }

@@ -1,37 +1,39 @@
 import 'dart:async';
 import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:sonea/core/app_logger.dart';
-import 'package:sonea/core/app_paths.dart';
-import 'package:sonea/library/library_filter_controller.dart';
-import 'package:sonea/library/playlist_cover_service.dart';
-import 'package:sonea/playback/just_audio_backend.dart';
-import 'package:sonea/playback/playback_backend.dart';
-import 'package:sonea/playback/queue_manager.dart';
-import 'package:sonea/playback/replay_gain_controller.dart';
-import 'package:sonea/playback/widget_payload.dart';
-import 'package:sonea/settings/app_settings_controller.dart';
-import 'package:sonea/src/rust/api/library.dart' as rust;
-import 'package:sonea/src/rust/api/playlists.dart' as rust_pl;
-import 'package:sonea/theme/theme_controller.dart';
-import 'package:sonea/ui/playlists/playlists_tab.dart'
+import 'package:lirvelo/core/app_logger.dart';
+import 'package:lirvelo/core/app_paths.dart';
+import 'package:lirvelo/library/library_filter_controller.dart';
+import 'package:lirvelo/library/playlist_cover_service.dart';
+import 'package:lirvelo/playback/equalizer_controller.dart';
+import 'package:lirvelo/playback/just_audio_backend.dart';
+import 'package:lirvelo/playback/playback_backend.dart';
+import 'package:lirvelo/playback/queue_manager.dart';
+import 'package:lirvelo/playback/replay_gain_controller.dart';
+import 'package:lirvelo/playback/widget_payload.dart';
+import 'package:lirvelo/settings/app_settings_controller.dart';
+import 'package:lirvelo/src/rust/api/library.dart' as rust;
+import 'package:lirvelo/src/rust/api/playlists.dart' as rust_pl;
+import 'package:lirvelo/theme/theme_controller.dart';
+import 'package:lirvelo/ui/playlists/playlists_tab.dart'
     show playlistsRefreshProvider;
 
-const _nativeLibraryChannel = MethodChannel('com.sonea.app/library');
-const _nativeWidgetChannel = MethodChannel('com.sonea.app/widgets');
+const _nativeLibraryChannel = MethodChannel('com.lirvelo.app/library');
+const _nativeWidgetChannel = MethodChannel('com.lirvelo.app/widgets');
 
 const _kSessionShuffleKey = 'session_last_shuffle_enabled';
 
 /// Bumped whenever the Cover Tile Android widget requests opening Now Playing.
 final widgetOpenNowPlayingProvider =
     NotifierProvider<WidgetOpenNowPlayingNotifier, int>(
-  WidgetOpenNowPlayingNotifier.new,
-);
+      WidgetOpenNowPlayingNotifier.new,
+    );
 
 class WidgetOpenNowPlayingNotifier extends Notifier<int> {
   @override
@@ -42,8 +44,8 @@ class WidgetOpenNowPlayingNotifier extends Notifier<int> {
 
 final playbackControllerProvider =
     AsyncNotifierProvider<PlaybackController, PlaybackStateData>(
-  PlaybackController.new,
-);
+      PlaybackController.new,
+    );
 
 class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   PlaybackBackend? _backend;
@@ -72,10 +74,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
       rust.loadPlaybackState(dbPath: dbPath);
 
   @protected
-  Future<List<rust.Track>> resolveSessionTracks(
-    String dbPath,
-    List<int> ids,
-  ) =>
+  Future<List<rust.Track>> resolveSessionTracks(String dbPath, List<int> ids) =>
       rust.getTracksByIds(dbPath: dbPath, ids: Int64List.fromList(ids));
 
   @protected
@@ -84,13 +83,12 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     required List<int> queueTrackIds,
     required int currentIndex,
     required int positionMs,
-  }) =>
-      rust.savePlaybackState(
-        dbPath: dbPath,
-        queueTrackIds: Int64List.fromList(queueTrackIds),
-        currentIndex: currentIndex,
-        positionMs: positionMs,
-      );
+  }) => rust.savePlaybackState(
+    dbPath: dbPath,
+    queueTrackIds: Int64List.fromList(queueTrackIds),
+    currentIndex: currentIndex,
+    positionMs: positionMs,
+  );
 
   @protected
   Future<void> clearPersistedSessionFromStore(String dbPath) =>
@@ -115,6 +113,8 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
 
     if (_backend == null) {
       _backend = await createBackend(_dbPath!);
+      ref.read(activePlaybackBackendProvider.notifier).setBackend(_backend);
+      ref.read(equalizerControllerProvider);
       _subscription = _backend!.playbackStateStream.listen(_onStateChanged);
       _initWidgetChannel();
       _initReplayGainListener();
@@ -212,13 +212,20 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final repeatIdx =
-          (prefs.getInt('settings_repeat_mode') ?? RepeatMode.off.index)
-              .clamp(0, RepeatMode.values.length - 1);
+          (prefs.getInt('settings_repeat_mode') ?? RepeatMode.off.index).clamp(
+            0,
+            RepeatMode.values.length - 1,
+          );
       final autoContinue = prefs.getBool('settings_auto_continue') ?? true;
+      final disableBuiltInDsp = prefs.getBool('disable_built_in_dsp') ?? false;
       _backend?.setAudioBehavior(autoContinue: autoContinue);
+      await _backend?.setDspBypassed(disableBuiltInDsp);
       await _backend?.setRepeatMode(RepeatMode.values[repeatIdx]);
     } catch (e) {
-      appLog('PlaybackController', 'Initial repeat/autoContinue sync failed: $e');
+      appLog(
+        'PlaybackController',
+        'Initial repeat/autoContinue sync failed: $e',
+      );
     }
   }
 
@@ -240,8 +247,9 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   Future<void> _consumePendingWidgetAction() async {
     if (_disposed || !Platform.isAndroid) return;
     try {
-      final raw = await _nativeWidgetChannel
-          .invokeMethod<Object?>('getPendingWidgetAction');
+      final raw = await _nativeWidgetChannel.invokeMethod<Object?>(
+        'getPendingWidgetAction',
+      );
       if (!_disposed && raw != null) {
         await _handleWidgetActionArguments(raw);
       }
@@ -262,6 +270,9 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
         autoContinue: s.autoContinue,
       );
       unawaited(_backend?.setPlaybackSpeed(s.playbackSpeed));
+      if (s.isLoaded) {
+        unawaited(_backend?.setDspBypassed(s.disableBuiltInDsp));
+      }
       if (s.isLoaded &&
           _backend != null &&
           _backend!.currentState.repeatMode != s.repeatMode) {
@@ -286,23 +297,27 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     });
 
     ref.listen(playlistsRefreshProvider, (_, _) {
-      unawaited(_refreshWidgetPlaylists().then((_) {
-        if (_disposed || !ref.mounted) return;
-        final current = state.value ?? _backend?.currentState;
-        if (current != null) {
-          _updateWidgetDataIfNeeded(current);
-        }
-      }));
+      unawaited(
+        _refreshWidgetPlaylists().then((_) {
+          if (_disposed || !ref.mounted) return;
+          final current = state.value ?? _backend?.currentState;
+          if (current != null) {
+            _updateWidgetDataIfNeeded(current);
+          }
+        }),
+      );
     });
 
     ref.listen(playlistCoversProvider, (_, _) {
-      unawaited(_refreshWidgetPlaylists().then((_) {
-        if (_disposed) return;
-        final current = state.value ?? _backend?.currentState;
-        if (current != null) {
-          _updateWidgetDataIfNeeded(current);
-        }
-      }));
+      unawaited(
+        _refreshWidgetPlaylists().then((_) {
+          if (_disposed) return;
+          final current = state.value ?? _backend?.currentState;
+          if (current != null) {
+            _updateWidgetDataIfNeeded(current);
+          }
+        }),
+      );
     });
   }
 
@@ -333,13 +348,15 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   void _onStateChanged(PlaybackStateData data) {
     if (_disposed || !_initialized || !ref.mounted) return;
     final prev = state.value;
-    final trackChanged = data.currentTrack?.id != prev?.currentTrack?.id ||
+    final trackChanged =
+        data.currentTrack?.id != prev?.currentTrack?.id ||
         data.currentTrack?.coverPath != prev?.currentTrack?.coverPath ||
         data.currentIndex != prev?.currentIndex;
     final playingChanged = data.isPlaying != prev?.isPlaying;
     final pausedTransition = (prev?.isPlaying ?? false) && !data.isPlaying;
     final repeatChanged = data.repeatMode != prev?.repeatMode;
-    final queueChanged = data.queue.length != prev?.queue.length ||
+    final queueChanged =
+        data.queue.length != prev?.queue.length ||
         data.currentIndex != prev?.currentIndex ||
         data.isShuffleEnabled != prev?.isShuffleEnabled;
 
@@ -363,10 +380,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     }
 
     if (trackChanged || playingChanged || queueChanged) {
-      _updateWidgetDataIfNeeded(
-        data,
-        force: pausedTransition || trackChanged,
-      );
+      _updateWidgetDataIfNeeded(data, force: pausedTransition || trackChanged);
     }
   }
 
@@ -418,11 +432,12 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     }
 
     switch (action) {
-      case 'com.sonea.app.WIDGET_PREVIOUS':
+      case 'com.lirvelo.app.WIDGET_PREVIOUS':
         await previous();
         break;
-      case 'com.sonea.app.WIDGET_PLAY_PAUSE':
-        final hasQueue = (state.value?.queue.isNotEmpty ?? false) ||
+      case 'com.lirvelo.app.WIDGET_PLAY_PAUSE':
+        final hasQueue =
+            (state.value?.queue.isNotEmpty ?? false) ||
             (_backend?.currentState.queue.isNotEmpty ?? false);
         if (hasQueue) {
           await togglePlayPause();
@@ -430,26 +445,26 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
           await _playAllLibraryShuffled();
         }
         break;
-      case 'com.sonea.app.WIDGET_NEXT':
+      case 'com.lirvelo.app.WIDGET_NEXT':
         await next();
         break;
-      case 'com.sonea.app.WIDGET_TOGGLE_SHUFFLE':
+      case 'com.lirvelo.app.WIDGET_TOGGLE_SHUFFLE':
         await toggleShuffle();
         break;
-      case 'com.sonea.app.WIDGET_JUMP_QUEUE':
+      case 'com.lirvelo.app.WIDGET_JUMP_QUEUE':
         if (queueIndex != null) {
           await jumpToIndex(queueIndex);
         }
         break;
-      case 'com.sonea.app.WIDGET_PLAY_SHUFFLED_ALL':
+      case 'com.lirvelo.app.WIDGET_PLAY_SHUFFLED_ALL':
         await _playAllLibraryShuffled();
         break;
-      case 'com.sonea.app.WIDGET_PLAY_PLAYLIST':
+      case 'com.lirvelo.app.WIDGET_PLAY_PLAYLIST':
         if (playlistId != null) {
           await _playPlaylistById(playlistId);
         }
         break;
-      case 'com.sonea.app.WIDGET_OPEN_NOW_PLAYING':
+      case 'com.lirvelo.app.WIDGET_OPEN_NOW_PLAYING':
         ref.read(widgetOpenNowPlayingProvider.notifier).requestOpen();
         break;
     }
@@ -486,13 +501,9 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     }
   }
 
-  void _updateWidgetDataIfNeeded(
-    PlaybackStateData data, {
-    bool force = false,
-  }) {
+  void _updateWidgetDataIfNeeded(PlaybackStateData data, {bool force = false}) {
     if (_disposed || !Platform.isAndroid) return;
-    final platformBrightness =
-        PlatformDispatcher.instance.platformBrightness;
+    final platformBrightness = PlatformDispatcher.instance.platformBrightness;
     final theme = ref
         .read(themeControllerProvider)
         .resolveForPlatform(platformBrightness);
@@ -512,8 +523,8 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
             payload.toMethodChannelMap(force: force),
           )
           .catchError((Object e) {
-        appLog('PlaybackController', 'syncFullWidgetState failed: $e');
-      }),
+            appLog('PlaybackController', 'syncFullWidgetState failed: $e');
+          }),
     );
   }
 
@@ -582,8 +593,9 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   Future<void> requestNotificationPermission() async {
     if (!Platform.isAndroid) return;
     try {
-      await _nativeLibraryChannel
-          .invokeMethod<String>('requestNotificationPermission');
+      await _nativeLibraryChannel.invokeMethod<String>(
+        'requestNotificationPermission',
+      );
     } on MissingPluginException {
       // Ignore on unsupported platforms/tests.
     } catch (e) {

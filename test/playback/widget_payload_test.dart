@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sonea/playback/playback_backend.dart';
-import 'package:sonea/playback/widget_payload.dart';
-import 'package:sonea/src/rust/api/library.dart';
-import 'package:sonea/theme/sonea_theme_tokens.dart';
+import 'package:lirvelo/playback/playback_backend.dart';
+import 'package:lirvelo/playback/widget_payload.dart';
+import 'package:lirvelo/src/rust/api/library.dart';
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 
 Track _track(int id, {String? format, int? sampleRate}) {
   return Track(
@@ -45,7 +45,7 @@ void main() {
 
       final payload = WidgetSyncPayload.fromState(
         playback: playback,
-        theme: SoneaThemePalette.wada255.tokens,
+        theme: LirveloThemePalette.wada255.tokens,
         playlists: playlists,
       );
 
@@ -56,8 +56,14 @@ void main() {
       expect(payload.playlists.length, 3);
 
       final map = payload.toMethodChannelMap();
-      expect(map['accentColor'], SoneaThemePalette.wada255.tokens.accentColor.toARGB32());
-      expect(map['onAccentColor'], SoneaThemePalette.wada255.tokens.onAccentColor.toARGB32());
+      expect(
+        map['accentColor'],
+        LirveloThemePalette.wada255.tokens.accentColor.toARGB32(),
+      );
+      expect(
+        map['onAccentColor'],
+        LirveloThemePalette.wada255.tokens.onAccentColor.toARGB32(),
+      );
       expect(map['isShuffleEnabled'], isTrue);
       expect((map['upNext'] as List).length, 3);
       expect((map['playlists'] as List).length, 3);
@@ -70,36 +76,74 @@ void main() {
       );
       final payload = WidgetSyncPayload.fromState(
         playback: playback,
-        theme: SoneaThemePalette.wada343.tokens,
+        theme: LirveloThemePalette.wada343.tokens,
       );
       expect(payload.format, isEmpty);
     });
 
-    test('fingerprint ignores position ticks and reacts to theme/state changes', () {
-      final track = _track(1, format: 'mp3', sampleRate: 44100);
+    test(
+      'fingerprint ignores position ticks and reacts to theme/state changes',
+      () {
+        final track = _track(1, format: 'mp3', sampleRate: 44100);
+        final s1 = PlaybackStateData(
+          currentTrack: track,
+          queue: [track],
+          position: const Duration(seconds: 5),
+          isPlaying: true,
+        );
+        final s2 = s1.copyWith(position: const Duration(seconds: 42));
+
+        final p1 = WidgetSyncPayload.fromState(
+          playback: s1,
+          theme: LirveloThemePalette.wada255.dark,
+        );
+        final p2 = WidgetSyncPayload.fromState(
+          playback: s2,
+          theme: LirveloThemePalette.wada255.dark,
+        );
+        final pLight = WidgetSyncPayload.fromState(
+          playback: s2,
+          theme: LirveloThemePalette.wada255.light,
+        );
+
+        expect(p1.computeFingerprint(), p2.computeFingerprint());
+        expect(p1.computeFingerprint(), isNot(pLight.computeFingerprint()));
+      },
+    );
+
+    test('toMethodChannelMap and buildPlaybackOnlyMap include positionMs and durationMs while fingerprints stay invariant', () {
+      final track = _track(9, format: 'flac', sampleRate: 44100);
       final s1 = PlaybackStateData(
         currentTrack: track,
         queue: [track],
-        position: const Duration(seconds: 5),
+        position: const Duration(seconds: 15),
+        duration: const Duration(seconds: 200),
         isPlaying: true,
       );
-      final s2 = s1.copyWith(position: const Duration(seconds: 42));
+      final s2 = s1.copyWith(position: const Duration(seconds: 95));
 
       final p1 = WidgetSyncPayload.fromState(
         playback: s1,
-        theme: SoneaThemePalette.wada255.dark,
+        theme: LirveloThemePalette.wada255.dark,
       );
       final p2 = WidgetSyncPayload.fromState(
         playback: s2,
-        theme: SoneaThemePalette.wada255.dark,
-      );
-      final pLight = WidgetSyncPayload.fromState(
-        playback: s2,
-        theme: SoneaThemePalette.wada255.light,
+        theme: LirveloThemePalette.wada255.dark,
       );
 
       expect(p1.computeFingerprint(), p2.computeFingerprint());
-      expect(p1.computeFingerprint(), isNot(pLight.computeFingerprint()));
+      expect(
+        WidgetSyncPayload.computePlaybackFingerprint(s1),
+        WidgetSyncPayload.computePlaybackFingerprint(s2),
+      );
+
+      final fullMap = p2.toMethodChannelMap();
+      expect(fullMap['positionMs'], 95000);
+      expect(fullMap['durationMs'], 200000);
+
+      final playbackMap = WidgetSyncPayload.buildPlaybackOnlyMap(s2);
+      expect(playbackMap['positionMs'], 95000);
+      expect(playbackMap['durationMs'], 200000);
     });
 
     test('playing -> paused transition immediately changes fingerprint and emits isPlaying false', () {
@@ -110,7 +154,7 @@ void main() {
           queue: [track],
           isPlaying: true,
         ),
-        theme: SoneaThemePalette.wada255.dark,
+        theme: LirveloThemePalette.wada255.dark,
       );
       final paused = WidgetSyncPayload.fromState(
         playback: PlaybackStateData(
@@ -118,7 +162,7 @@ void main() {
           queue: [track],
           isPlaying: false,
         ),
-        theme: SoneaThemePalette.wada255.dark,
+        theme: LirveloThemePalette.wada255.dark,
       );
 
       expect(playing.computeFingerprint(), isNot(paused.computeFingerprint()));

@@ -25,12 +25,11 @@ class AudioInterruptionCoordinator {
   bool get isDucked => _isDucked;
   bool get shouldResumeOnEnd => _shouldResumeOnEnd;
 
-  void configure({
-    bool? pauseOnNoisy,
-    bool? duckOnInterruption,
-  }) {
+  void configure({bool? pauseOnNoisy, bool? duckOnInterruption}) {
     if (pauseOnNoisy != null) this.pauseOnNoisy = pauseOnNoisy;
-    if (duckOnInterruption != null) this.duckOnInterruption = duckOnInterruption;
+    if (duckOnInterruption != null) {
+      this.duckOnInterruption = duckOnInterruption;
+    }
   }
 
   InterruptionAction onInterruptionBegin(

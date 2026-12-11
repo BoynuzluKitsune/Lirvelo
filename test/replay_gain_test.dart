@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sonea/playback/replay_gain_controller.dart';
+import 'package:lirvelo/playback/replay_gain_controller.dart';
 
 void main() {
   group('ReplayGainState Unit Tests', () {
@@ -39,6 +39,26 @@ void main() {
         albumGainDb: -3.0,
       );
       expect(mult, closeTo(0.7079, 0.01));
+    });
+
+    test('normalized Opus and ReplayGain metadata use identical gain and peak limits', () {
+      const state = ReplayGainState(
+        mode: ReplayGainMode.track,
+        preAmpGainDb: 6,
+        preventClipping: true,
+      );
+      const opusQ78 = -3200;
+      const opusGainFromScanner = opusQ78 / 256 + 5;
+      final opus = state.computeVolumeMultiplier(
+        trackGainDb: opusGainFromScanner,
+        trackPeak: 1.2,
+      );
+      final flac = state.computeVolumeMultiplier(
+        trackGainDb: -7.5,
+        trackPeak: 1.2,
+      );
+      expect(opus, flac);
+      expect(opus, closeTo(1 / 1.2, 0.0001));
     });
 
     test('Pre-amp gain modifies calculation', () {

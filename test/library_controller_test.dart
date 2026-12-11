@@ -1,10 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sonea/library/library_controller.dart';
-import 'package:sonea/src/rust/api/library.dart' as rust;
+import 'package:lirvelo/library/library_controller.dart';
+import 'package:lirvelo/src/rust/api/library.dart' as rust;
 
 class _FakeLibraryController extends LibraryController {
   _FakeLibraryController({
@@ -74,46 +75,53 @@ void main() {
       expect(container.read(libraryProvider).value!.error, isNull);
     });
 
-    test('resets _scanInFlight and surfaces Rust stream errors cleanly', () async {
-      final fake = _FakeLibraryController(
-        permissionToReturn: 'granted',
-        queryAudioHandler: () async => [
-          {'path': '/storage/emulated/0/Music/a.flac', 'fileModified': 100},
-        ],
-        scanPathsHandler: (_) => Stream.error(StateError('SQLite disk I/O error')),
-      );
-      final container = ProviderContainer(
-        overrides: [libraryProvider.overrideWith(() => fake)],
-      );
-      addTearDown(container.dispose);
+    test(
+      'resets _scanInFlight and surfaces Rust stream errors cleanly',
+      () async {
+        final fake = _FakeLibraryController(
+          permissionToReturn: 'granted',
+          queryAudioHandler: () async => [
+            {'path': '/storage/emulated/0/Music/a.flac', 'fileModified': 100},
+          ],
+          scanPathsHandler: (_) =>
+              Stream.error(StateError('SQLite disk I/O error')),
+        );
+        final container = ProviderContainer(
+          overrides: [libraryProvider.overrideWith(() => fake)],
+        );
+        addTearDown(container.dispose);
 
-      await container.read(libraryProvider.future);
-      await container.read(libraryProvider.notifier).scan();
+        await container.read(libraryProvider.future);
+        await container.read(libraryProvider.notifier).scan();
 
-      final state = container.read(libraryProvider).value!;
-      expect(fake.isScanInFlight, isFalse);
-      expect(state.scanning, isFalse);
-      expect(state.error, contains('SQLite disk I/O error'));
-    });
+        final state = container.read(libraryProvider).value!;
+        expect(fake.isScanInFlight, isFalse);
+        expect(state.scanning, isFalse);
+        expect(state.error, contains('SQLite disk I/O error'));
+      },
+    );
 
-    test('surfaces helpful message when device returns zero audio files', () async {
-      final fake = _FakeLibraryController(
-        permissionToReturn: 'granted',
-        queryAudioHandler: () async => const [],
-      );
-      final container = ProviderContainer(
-        overrides: [libraryProvider.overrideWith(() => fake)],
-      );
-      addTearDown(container.dispose);
+    test(
+      'surfaces helpful message when device returns zero audio files',
+      () async {
+        final fake = _FakeLibraryController(
+          permissionToReturn: 'granted',
+          queryAudioHandler: () async => const [],
+        );
+        final container = ProviderContainer(
+          overrides: [libraryProvider.overrideWith(() => fake)],
+        );
+        addTearDown(container.dispose);
 
-      await container.read(libraryProvider.future);
-      await container.read(libraryProvider.notifier).scan();
+        await container.read(libraryProvider.future);
+        await container.read(libraryProvider.notifier).scan();
 
-      final state = container.read(libraryProvider).value!;
-      expect(fake.isScanInFlight, isFalse);
-      expect(state.scanning, isFalse);
-      expect(state.error, isNotNull);
-    });
+        final state = container.read(libraryProvider).value!;
+        expect(fake.isScanInFlight, isFalse);
+        expect(state.scanning, isFalse);
+        expect(state.error, isNotNull);
+      },
+    );
 
     test('streams live scanned_count / total_count / found_count progress before finish', () async {
       final progressStream = StreamController<String>();
@@ -121,7 +129,10 @@ void main() {
         permissionToReturn: 'granted',
         queryAudioHandler: () async => List.generate(
           420,
-          (i) => {'path': '/storage/emulated/0/Music/track_$i.flac', 'fileModified': 1000 + i},
+          (i) => {
+            'path': '/storage/emulated/0/Music/track_$i.flac',
+            'fileModified': 1000 + i,
+          },
         ),
         scanPathsHandler: (_) => progressStream.stream,
       );
@@ -147,17 +158,19 @@ void main() {
       expect(container.read(libraryProvider).value!.scanning, isTrue);
       expect(container.read(libraryProvider).value!.total, 420);
 
-      progressStream.add(jsonEncode({
-        'processed': 148,
-        'total': 420,
-        'scanned_count': 148,
-        'total_count': 420,
-        'found_count': 145,
-        'indexed': 148,
-        'skipped': 0,
-        'unreadable': 3,
-        'finished': false,
-      }));
+      progressStream.add(
+        jsonEncode({
+          'processed': 148,
+          'total': 420,
+          'scanned_count': 148,
+          'total_count': 420,
+          'found_count': 145,
+          'indexed': 148,
+          'skipped': 0,
+          'unreadable': 3,
+          'finished': false,
+        }),
+      );
       await Future<void>.delayed(Duration.zero);
 
       final mid = container.read(libraryProvider).value!;
@@ -166,17 +179,19 @@ void main() {
       expect(mid.total, 420);
       expect(mid.found, 145);
 
-      progressStream.add(jsonEncode({
-        'processed': 420,
-        'total': 420,
-        'scanned_count': 420,
-        'total_count': 420,
-        'found_count': 417,
-        'indexed': 420,
-        'skipped': 0,
-        'unreadable': 3,
-        'finished': true,
-      }));
+      progressStream.add(
+        jsonEncode({
+          'processed': 420,
+          'total': 420,
+          'scanned_count': 420,
+          'total_count': 420,
+          'found_count': 417,
+          'indexed': 420,
+          'skipped': 0,
+          'unreadable': 3,
+          'finished': true,
+        }),
+      );
       await progressStream.close();
       await scanFuture;
 

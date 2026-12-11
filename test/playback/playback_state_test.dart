@@ -1,11 +1,16 @@
 import 'dart:math' as math;
-import 'package:flutter_test/flutter_test.dart';
-import 'package:sonea/playback/playback_backend.dart';
-import 'package:sonea/playback/queue_manager.dart';
-import 'package:sonea/src/rust/api/library.dart';
-import 'package:sonea/theme/sonea_theme_tokens.dart';
 
-Track _makeTrack(int id, {String title = 'Track', String path = '/music/a.flac'}) {
+import 'package:flutter_test/flutter_test.dart';
+import 'package:lirvelo/playback/playback_backend.dart';
+import 'package:lirvelo/playback/queue_manager.dart';
+import 'package:lirvelo/src/rust/api/library.dart';
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+
+Track _makeTrack(
+  int id, {
+  String title = 'Track',
+  String path = '/music/a.flac',
+}) {
   return Track(
     id: id,
     path: path,
@@ -39,7 +44,11 @@ void main() {
         errorMessage: 'Audio file not found',
       );
 
-      final s2 = s1.copyWith(clearError: true, isLoading: false, isMuted: false);
+      final s2 = s1.copyWith(
+        clearError: true,
+        isLoading: false,
+        isMuted: false,
+      );
       expect(s2.errorMessage, isNull);
       expect(s2.isLoading, isFalse);
       expect(s2.isMuted, isFalse);
@@ -79,9 +88,9 @@ void main() {
     });
   });
 
-  group('SoneaThemeTokens contrast', () {
+  group('LirveloThemeTokens contrast', () {
     test('every Sanzo Wada palette provides high-contrast onAccentColor in dark and light', () {
-      for (final palette in SoneaThemePalette.all) {
+      for (final palette in LirveloThemePalette.all) {
         for (final pack in [palette.dark, palette.light]) {
           final la = pack.accentColor.computeLuminance();
           final lb = pack.onAccentColor.computeLuminance();

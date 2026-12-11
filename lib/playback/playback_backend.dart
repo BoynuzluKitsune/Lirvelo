@@ -1,5 +1,32 @@
-import 'package:sonea/playback/queue_manager.dart';
-import 'package:sonea/src/rust/api/library.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lirvelo/playback/queue_manager.dart';
+import 'package:lirvelo/src/rust/api/library.dart';
+
+class EqualizerDeviceInfo {
+  const EqualizerDeviceInfo({
+    required this.bandCount,
+    required this.centerFrequenciesHz,
+    required this.minDecibels,
+    required this.maxDecibels,
+  });
+
+  final int bandCount;
+  final List<double> centerFrequenciesHz;
+  final double minDecibels;
+  final double maxDecibels;
+}
+
+final activePlaybackBackendProvider =
+    NotifierProvider<ActivePlaybackBackendNotifier, PlaybackBackend?>(
+      ActivePlaybackBackendNotifier.new,
+    );
+
+class ActivePlaybackBackendNotifier extends Notifier<PlaybackBackend?> {
+  @override
+  PlaybackBackend? build() => null;
+
+  void setBackend(PlaybackBackend? backend) => state = backend;
+}
 
 class PlaybackStateData {
   const PlaybackStateData({
@@ -50,23 +77,21 @@ class PlaybackStateData {
     bool? isMuted,
     String? errorMessage,
     bool clearError = false,
-  }) =>
-      PlaybackStateData(
-        currentTrack:
-            clearCurrentTrack ? null : currentTrack ?? this.currentTrack,
-        queue: queue ?? this.queue,
-        currentIndex: currentIndex ?? this.currentIndex,
-        isPlaying: isPlaying ?? this.isPlaying,
-        isLoading: isLoading ?? this.isLoading,
-        position: position ?? this.position,
-        duration: duration ?? this.duration,
-        bufferedPosition: bufferedPosition ?? this.bufferedPosition,
-        isShuffleEnabled: isShuffleEnabled ?? this.isShuffleEnabled,
-        repeatMode: repeatMode ?? this.repeatMode,
-        volume: volume ?? this.volume,
-        isMuted: isMuted ?? this.isMuted,
-        errorMessage: clearError ? null : errorMessage ?? this.errorMessage,
-      );
+  }) => PlaybackStateData(
+    currentTrack: clearCurrentTrack ? null : currentTrack ?? this.currentTrack,
+    queue: queue ?? this.queue,
+    currentIndex: currentIndex ?? this.currentIndex,
+    isPlaying: isPlaying ?? this.isPlaying,
+    isLoading: isLoading ?? this.isLoading,
+    position: position ?? this.position,
+    duration: duration ?? this.duration,
+    bufferedPosition: bufferedPosition ?? this.bufferedPosition,
+    isShuffleEnabled: isShuffleEnabled ?? this.isShuffleEnabled,
+    repeatMode: repeatMode ?? this.repeatMode,
+    volume: volume ?? this.volume,
+    isMuted: isMuted ?? this.isMuted,
+    errorMessage: clearError ? null : errorMessage ?? this.errorMessage,
+  );
 }
 
 abstract class PlaybackBackend {
@@ -108,6 +133,12 @@ abstract class PlaybackBackend {
   void setAutoContinueTrackFetcher(
     Future<List<Track>> Function(Set<int> excludeIds)? fetcher,
   ) {}
+  Future<EqualizerDeviceInfo?> getEqualizerInfo() async => null;
+  Future<void> applyEqualizer({
+    required bool enabled,
+    required List<double> bandGainsDb,
+  }) async {}
+  Future<void> setDspBypassed(bool bypassed) async {}
   void clearError();
   Future<void> dispose();
 }

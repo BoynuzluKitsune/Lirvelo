@@ -1,5 +1,5 @@
-import 'package:sonea/playback/playback_backend.dart';
-import 'package:sonea/theme/sonea_theme_tokens.dart';
+import 'package:lirvelo/playback/playback_backend.dart';
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 
 class WidgetQueueEntry {
   const WidgetQueueEntry({
@@ -13,10 +13,10 @@ class WidgetQueueEntry {
   final String artist;
 
   Map<String, Object> toMap() => {
-        'index': queueIndex,
-        'title': title,
-        'artist': artist,
-      };
+    'index': queueIndex,
+    'title': title,
+    'artist': artist,
+  };
 }
 
 class WidgetPlaylistShortcut {
@@ -33,11 +33,11 @@ class WidgetPlaylistShortcut {
   final String? coverPath;
 
   Map<String, Object?> toMap() => {
-        'id': id,
-        'name': name,
-        'trackCount': trackCount,
-        'coverPath': coverPath,
-      };
+    'id': id,
+    'name': name,
+    'trackCount': trackCount,
+    'coverPath': coverPath,
+  };
 }
 
 /// Immutable, fingerprintable data snapshot pushed to Android home-screen widgets
@@ -63,6 +63,8 @@ class WidgetSyncPayload {
     required this.subtextColor,
     required this.borderColor,
     required this.isLight,
+    this.positionMs = 0,
+    this.durationMs = 0,
   });
 
   final int trackId;
@@ -85,12 +87,14 @@ class WidgetSyncPayload {
   final int subtextColor;
   final int borderColor;
   final bool isLight;
+  final int positionMs;
+  final int durationMs;
 
   static Map<String, Object?> buildPlaybackOnlyMap(PlaybackStateData playback) {
     final track = playback.currentTrack;
     final title = (track != null && track.title.trim().isNotEmpty)
         ? track.title.trim()
-        : 'Sonea';
+        : 'Lirvelo';
     final artist = (track?.artist != null && track!.artist!.trim().isNotEmpty)
         ? track.artist!.trim()
         : 'Unknown Artist';
@@ -111,17 +115,23 @@ class WidgetSyncPayload {
       final start = playback.currentIndex + 1;
       for (int i = start; i < playback.queue.length && upNext.length < 3; i++) {
         final item = playback.queue[i];
-        upNext.add(WidgetQueueEntry(
-          queueIndex: i,
-          title: item.title.trim().isNotEmpty ? item.title.trim() : 'Track',
-          artist: (item.artist != null && item.artist!.trim().isNotEmpty)
-              ? item.artist!.trim()
-              : 'Unknown Artist',
-        ));
+        upNext.add(
+          WidgetQueueEntry(
+            queueIndex: i,
+            title: item.title.trim().isNotEmpty ? item.title.trim() : 'Track',
+            artist: (item.artist != null && item.artist!.trim().isNotEmpty)
+                ? item.artist!.trim()
+                : 'Unknown Artist',
+          ),
+        );
       }
     }
 
     final cleanCover = track?.coverPath?.trim();
+    final posMs = playback.position.inMilliseconds;
+    final durMs = playback.duration.inMilliseconds > 0
+        ? playback.duration.inMilliseconds
+        : (track?.durationMs?.toInt() ?? 0);
     return {
       'trackId': track?.id.toInt() ?? -1,
       'title': title,
@@ -134,6 +144,8 @@ class WidgetSyncPayload {
       'isPlaying': playback.isPlaying,
       'isShuffleEnabled': playback.isShuffleEnabled,
       'upNext': upNext.map((e) => e.toMap()).toList(growable: false),
+      'positionMs': posMs < 0 ? 0 : posMs,
+      'durationMs': durMs < 0 ? 0 : durMs,
     };
   }
 
@@ -146,13 +158,13 @@ class WidgetSyncPayload {
 
   factory WidgetSyncPayload.fromState({
     required PlaybackStateData playback,
-    required SoneaThemeTokens theme,
+    required LirveloThemeTokens theme,
     List<WidgetPlaylistShortcut> playlists = const [],
   }) {
     final track = playback.currentTrack;
     final title = (track != null && track.title.trim().isNotEmpty)
         ? track.title.trim()
-        : 'Sonea';
+        : 'Lirvelo';
     final artist = (track?.artist != null && track!.artist!.trim().isNotEmpty)
         ? track.artist!.trim()
         : 'Unknown Artist';
@@ -173,17 +185,23 @@ class WidgetSyncPayload {
       final start = playback.currentIndex + 1;
       for (int i = start; i < playback.queue.length && upNext.length < 3; i++) {
         final item = playback.queue[i];
-        upNext.add(WidgetQueueEntry(
-          queueIndex: i,
-          title: item.title.trim().isNotEmpty ? item.title.trim() : 'Track',
-          artist: (item.artist != null && item.artist!.trim().isNotEmpty)
-              ? item.artist!.trim()
-              : 'Unknown Artist',
-        ));
+        upNext.add(
+          WidgetQueueEntry(
+            queueIndex: i,
+            title: item.title.trim().isNotEmpty ? item.title.trim() : 'Track',
+            artist: (item.artist != null && item.artist!.trim().isNotEmpty)
+                ? item.artist!.trim()
+                : 'Unknown Artist',
+          ),
+        );
       }
     }
 
     final cleanCover = track?.coverPath?.trim();
+    final posMs = playback.position.inMilliseconds;
+    final durMs = playback.duration.inMilliseconds > 0
+        ? playback.duration.inMilliseconds
+        : (track?.durationMs?.toInt() ?? 0);
     return WidgetSyncPayload(
       trackId: track?.id.toInt() ?? -1,
       title: title,
@@ -206,6 +224,8 @@ class WidgetSyncPayload {
       subtextColor: theme.subtextColor.toARGB32(),
       borderColor: theme.borderColor.toARGB32(),
       isLight: theme.isLight,
+      positionMs: posMs < 0 ? 0 : posMs,
+      durationMs: durMs < 0 ? 0 : durMs,
     );
   }
 
@@ -223,25 +243,27 @@ class WidgetSyncPayload {
   }
 
   Map<String, Object?> toMethodChannelMap({bool force = false}) => {
-        'trackId': trackId,
-        'title': title,
-        'artist': artist,
-        'album': album,
-        'format': format,
-        'coverPath': coverPath,
-        'isPlaying': isPlaying,
-        'isShuffleEnabled': isShuffleEnabled,
-        'force': force,
-        'upNext': upNext.map((e) => e.toMap()).toList(growable: false),
-        'playlists': playlists.map((p) => p.toMap()).toList(growable: false),
-        'bgColor': bgColor,
-        'surfaceColor': surfaceColor,
-        'elevatedColor': elevatedColor,
-        'accentColor': accentColor,
-        'onAccentColor': onAccentColor,
-        'textColor': textColor,
-        'subtextColor': subtextColor,
-        'borderColor': borderColor,
-        'isLight': isLight,
-      };
+    'trackId': trackId,
+    'title': title,
+    'artist': artist,
+    'album': album,
+    'format': format,
+    'coverPath': coverPath,
+    'isPlaying': isPlaying,
+    'isShuffleEnabled': isShuffleEnabled,
+    'force': force,
+    'upNext': upNext.map((e) => e.toMap()).toList(growable: false),
+    'playlists': playlists.map((p) => p.toMap()).toList(growable: false),
+    'bgColor': bgColor,
+    'surfaceColor': surfaceColor,
+    'elevatedColor': elevatedColor,
+    'accentColor': accentColor,
+    'onAccentColor': onAccentColor,
+    'textColor': textColor,
+    'subtextColor': subtextColor,
+    'borderColor': borderColor,
+    'isLight': isLight,
+    'positionMs': positionMs,
+    'durationMs': durationMs,
+  };
 }

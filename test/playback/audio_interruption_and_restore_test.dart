@@ -1,29 +1,30 @@
 import 'dart:async';
+
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:sonea/playback/audio_interruption_coordinator.dart';
-import 'package:sonea/playback/playback_backend.dart';
-import 'package:sonea/playback/playback_controller.dart';
-import 'package:sonea/playback/queue_manager.dart';
-import 'package:sonea/src/rust/api/library.dart' as rust;
+import 'package:lirvelo/playback/audio_interruption_coordinator.dart';
+import 'package:lirvelo/playback/playback_backend.dart';
+import 'package:lirvelo/playback/playback_controller.dart';
+import 'package:lirvelo/playback/queue_manager.dart';
+import 'package:lirvelo/src/rust/api/library.dart' as rust;
 
 rust.Track _track(int id) => rust.Track(
-      id: id,
-      path: '/music/t$id.flac',
-      title: 'Track $id',
-      artist: 'Artist $id',
-      album: 'Album $id',
-      durationMs: 180000,
-      format: 'FLAC',
-      fileModified: 1000,
-      addedAt: 1000,
-      playCount: 0,
-    );
+  id: id,
+  path: '/music/t$id.flac',
+  title: 'Track $id',
+  artist: 'Artist $id',
+  album: 'Album $id',
+  durationMs: 180000,
+  format: 'FLAC',
+  fileModified: 1000,
+  addedAt: 1000,
+  playCount: 0,
+);
 
-class _SpyPlaybackBackend implements PlaybackBackend {
+class _SpyPlaybackBackend extends PlaybackBackend {
   final _ctrl = StreamController<PlaybackStateData>.broadcast();
   PlaybackStateData _state = const PlaybackStateData();
   int setQueueCalls = 0;
@@ -178,8 +179,7 @@ class _RaceTestPlaybackController extends PlaybackController {
   Future<List<rust.Track>> resolveSessionTracks(
     String dbPath,
     List<int> ids,
-  ) async =>
-      resolvedTracks;
+  ) async => resolvedTracks;
 
   @override
   Future<void> persistSessionToStore({
@@ -194,37 +194,43 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('AudioInterruptionCoordinator', () {
-    test('ducks on transient duck chime without pausing, then unducks cleanly', () {
-      final coord = AudioInterruptionCoordinator(duckOnInterruption: true);
+    test(
+      'ducks on transient duck chime without pausing, then unducks cleanly',
+      () {
+        final coord = AudioInterruptionCoordinator(duckOnInterruption: true);
 
-      final begin = coord.onInterruptionBegin(
-        AudioInterruptionType.duck,
-        isPlaying: true,
-      );
-      expect(begin, InterruptionAction.duck);
-      expect(coord.isDucked, isTrue);
-      expect(coord.shouldResumeOnEnd, isFalse);
+        final begin = coord.onInterruptionBegin(
+          AudioInterruptionType.duck,
+          isPlaying: true,
+        );
+        expect(begin, InterruptionAction.duck);
+        expect(coord.isDucked, isTrue);
+        expect(coord.shouldResumeOnEnd, isFalse);
 
-      final end = coord.onInterruptionEnd(AudioInterruptionType.duck);
-      expect(end, InterruptionAction.unduck);
-      expect(coord.isDucked, isFalse);
-      expect(coord.shouldResumeOnEnd, isFalse);
-    });
+        final end = coord.onInterruptionEnd(AudioInterruptionType.duck);
+        expect(end, InterruptionAction.unduck);
+        expect(coord.isDucked, isFalse);
+        expect(coord.shouldResumeOnEnd, isFalse);
+      },
+    );
 
-    test('pauses on transient pause loss and resumes when interruption ends', () {
-      final coord = AudioInterruptionCoordinator();
+    test(
+      'pauses on transient pause loss and resumes when interruption ends',
+      () {
+        final coord = AudioInterruptionCoordinator();
 
-      final begin = coord.onInterruptionBegin(
-        AudioInterruptionType.pause,
-        isPlaying: true,
-      );
-      expect(begin, InterruptionAction.pauseForInterruption);
-      expect(coord.shouldResumeOnEnd, isTrue);
+        final begin = coord.onInterruptionBegin(
+          AudioInterruptionType.pause,
+          isPlaying: true,
+        );
+        expect(begin, InterruptionAction.pauseForInterruption);
+        expect(coord.shouldResumeOnEnd, isTrue);
 
-      final end = coord.onInterruptionEnd(AudioInterruptionType.pause);
-      expect(end, InterruptionAction.resume);
-      expect(coord.shouldResumeOnEnd, isFalse);
-    });
+        final end = coord.onInterruptionEnd(AudioInterruptionType.pause);
+        expect(end, InterruptionAction.resume);
+        expect(coord.shouldResumeOnEnd, isFalse);
+      },
+    );
 
     test('manual pause during interruption cancels pending auto-resume', () {
       final coord = AudioInterruptionCoordinator();
@@ -239,77 +245,83 @@ void main() {
       );
     });
 
-    test('permanent loss (unknown) and becomingNoisy pause without auto-resuming', () {
-      final coord = AudioInterruptionCoordinator(pauseOnNoisy: true);
+    test(
+      'permanent loss (unknown) and becomingNoisy pause without auto-resuming',
+      () {
+        final coord = AudioInterruptionCoordinator(pauseOnNoisy: true);
 
-      expect(
-        coord.onInterruptionBegin(AudioInterruptionType.unknown, isPlaying: true),
-        InterruptionAction.pausePermanent,
-      );
-      expect(coord.shouldResumeOnEnd, isFalse);
-      expect(
-        coord.onInterruptionEnd(AudioInterruptionType.unknown),
-        InterruptionAction.none,
-      );
+        expect(
+          coord.onInterruptionBegin(
+            AudioInterruptionType.unknown,
+            isPlaying: true,
+          ),
+          InterruptionAction.pausePermanent,
+        );
+        expect(coord.shouldResumeOnEnd, isFalse);
+        expect(
+          coord.onInterruptionEnd(AudioInterruptionType.unknown),
+          InterruptionAction.none,
+        );
 
-      expect(
-        coord.onBecomingNoisy(isPlaying: true),
-        InterruptionAction.pausePermanent,
-      );
-      coord.configure(pauseOnNoisy: false);
-      expect(
-        coord.onBecomingNoisy(isPlaying: true),
-        InterruptionAction.none,
-      );
-    });
+        expect(
+          coord.onBecomingNoisy(isPlaying: true),
+          InterruptionAction.pausePermanent,
+        );
+        coord.configure(pauseOnNoisy: false);
+        expect(coord.onBecomingNoisy(isPlaying: true), InterruptionAction.none);
+      },
+    );
   });
 
   group('PlaybackController.restoreLastSession', () {
-    test('runs at most once and never overwrites an active playing session', () async {
-      SharedPreferences.setMockInitialValues({});
-      final backend = _SpyPlaybackBackend();
-      final gate = Completer<void>();
-      final oldSaved = rust.SavedPlaybackState(
-        queueTrackIds: Int64List.fromList([1, 2]),
-        currentIndex: 0,
-        positionMs: 12000,
-      );
+    test(
+      'runs at most once and never overwrites an active playing session',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final backend = _SpyPlaybackBackend();
+        final gate = Completer<void>();
+        final oldSaved = rust.SavedPlaybackState(
+          queueTrackIds: Int64List.fromList([1, 2]),
+          currentIndex: 0,
+          positionMs: 12000,
+        );
 
-      late _RaceTestPlaybackController ctrl;
-      final container = ProviderContainer(
-        overrides: [
-          playbackControllerProvider.overrideWith(() {
-            ctrl = _RaceTestPlaybackController(
-              backend: backend,
-              savedState: oldSaved,
-              resolvedTracks: [_track(1), _track(2)],
-              onBeforeLoadCompleter: gate,
-            );
-            return ctrl;
-          }),
-        ],
-      );
-      addTearDown(container.dispose);
+        late _RaceTestPlaybackController ctrl;
+        final container = ProviderContainer(
+          overrides: [
+            playbackControllerProvider.overrideWith(() {
+              ctrl = _RaceTestPlaybackController(
+                backend: backend,
+                savedState: oldSaved,
+                resolvedTracks: [_track(1), _track(2)],
+                onBeforeLoadCompleter: gate,
+              );
+              return ctrl;
+            }),
+          ],
+        );
+        addTearDown(container.dispose);
 
-      // Start reading provider (hits await gate inside restoreLastSession).
-      final future = container.read(playbackControllerProvider.future);
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+        // Start reading provider (hits await gate inside restoreLastSession).
+        final future = container.read(playbackControllerProvider.future);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
 
-      // Simulate user/widget starting playback of Track 99 while restore I/O is in flight.
-      backend.simulateExternalPlay(_track(99));
-      gate.complete();
+        // Simulate user/widget starting playback of Track 99 while restore I/O is in flight.
+        backend.simulateExternalPlay(_track(99));
+        gate.complete();
 
-      final result = await future;
-      expect(ctrl.loadCalls, 1);
-      // Old saved queue must NOT overwrite the live playing track.
-      expect(backend.setQueueCalls, 0);
-      expect(result.currentTrack?.id.toInt(), 99);
-      expect(result.isPlaying, isTrue);
+        final result = await future;
+        expect(ctrl.loadCalls, 1);
+        // Old saved queue must NOT overwrite the live playing track.
+        expect(backend.setQueueCalls, 0);
+        expect(result.currentTrack?.id.toInt(), 99);
+        expect(result.isPlaying, isTrue);
 
-      // Calling restoreLastSession again is a strict no-op.
-      await ctrl.restoreLastSession();
-      expect(ctrl.loadCalls, 1);
-      expect(backend.setQueueCalls, 0);
-    });
+        // Calling restoreLastSession again is a strict no-op.
+        await ctrl.restoreLastSession();
+        expect(ctrl.loadCalls, 1);
+        expect(backend.setQueueCalls, 0);
+      },
+    );
   });
 }

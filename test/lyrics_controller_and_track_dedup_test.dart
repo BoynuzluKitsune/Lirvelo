@@ -1,20 +1,24 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:lirvelo/ui/components/lirvelo_toast.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:sonea/l10n/app_strings.dart';
-import 'package:sonea/library/library_controller.dart';
-import 'package:sonea/library/library_filter_controller.dart';
-import 'package:sonea/playback/lyrics_controller.dart';
-import 'package:sonea/playback/playback_backend.dart';
-import 'package:sonea/playback/playback_controller.dart';
-import 'package:sonea/settings/app_settings_controller.dart';
-import 'package:sonea/src/rust/api/library.dart' as rust;
-import 'package:sonea/src/rust/api/lyrics.dart' as rust_lyrics;
-import 'package:sonea/theme/sonea_theme_tokens.dart';
-import 'package:sonea/ui/library/library_tab.dart';
-import 'package:sonea/ui/now_playing/synced_lyrics_view.dart';
-import 'package:sonea/ui/settings/settings_tab.dart';
+import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/library/library_controller.dart';
+import 'package:lirvelo/library/library_filter_controller.dart';
+import 'package:lirvelo/playback/lyrics_controller.dart';
+import 'package:lirvelo/playback/playback_backend.dart';
+import 'package:lirvelo/playback/playback_controller.dart';
+import 'package:lirvelo/settings/app_settings_controller.dart';
+import 'package:lirvelo/src/rust/api/library.dart' as rust;
+import 'package:lirvelo/src/rust/api/lyrics.dart' as rust_lyrics;
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/ui/library/library_tab.dart';
+import 'package:lirvelo/ui/now_playing/synced_lyrics_view.dart';
+import 'package:lirvelo/ui/settings/settings_tab.dart';
 
 class _FetchCall {
   const _FetchCall({
@@ -44,7 +48,7 @@ class _TestableLyricsController extends LyricsController {
   bool bulkCancelInvoked = false;
 
   @override
-  Future<String?> resolveDbPath() async => '/tmp/test_sonea.sqlite3';
+  Future<String?> resolveDbPath() async => '/tmp/test_lirvelo.sqlite3';
 
   @override
   Future<rust_lyrics.LyricsCoverageStats?> getCoverageStats() async => null;
@@ -86,6 +90,21 @@ class _TestableLyricsController extends LyricsController {
   }
 }
 
+class _BulkLyricsController extends _TestableLyricsController {
+  bool consent = false;
+  final streams = <StreamController<String>>[];
+
+  @override
+  bool get hasBulkOnlineConsent => consent;
+
+  @override
+  Stream<String> bulkDownloadFromBackend(String dbPath) {
+    final controller = StreamController<String>.broadcast(sync: true);
+    streams.add(controller);
+    return controller.stream;
+  }
+}
+
 class _StubLibraryController extends LibraryController {
   _StubLibraryController(this._initial);
   final LibraryState _initial;
@@ -119,24 +138,85 @@ rust.Track _track({
   int? bitrate = 320,
   int? fileSize = 5000000,
   String? coverPath,
-}) =>
-    rust.Track(
-      id: id,
-      path: path,
-      title: title,
-      artist: artist,
-      album: album,
-      durationMs: durationMs,
-      format: format,
-      bitrate: bitrate,
-      coverPath: coverPath,
-      fileModified: 1000,
-      addedAt: 1000,
-      playCount: 0,
-      fileSize: fileSize,
-    );
+}) => rust.Track(
+  id: id,
+  path: path,
+  title: title,
+  artist: artist,
+  album: album,
+  durationMs: durationMs,
+  format: format,
+  bitrate: bitrate,
+  coverPath: coverPath,
+  fileModified: 1000,
+  addedAt: 1000,
+  playCount: 0,
+  fileSize: fileSize,
+);
 
 void main() {
+  test(
+    'bulk consent, duplicate start, and cancel/restart generations',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final controller = _BulkLyricsController();
+      final container = ProviderContainer(
+        overrides: [
+          playbackControllerProvider.overrideWith(_StubPlaybackController.new),
+          lyricsControllerProvider.overrideWith(() => controller),
+        ],
+      );
+      addTearDown(() {
+        container.dispose();
+        for (final stream in controller.streams) {
+          unawaited(stream.close());
+        }
+      });
+      container.read(lyricsControllerProvider);
+      LyricsState state() => container.read(lyricsControllerProvider);
+      String event(
+        int count, {
+        bool finished = false,
+        bool cancelled = false,
+      }) => jsonEncode({
+        'total': 10,
+        'processed': count,
+        'success_synced': count,
+        'finished': finished,
+        'cancelled': cancelled,
+      });
+
+      await controller.startBulkDownload();
+      expect(controller.streams, isEmpty);
+      controller.consent = true;
+      final start = controller.startBulkDownload();
+      await controller.startBulkDownload();
+      await start;
+      expect(controller.streams, hasLength(1));
+      final old = controller.streams.single;
+      await controller.cancelBulkDownload();
+      expect(controller.bulkCancelInvoked, isFalse);
+      old.add(event(0));
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.bulkCancelInvoked, isTrue);
+      expect(state().isBulkDownloading, isTrue);
+      old.add(event(3, finished: true, cancelled: true));
+      expect(state().bulkSynced, 3);
+      expect(state().bulkWasCancelled, isTrue);
+
+      await controller.startBulkDownload();
+      expect(controller.streams, hasLength(2));
+      final current = controller.streams.last;
+      current.add(event(1));
+      old.add(event(9, finished: true));
+      expect(state().isBulkDownloading, isTrue);
+      expect(state().bulkProcessed, 1);
+      current.add(event(10, finished: true));
+      expect(state().isBulkDownloading, isFalse);
+      expect(state().bulkProcessed, 10);
+    },
+  );
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('LyricsController 1.5s debounce & bulk cancel', () {
@@ -192,8 +272,9 @@ void main() {
         await notifier.loadLyrics(3);
 
         // At 0ms on track 3: 3 local calls fired, 0 network calls fired!
-        final networkCallsBefore =
-            fakeCtrl.calls.where((c) => c.allowNetwork).toList();
+        final networkCallsBefore = fakeCtrl.calls
+            .where((c) => c.allowNetwork)
+            .toList();
         expect(networkCallsBefore, isEmpty);
         expect(
           fakeCtrl.calls
@@ -209,8 +290,9 @@ void main() {
 
         // Cross 1.5s boundary: ONLY track 3 triggers online fetch
         await tester.pump(const Duration(milliseconds: 200));
-        final networkCallsAfter =
-            fakeCtrl.calls.where((c) => c.allowNetwork).toList();
+        final networkCallsAfter = fakeCtrl.calls
+            .where((c) => c.allowNetwork)
+            .toList();
         expect(networkCallsAfter.length, 1);
         expect(networkCallsAfter.single.trackId, 3);
         expect(
@@ -225,9 +307,7 @@ void main() {
       (tester) async {
         final localHit = rust_lyrics.LyricsResult(
           trackId: 10,
-          lines: const [
-            rust_lyrics.LyricLine(timeMs: 1000, text: 'Cached'),
-          ],
+          lines: const [rust_lyrics.LyricLine(timeMs: 1000, text: 'Cached')],
           plainText: null,
           isSynced: true,
           isInstrumental: false,
@@ -290,7 +370,10 @@ void main() {
         final container = ProviderScope.containerOf(
           tester.element(find.byType(SizedBox)),
         );
-        expect(container.read(lyricsControllerProvider).isBulkDownloading, isTrue);
+        expect(
+          container.read(lyricsControllerProvider).isBulkDownloading,
+          isTrue,
+        );
 
         await container
             .read(lyricsControllerProvider.notifier)
@@ -323,8 +406,9 @@ void main() {
         final fakeLyrics = _TestableLyricsController(
           initialState: const LyricsState(trackId: 42),
         );
-        final theme = SoneaThemePalette.wada255.tokens
-            .toThemeDataFor(Brightness.dark);
+        final theme = LirveloThemePalette.wada255.tokens.toThemeDataFor(
+          Brightness.dark,
+        );
 
         await tester.pumpWidget(
           ProviderScope(
@@ -341,6 +425,7 @@ void main() {
               lyricsControllerProvider.overrideWith(() => fakeLyrics),
             ],
             child: MaterialApp(
+              builder: (_, child) => LirveloToast(child: child!),
               theme: theme,
               home: const Scaffold(body: SyncedLyricsView()),
             ),
@@ -355,7 +440,10 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(fakeLyrics.markedInstrumentalIds, [42]);
-        expect(find.byKey(const Key('lyrics_instrumental_view')), findsOneWidget);
+        expect(
+          find.byKey(const Key('lyrics_instrumental_view')),
+          findsOneWidget,
+        );
         expect(find.text('Track marked as instrumental'), findsOneWidget);
       },
     );
@@ -407,7 +495,12 @@ void main() {
         fileSize: 15000000,
       );
 
-      final deduped = deduplicateTracks([mp3, flac, untaggedDirty, untaggedClean]);
+      final deduped = deduplicateTracks([
+        mp3,
+        flac,
+        untaggedDirty,
+        untaggedClean,
+      ]);
       expect(deduped.map((t) => t.id).toList(), [2, 4]);
     });
 
@@ -437,8 +530,9 @@ void main() {
           fileSize: 29000000,
         );
 
-        final theme = SoneaThemePalette.wada255.tokens
-            .toThemeDataFor(Brightness.dark);
+        final theme = LirveloThemePalette.wada255.tokens.toThemeDataFor(
+          Brightness.dark,
+        );
 
         await tester.pumpWidget(
           ProviderScope(
@@ -494,7 +588,7 @@ void main() {
           id: 1,
           path: '/music/a.mp3',
           title: 'Midnight',
-          artist: 'Sonea',
+          artist: 'Lirvelo',
           format: 'MP3',
           fileSize: 5000000,
         );
@@ -502,23 +596,21 @@ void main() {
           id: 2,
           path: '/music/a.flac',
           title: 'Midnight',
-          artist: 'Sonea',
+          artist: 'Lirvelo',
           format: 'FLAC',
           fileSize: 25000000,
         );
 
-        final theme = SoneaThemePalette.wada255.tokens
-            .toThemeDataFor(Brightness.dark);
+        final theme = LirveloThemePalette.wada255.tokens.toThemeDataFor(
+          Brightness.dark,
+        );
 
         await tester.pumpWidget(
           ProviderScope(
             overrides: [
               libraryProvider.overrideWith(
                 () => _StubLibraryController(
-                  LibraryState(
-                    tracks: [dup1, dup2],
-                    permission: 'granted',
-                  ),
+                  LibraryState(tracks: [dup1, dup2], permission: 'granted'),
                 ),
               ),
               playbackControllerProvider.overrideWith(
@@ -540,8 +632,9 @@ void main() {
         await tester.tap(find.byKey(const Key('settings_hub_library')));
         await tester.pumpAndSettle();
 
-        final hideDupSwitch =
-            find.byKey(const Key('settings_hide_duplicates_switch'));
+        final hideDupSwitch = find.byKey(
+          const Key('settings_hide_duplicates_switch'),
+        );
         await tester.scrollUntilVisible(
           hideDupSwitch,
           300,

@@ -1,21 +1,25 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sonea/library/library_filter_controller.dart';
-import 'package:sonea/src/rust/api/library.dart';
+import 'package:lirvelo/library/library_filter_controller.dart';
+import 'package:lirvelo/src/rust/api/library.dart';
 
 Track _makeTrack(int id, String path, int durationMs) => Track(
-      id: id,
-      path: path,
-      title: 'Track $id',
-      durationMs: durationMs,
-      fileModified: 100,
-      addedAt: 100,
-      playCount: 0,
-    );
+  id: id,
+  path: path,
+  title: 'Track $id',
+  durationMs: durationMs,
+  fileModified: 100,
+  addedAt: 100,
+  playCount: 0,
+);
 
 void main() {
   final shortTrack = _makeTrack(1, '/music/short.mp3', 10000); // 10s
   final longTrack = _makeTrack(2, '/music/long.mp3', 45000); // 45s
-  final whatsappTrack = _makeTrack(3, '/sdcard/WhatsApp Audio/voice.opus', 5000);
+  final whatsappTrack = _makeTrack(
+    3,
+    '/sdcard/WhatsApp Audio/voice.opus',
+    5000,
+  );
 
   group('LibraryFilterState unit tests', () {
     test('defaults to 30s short-audio filter out of the box', () {

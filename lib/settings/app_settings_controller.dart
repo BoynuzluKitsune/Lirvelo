@@ -1,6 +1,8 @@
+import 'package:lirvelo/settings/library_sort_preferences.dart';
+import 'package:lirvelo/core/online_consent.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:sonea/playback/queue_manager.dart' show RepeatMode;
+import 'package:lirvelo/playback/queue_manager.dart' show RepeatMode;
 
 enum ListDensity { compact, normal, comfortable }
 
@@ -16,6 +18,8 @@ enum LyricsFontSize { small, medium, large }
 
 enum LyricsAlignment { left, center }
 
+enum NowPlayingSwipeUpAction { queue, lyrics }
+
 class AppSettings {
   const AppSettings({
     this.listDensity = ListDensity.normal,
@@ -27,6 +31,7 @@ class AppSettings {
     this.skipSeconds = 10,
     this.playbackSpeed = 1.0,
     this.gaplessPlayback = true,
+    this.librarySort = defaultLibrarySort,
     this.autoContinue = true,
     this.repeatMode = RepeatMode.off,
     this.autoScanOnStartup = true,
@@ -35,6 +40,8 @@ class AppSettings {
     this.lyricsAlignment = LyricsAlignment.center,
     this.lyricsAutoScroll = true,
     this.japaneseTransliteration = true,
+    this.disableBuiltInDsp = false,
+    this.nowPlayingSwipeUpAction = NowPlayingSwipeUpAction.queue,
     this.hasCompletedOnboarding = true,
     this.isLoaded = false,
   });
@@ -48,6 +55,7 @@ class AppSettings {
   final int skipSeconds;
   final double playbackSpeed;
   final bool gaplessPlayback;
+  final LibrarySortPreferences librarySort;
   final bool autoContinue;
   final RepeatMode repeatMode;
   final bool autoScanOnStartup;
@@ -56,44 +64,46 @@ class AppSettings {
   final LyricsAlignment lyricsAlignment;
   final bool lyricsAutoScroll;
   final bool japaneseTransliteration;
+  final bool disableBuiltInDsp;
+  final NowPlayingSwipeUpAction nowPlayingSwipeUpAction;
   final bool hasCompletedOnboarding;
   final bool isLoaded;
 
   double get trackRowHeight => switch (listDensity) {
-        ListDensity.compact => 54.0,
-        ListDensity.normal => 64.0,
-        ListDensity.comfortable => 76.0,
-      };
+    ListDensity.compact => 54.0,
+    ListDensity.normal => 64.0,
+    ListDensity.comfortable => 76.0,
+  };
 
   double get trackArtworkSize => switch (listDensity) {
-        ListDensity.compact => 36.0,
-        ListDensity.normal => 46.0,
-        ListDensity.comfortable => 54.0,
-      };
+    ListDensity.compact => 36.0,
+    ListDensity.normal => 46.0,
+    ListDensity.comfortable => 54.0,
+  };
 
   double get textScaleFactor => switch (textScale) {
-        AppTextScale.small => 0.90,
-        AppTextScale.normal => 1.0,
-        AppTextScale.large => 1.12,
-      };
+    AppTextScale.small => 0.90,
+    AppTextScale.normal => 1.0,
+    AppTextScale.large => 1.12,
+  };
 
   double get coverCornerRadius => switch (coverCornerStyle) {
-        CoverCornerStyle.sharp => 4.0,
-        CoverCornerStyle.soft => 12.0,
-        CoverCornerStyle.rounded => 20.0,
-      };
+    CoverCornerStyle.sharp => 4.0,
+    CoverCornerStyle.soft => 12.0,
+    CoverCornerStyle.rounded => 20.0,
+  };
 
   double get lyricsActiveFontSize => switch (lyricsFontSize) {
-        LyricsFontSize.small => 19.0,
-        LyricsFontSize.medium => 22.0,
-        LyricsFontSize.large => 26.0,
-      };
+    LyricsFontSize.small => 19.0,
+    LyricsFontSize.medium => 22.0,
+    LyricsFontSize.large => 26.0,
+  };
 
   double get lyricsInactiveFontSize => switch (lyricsFontSize) {
-        LyricsFontSize.small => 14.0,
-        LyricsFontSize.medium => 16.0,
-        LyricsFontSize.large => 19.0,
-      };
+    LyricsFontSize.small => 14.0,
+    LyricsFontSize.medium => 16.0,
+    LyricsFontSize.large => 19.0,
+  };
 
   AppSettings copyWith({
     ListDensity? listDensity,
@@ -105,6 +115,7 @@ class AppSettings {
     int? skipSeconds,
     double? playbackSpeed,
     bool? gaplessPlayback,
+    LibrarySortPreferences? librarySort,
     bool? autoContinue,
     RepeatMode? repeatMode,
     bool? autoScanOnStartup,
@@ -113,6 +124,8 @@ class AppSettings {
     LyricsAlignment? lyricsAlignment,
     bool? lyricsAutoScroll,
     bool? japaneseTransliteration,
+    bool? disableBuiltInDsp,
+    NowPlayingSwipeUpAction? nowPlayingSwipeUpAction,
     bool? hasCompletedOnboarding,
     bool? isLoaded,
   }) {
@@ -126,6 +139,7 @@ class AppSettings {
       skipSeconds: skipSeconds ?? this.skipSeconds,
       playbackSpeed: playbackSpeed ?? this.playbackSpeed,
       gaplessPlayback: gaplessPlayback ?? this.gaplessPlayback,
+      librarySort: librarySort ?? this.librarySort,
       autoContinue: autoContinue ?? this.autoContinue,
       repeatMode: repeatMode ?? this.repeatMode,
       autoScanOnStartup: autoScanOnStartup ?? this.autoScanOnStartup,
@@ -135,6 +149,9 @@ class AppSettings {
       lyricsAutoScroll: lyricsAutoScroll ?? this.lyricsAutoScroll,
       japaneseTransliteration:
           japaneseTransliteration ?? this.japaneseTransliteration,
+      disableBuiltInDsp: disableBuiltInDsp ?? this.disableBuiltInDsp,
+      nowPlayingSwipeUpAction:
+          nowPlayingSwipeUpAction ?? this.nowPlayingSwipeUpAction,
       hasCompletedOnboarding:
           hasCompletedOnboarding ?? this.hasCompletedOnboarding,
       isLoaded: isLoaded ?? this.isLoaded,
@@ -142,30 +159,35 @@ class AppSettings {
   }
 
   Map<String, dynamic> toJson() => {
-        'listDensity': listDensity.index,
-        'textScale': textScale.index,
-        'coverCornerStyle': coverCornerStyle.index,
-        'nowPlayingBgEffect': nowPlayingBgEffect.index,
-        'pauseOnNoisy': pauseOnNoisy,
-        'interruptionBehavior': interruptionBehavior.index,
-        'skipSeconds': skipSeconds,
-        'playbackSpeed': playbackSpeed,
-        'gaplessPlayback': gaplessPlayback,
-        'autoContinue': autoContinue,
-        'repeatMode': repeatMode.index,
-        'autoScanOnStartup': autoScanOnStartup,
-        'autoFetchLyrics': autoFetchLyrics,
-        'lyricsFontSize': lyricsFontSize.index,
-        'lyricsAlignment': lyricsAlignment.index,
-        'lyricsAutoScroll': lyricsAutoScroll,
-        'japaneseTransliteration': japaneseTransliteration,
-      };
+    'listDensity': listDensity.index,
+    'textScale': textScale.index,
+    'coverCornerStyle': coverCornerStyle.index,
+    'nowPlayingBgEffect': nowPlayingBgEffect.index,
+    'pauseOnNoisy': pauseOnNoisy,
+    'interruptionBehavior': interruptionBehavior.index,
+    'skipSeconds': skipSeconds,
+    'playbackSpeed': playbackSpeed,
+    'gaplessPlayback': gaplessPlayback,
+    for (final tab in LibrarySortTab.values)
+      tab.preferenceKey: librarySort.forTab(tab).name,
+    'autoContinue': autoContinue,
+    'repeatMode': repeatMode.index,
+    'autoScanOnStartup': autoScanOnStartup,
+    'autoFetchLyrics': autoFetchLyrics,
+    onlineConsentKey: onlineConsent.value,
+    'lyricsFontSize': lyricsFontSize.index,
+    'lyricsAlignment': lyricsAlignment.index,
+    'lyricsAutoScroll': lyricsAutoScroll,
+    'japaneseTransliteration': japaneseTransliteration,
+    'disableBuiltInDsp': disableBuiltInDsp,
+    'nowPlayingSwipeUpAction': nowPlayingSwipeUpAction.index,
+  };
 }
 
 final appSettingsProvider =
     NotifierProvider<AppSettingsController, AppSettings>(
-  AppSettingsController.new,
-);
+      AppSettingsController.new,
+    );
 
 class AppSettingsController extends Notifier<AppSettings> {
   static const _kListDensity = 'settings_list_density';
@@ -185,6 +207,8 @@ class AppSettingsController extends Notifier<AppSettings> {
   static const _kLyricsAlignment = 'settings_lyrics_alignment';
   static const _kLyricsAutoScroll = 'settings_lyrics_auto_scroll';
   static const _kJapaneseTranslit = 'settings_japanese_translit';
+  static const _kDisableBuiltInDsp = 'disable_built_in_dsp';
+  static const _kNowPlayingSwipeUpAction = 'now_playing_swipe_up_action';
   static const _kOnboardingCompleted = 'settings_onboarding_completed';
 
   SharedPreferences? _prefs;
@@ -206,41 +230,56 @@ class AppSettingsController extends Notifier<AppSettings> {
     final prefs = await _ensurePrefs();
     if (_disposed) return;
     state = AppSettings(
-      listDensity: ListDensity.values[
-          (prefs.getInt(_kListDensity) ?? ListDensity.normal.index)
+      listDensity:
+          ListDensity.values[(prefs.getInt(_kListDensity) ??
+                  ListDensity.normal.index)
               .clamp(0, ListDensity.values.length - 1)],
-      textScale: AppTextScale.values[
-          (prefs.getInt(_kTextScale) ?? AppTextScale.normal.index)
+      textScale:
+          AppTextScale.values[(prefs.getInt(_kTextScale) ??
+                  AppTextScale.normal.index)
               .clamp(0, AppTextScale.values.length - 1)],
-      coverCornerStyle: CoverCornerStyle.values[
-          (prefs.getInt(_kCoverCornerStyle) ?? CoverCornerStyle.soft.index)
+      coverCornerStyle:
+          CoverCornerStyle.values[(prefs.getInt(_kCoverCornerStyle) ??
+                  CoverCornerStyle.soft.index)
               .clamp(0, CoverCornerStyle.values.length - 1)],
-      nowPlayingBgEffect: NowPlayingBgEffect.values[
-          (prefs.getInt(_kNowPlayingBgEffect) ??
+      nowPlayingBgEffect:
+          NowPlayingBgEffect.values[(prefs.getInt(_kNowPlayingBgEffect) ??
                   NowPlayingBgEffect.subtle.index)
               .clamp(0, NowPlayingBgEffect.values.length - 1)],
       pauseOnNoisy: prefs.getBool(_kPauseOnNoisy) ?? true,
-      interruptionBehavior: AudioInterruptionBehavior.values[
-          (prefs.getInt(_kInterruptionBehavior) ??
+      interruptionBehavior:
+          AudioInterruptionBehavior.values[(prefs.getInt(
+                    _kInterruptionBehavior,
+                  ) ??
                   AudioInterruptionBehavior.duck.index)
               .clamp(0, AudioInterruptionBehavior.values.length - 1)],
       skipSeconds: (prefs.getInt(_kSkipSeconds) ?? 10).clamp(5, 30),
       playbackSpeed: (prefs.getDouble(_kPlaybackSpeed) ?? 1.0).clamp(0.75, 2.0),
       gaplessPlayback: prefs.getBool(_kGaplessPlayback) ?? true,
+      librarySort: readLibrarySort(prefs),
       autoContinue: prefs.getBool(_kAutoContinue) ?? true,
-      repeatMode: RepeatMode.values[
-          (prefs.getInt(_kRepeatMode) ?? RepeatMode.off.index)
+      repeatMode:
+          RepeatMode.values[(prefs.getInt(_kRepeatMode) ?? RepeatMode.off.index)
               .clamp(0, RepeatMode.values.length - 1)],
       autoScanOnStartup: prefs.getBool(_kAutoScanOnStartup) ?? true,
       autoFetchLyrics: prefs.getBool(_kAutoFetchLyrics) ?? false,
-      lyricsFontSize: LyricsFontSize.values[
-          (prefs.getInt(_kLyricsFontSize) ?? LyricsFontSize.medium.index)
+      lyricsFontSize:
+          LyricsFontSize.values[(prefs.getInt(_kLyricsFontSize) ??
+                  LyricsFontSize.medium.index)
               .clamp(0, LyricsFontSize.values.length - 1)],
-      lyricsAlignment: LyricsAlignment.values[
-          (prefs.getInt(_kLyricsAlignment) ?? LyricsAlignment.center.index)
+      lyricsAlignment:
+          LyricsAlignment.values[(prefs.getInt(_kLyricsAlignment) ??
+                  LyricsAlignment.center.index)
               .clamp(0, LyricsAlignment.values.length - 1)],
       lyricsAutoScroll: prefs.getBool(_kLyricsAutoScroll) ?? true,
       japaneseTransliteration: prefs.getBool(_kJapaneseTranslit) ?? true,
+      disableBuiltInDsp: prefs.getBool(_kDisableBuiltInDsp) ?? false,
+      nowPlayingSwipeUpAction:
+          NowPlayingSwipeUpAction.values[(prefs.getInt(
+                    _kNowPlayingSwipeUpAction,
+                  ) ??
+                  NowPlayingSwipeUpAction.queue.index)
+              .clamp(0, NowPlayingSwipeUpAction.values.length - 1)],
       hasCompletedOnboarding: prefs.getBool(_kOnboardingCompleted) ?? false,
       isLoaded: true,
     );
@@ -288,7 +327,9 @@ class AppSettingsController extends Notifier<AppSettings> {
     await prefs.setBool(_kPauseOnNoisy, value);
   }
 
-  Future<void> setInterruptionBehavior(AudioInterruptionBehavior behavior) async {
+  Future<void> setInterruptionBehavior(
+    AudioInterruptionBehavior behavior,
+  ) async {
     state = state.copyWith(interruptionBehavior: behavior);
     final prefs = await _ensurePrefs();
     await prefs.setInt(_kInterruptionBehavior, behavior.index);
@@ -306,6 +347,26 @@ class AppSettingsController extends Notifier<AppSettings> {
     state = state.copyWith(playbackSpeed: safe);
     final prefs = await _ensurePrefs();
     await prefs.setDouble(_kPlaybackSpeed, safe);
+  }
+
+  static LibrarySortPreferences readLibrarySort(SharedPreferences prefs) => (
+    tracks: LibrarySortTab.tracks.decode(
+      prefs.get(LibrarySortTab.tracks.preferenceKey),
+    ),
+    albums: LibrarySortTab.albums.decode(
+      prefs.get(LibrarySortTab.albums.preferenceKey),
+    ),
+    artists: LibrarySortTab.artists.decode(
+      prefs.get(LibrarySortTab.artists.preferenceKey),
+    ),
+  );
+
+  Future<void> setLibrarySort(LibrarySortTab tab, LibrarySortMode mode) async {
+    if (!tab.options.contains(mode)) return;
+    final prefs = await _ensurePrefs();
+    if (await prefs.setString(tab.preferenceKey, mode.name) && !_disposed) {
+      state = state.copyWith(librarySort: readLibrarySort(prefs));
+    }
   }
 
   Future<void> setGaplessPlayback(bool value) async {
@@ -362,38 +423,72 @@ class AppSettingsController extends Notifier<AppSettings> {
     await prefs.setBool(_kJapaneseTranslit, value);
   }
 
+  Future<void> setDisableBuiltInDsp(bool value) async {
+    state = state.copyWith(disableBuiltInDsp: value);
+    final prefs = await _ensurePrefs();
+    await prefs.setBool(_kDisableBuiltInDsp, value);
+  }
+
+  Future<void> setNowPlayingSwipeUpAction(
+    NowPlayingSwipeUpAction action,
+  ) async {
+    state = state.copyWith(nowPlayingSwipeUpAction: action);
+    final prefs = await _ensurePrefs();
+    await prefs.setInt(_kNowPlayingSwipeUpAction, action.index);
+  }
+
   Future<void> applyJson(Map<String, dynamic> map) async {
     if (map['listDensity'] is int) {
-      await setListDensity(ListDensity.values[
-          (map['listDensity'] as int).clamp(0, ListDensity.values.length - 1)]);
+      await setListDensity(
+        ListDensity.values[(map['listDensity'] as int).clamp(
+          0,
+          ListDensity.values.length - 1,
+        )],
+      );
     }
     if (map['textScale'] is int) {
-      await setTextScale(AppTextScale.values[
-          (map['textScale'] as int).clamp(0, AppTextScale.values.length - 1)]);
+      await setTextScale(
+        AppTextScale.values[(map['textScale'] as int).clamp(
+          0,
+          AppTextScale.values.length - 1,
+        )],
+      );
     }
     if (map['coverCornerStyle'] is int) {
-      await setCoverCornerStyle(CoverCornerStyle.values[
-          (map['coverCornerStyle'] as int)
-              .clamp(0, CoverCornerStyle.values.length - 1)]);
+      await setCoverCornerStyle(
+        CoverCornerStyle.values[(map['coverCornerStyle'] as int).clamp(
+          0,
+          CoverCornerStyle.values.length - 1,
+        )],
+      );
     }
     if (map['nowPlayingBgEffect'] is int) {
-      await setNowPlayingBgEffect(NowPlayingBgEffect.values[
-          (map['nowPlayingBgEffect'] as int)
-              .clamp(0, NowPlayingBgEffect.values.length - 1)]);
+      await setNowPlayingBgEffect(
+        NowPlayingBgEffect.values[(map['nowPlayingBgEffect'] as int).clamp(
+          0,
+          NowPlayingBgEffect.values.length - 1,
+        )],
+      );
     }
     if (map['pauseOnNoisy'] is bool) {
       await setPauseOnNoisy(map['pauseOnNoisy'] as bool);
     }
     if (map['interruptionBehavior'] is int) {
-      await setInterruptionBehavior(AudioInterruptionBehavior.values[
-          (map['interruptionBehavior'] as int)
-              .clamp(0, AudioInterruptionBehavior.values.length - 1)]);
+      await setInterruptionBehavior(
+        AudioInterruptionBehavior.values[(map['interruptionBehavior'] as int)
+            .clamp(0, AudioInterruptionBehavior.values.length - 1)],
+      );
     }
     if (map['skipSeconds'] is int) {
       await setSkipSeconds(map['skipSeconds'] as int);
     }
     if (map['playbackSpeed'] is num) {
       await setPlaybackSpeed((map['playbackSpeed'] as num).toDouble());
+    }
+    for (final tab in LibrarySortTab.values) {
+      if (map[tab.preferenceKey] is String) {
+        await setLibrarySort(tab, tab.decode(map[tab.preferenceKey]));
+      }
     }
     if (map['gaplessPlayback'] is bool) {
       await setGaplessPlayback(map['gaplessPlayback'] as bool);
@@ -402,24 +497,37 @@ class AppSettingsController extends Notifier<AppSettings> {
       await setAutoContinue(map['autoContinue'] as bool);
     }
     if (map['repeatMode'] is int) {
-      await setRepeatMode(RepeatMode.values[
-          (map['repeatMode'] as int).clamp(0, RepeatMode.values.length - 1)]);
+      await setRepeatMode(
+        RepeatMode.values[(map['repeatMode'] as int).clamp(
+          0,
+          RepeatMode.values.length - 1,
+        )],
+      );
     }
     if (map['autoScanOnStartup'] is bool) {
       await setAutoScanOnStartup(map['autoScanOnStartup'] as bool);
+    }
+    if (map[onlineConsentKey] == false && onlineConsent.value) {
+      await updateOnlineConsent(false);
     }
     if (map['autoFetchLyrics'] is bool) {
       await setAutoFetchLyrics(map['autoFetchLyrics'] as bool);
     }
     if (map['lyricsFontSize'] is int) {
-      await setLyricsFontSize(LyricsFontSize.values[
-          (map['lyricsFontSize'] as int)
-              .clamp(0, LyricsFontSize.values.length - 1)]);
+      await setLyricsFontSize(
+        LyricsFontSize.values[(map['lyricsFontSize'] as int).clamp(
+          0,
+          LyricsFontSize.values.length - 1,
+        )],
+      );
     }
     if (map['lyricsAlignment'] is int) {
-      await setLyricsAlignment(LyricsAlignment.values[
-          (map['lyricsAlignment'] as int)
-              .clamp(0, LyricsAlignment.values.length - 1)]);
+      await setLyricsAlignment(
+        LyricsAlignment.values[(map['lyricsAlignment'] as int).clamp(
+          0,
+          LyricsAlignment.values.length - 1,
+        )],
+      );
     }
     if (map['lyricsAutoScroll'] is bool) {
       await setLyricsAutoScroll(map['lyricsAutoScroll'] as bool);
@@ -427,18 +535,30 @@ class AppSettingsController extends Notifier<AppSettings> {
     if (map['japaneseTransliteration'] is bool) {
       await setJapaneseTransliteration(map['japaneseTransliteration'] as bool);
     }
+    if (map['disableBuiltInDsp'] is bool) {
+      await setDisableBuiltInDsp(map['disableBuiltInDsp'] as bool);
+    }
+    if (map['nowPlayingSwipeUpAction'] is int) {
+      await setNowPlayingSwipeUpAction(
+        NowPlayingSwipeUpAction.values[(map['nowPlayingSwipeUpAction'] as int)
+            .clamp(0, NowPlayingSwipeUpAction.values.length - 1)],
+      );
+    }
   }
 
   /// Restores recommended playback, interface, and lyrics defaults while
   /// preserving onboarding completion state and user data.
   Future<void> resetToDefaults() async {
+    if (onlineConsent.value) await updateOnlineConsent(false);
     final keepCompleted = state.hasCompletedOnboarding;
     state = AppSettings(
       hasCompletedOnboarding: keepCompleted,
+      librarySort: state.librarySort,
       isLoaded: true,
     );
     final prefs = await _ensurePrefs();
     await Future.wait([
+      for (final tab in LibrarySortTab.values) prefs.remove(tab.preferenceKey),
       prefs.remove(_kListDensity),
       prefs.remove(_kTextScale),
       prefs.remove(_kCoverCornerStyle),
@@ -456,6 +576,9 @@ class AppSettingsController extends Notifier<AppSettings> {
       prefs.remove(_kLyricsAlignment),
       prefs.remove(_kLyricsAutoScroll),
       prefs.remove(_kJapaneseTranslit),
+      prefs.remove(_kDisableBuiltInDsp),
+      prefs.remove(_kNowPlayingSwipeUpAction),
     ]);
+    if (!_disposed) state = state.copyWith(librarySort: readLibrarySort(prefs));
   }
 }

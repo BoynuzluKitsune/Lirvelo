@@ -1,14 +1,15 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:sonea/core/app_logger.dart';
-import 'package:sonea/core/app_paths.dart';
+import 'package:lirvelo/core/app_logger.dart';
+import 'package:lirvelo/core/app_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-const _nativeChannel = MethodChannel('com.sonea.app/library');
+const _nativeChannel = MethodChannel('com.lirvelo.app/library');
 
 class PlaylistCoversState {
   const PlaylistCoversState({
@@ -50,8 +51,8 @@ class PlaylistCoversState {
 
 final playlistCoversProvider =
     NotifierProvider<PlaylistCoversController, PlaylistCoversState>(
-  PlaylistCoversController.new,
-);
+      PlaylistCoversController.new,
+    );
 
 class PlaylistCoversController extends Notifier<PlaylistCoversState> {
   static const _kPrefsKey = 'playlist_custom_covers_v1';
@@ -83,15 +84,17 @@ class PlaylistCoversController extends Notifier<PlaylistCoversState> {
       }
       state = state.copyWith(customCovers: map);
     } catch (e) {
-      appLog('PlaylistCoversController', 'Corrupt playlist covers entry ignored', e);
+      appLog(
+        'PlaylistCoversController',
+        'Corrupt playlist covers entry ignored',
+        e,
+      );
     }
   }
 
   Future<void> _persist(Map<int, String> map) async {
     final prefs = await _ensurePrefs();
-    final encoded = jsonEncode(
-      map.map((k, v) => MapEntry(k.toString(), v)),
-    );
+    final encoded = jsonEncode(map.map((k, v) => MapEntry(k.toString(), v)));
     await prefs.setString(_kPrefsKey, encoded);
   }
 
@@ -122,10 +125,7 @@ class PlaylistCoversController extends Notifier<PlaylistCoversState> {
       ..[playlistId] = path;
     final nextRevs = Map<int, int>.from(state.revisions)
       ..[playlistId] = (state.revisions[playlistId] ?? 0) + 1;
-    state = PlaylistCoversState(
-      customCovers: nextCovers,
-      revisions: nextRevs,
-    );
+    state = PlaylistCoversState(customCovers: nextCovers, revisions: nextRevs);
     await _persist(nextCovers);
   }
 
@@ -139,7 +139,11 @@ class PlaylistCoversController extends Notifier<PlaylistCoversState> {
           await file.delete();
         }
       } catch (e) {
-        appLog('PlaylistCoversController', 'clearCustomCover file cleanup failed', e);
+        appLog(
+          'PlaylistCoversController',
+          'clearCustomCover file cleanup failed',
+          e,
+        );
       }
     }
 
@@ -147,10 +151,7 @@ class PlaylistCoversController extends Notifier<PlaylistCoversState> {
       ..remove(playlistId);
     final nextRevs = Map<int, int>.from(state.revisions)
       ..[playlistId] = (state.revisions[playlistId] ?? 0) + 1;
-    state = PlaylistCoversState(
-      customCovers: nextCovers,
-      revisions: nextRevs,
-    );
+    state = PlaylistCoversState(customCovers: nextCovers, revisions: nextRevs);
     await _persist(nextCovers);
   }
 }

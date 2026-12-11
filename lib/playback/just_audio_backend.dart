@@ -1,22 +1,23 @@
 import 'dart:async';
+
 import 'package:audio_service/audio_service.dart';
-import 'package:sonea/playback/sonea_audio_handler.dart';
-import 'package:sonea/playback/playback_backend.dart';
-import 'package:sonea/playback/queue_manager.dart';
-import 'package:sonea/src/rust/api/library.dart' as rust;
+import 'package:lirvelo/playback/lirvelo_audio_handler.dart';
+import 'package:lirvelo/playback/playback_backend.dart';
+import 'package:lirvelo/playback/queue_manager.dart';
+import 'package:lirvelo/src/rust/api/library.dart' as rust;
 
 class JustAudioBackend implements PlaybackBackend {
   JustAudioBackend._(this._handler);
 
-  final SoneaAudioHandler _handler;
+  final LirveloAudioHandler _handler;
 
   static Future<JustAudioBackend> init({required String dbPath}) async {
     final handler = await AudioService.init(
-      builder: () => SoneaAudioHandler(),
+      builder: () => LirveloAudioHandler(),
       config: const AudioServiceConfig(
-        androidNotificationChannelId: 'com.sonea.app.playback',
-        androidNotificationChannelName: 'Sonea Playback Controls',
-        androidNotificationIcon: 'drawable/ic_stat_sonea',
+        androidNotificationChannelId: 'com.lirvelo.app.playback',
+        androidNotificationChannelName: 'Lirvelo Playback Controls',
+        androidNotificationIcon: 'drawable/ic_stat_lirvelo',
         androidNotificationOngoing: false,
         androidStopForegroundOnPause: false,
         artDownscaleWidth: 256,
@@ -100,6 +101,12 @@ class JustAudioBackend implements PlaybackBackend {
   @override
   Future<void> setVolume(double volume) => _handler.setVolume(volume);
 
+  Future<void> setSleepFadeGain(double gain) => _handler.setSleepFadeGain(gain);
+
+  set onSleepTrackEnd(Future<void> Function()? callback) {
+    _handler.onSleepTrackEnd = callback;
+  }
+
   @override
   Future<void> setMuted(bool muted) => _handler.setMuted(muted);
 
@@ -116,18 +123,30 @@ class JustAudioBackend implements PlaybackBackend {
     bool? pauseOnNoisy,
     bool? duckOnInterruption,
     bool? autoContinue,
-  }) =>
-      _handler.setAudioBehavior(
-        pauseOnNoisy: pauseOnNoisy,
-        duckOnInterruption: duckOnInterruption,
-        autoContinue: autoContinue,
-      );
+  }) => _handler.setAudioBehavior(
+    pauseOnNoisy: pauseOnNoisy,
+    duckOnInterruption: duckOnInterruption,
+    autoContinue: autoContinue,
+  );
 
   @override
   void setAutoContinueTrackFetcher(
     Future<List<rust.Track>> Function(Set<int> excludeIds)? fetcher,
-  ) =>
-      _handler.setAutoContinueTrackFetcher(fetcher);
+  ) => _handler.setAutoContinueTrackFetcher(fetcher);
+
+  @override
+  Future<EqualizerDeviceInfo?> getEqualizerInfo() =>
+      _handler.getEqualizerInfo();
+
+  @override
+  Future<void> applyEqualizer({
+    required bool enabled,
+    required List<double> bandGainsDb,
+  }) => _handler.applyEqualizer(enabled: enabled, bandGainsDb: bandGainsDb);
+
+  @override
+  Future<void> setDspBypassed(bool bypassed) =>
+      _handler.setDspBypassed(bypassed);
 
   @override
   void clearError() => _handler.clearError();

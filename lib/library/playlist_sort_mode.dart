@@ -1,6 +1,6 @@
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:sonea/l10n/app_strings.dart';
-import 'package:sonea/src/rust/api/library.dart' as rust;
+import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/src/rust/api/library.dart' as rust;
 
 enum PlaylistSortMode {
   custom,
@@ -13,15 +13,15 @@ enum PlaylistSortMode {
   durationLongest;
 
   String label(AppStrings strings) => switch (this) {
-        PlaylistSortMode.custom => strings.sortCustom,
-        PlaylistSortMode.titleAsc => strings.sortTitleAsc,
-        PlaylistSortMode.titleDesc => strings.sortTitleDesc,
-        PlaylistSortMode.artistAsc => strings.sortArtistAsc,
-        PlaylistSortMode.dateNewest => strings.sortDateNewest,
-        PlaylistSortMode.dateOldest => strings.sortDateOldest,
-        PlaylistSortMode.durationShortest => strings.sortDurationShortest,
-        PlaylistSortMode.durationLongest => strings.sortDurationLongest,
-      };
+    PlaylistSortMode.custom => strings.sortCustom,
+    PlaylistSortMode.titleAsc => strings.sortTitleAsc,
+    PlaylistSortMode.titleDesc => strings.sortTitleDesc,
+    PlaylistSortMode.artistAsc => strings.sortArtistAsc,
+    PlaylistSortMode.dateNewest => strings.sortDateNewest,
+    PlaylistSortMode.dateOldest => strings.sortDateOldest,
+    PlaylistSortMode.durationShortest => strings.sortDurationShortest,
+    PlaylistSortMode.durationLongest => strings.sortDurationLongest,
+  };
 }
 
 class PlaylistSortPrefs {
@@ -53,11 +53,7 @@ class PlaylistSortPrefs {
 
 String _normSortKey(String? input) {
   if (input == null || input.trim().isEmpty) return '\uFFFF';
-  return input
-      .trim()
-      .replaceAll('İ', 'i')
-      .replaceAll('I', 'ı')
-      .toLowerCase();
+  return input.trim().replaceAll('İ', 'i').replaceAll('I', 'ı').toLowerCase();
 }
 
 /// Returns a new list sorted according to [mode] while keeping [customOrdered]
@@ -90,8 +86,8 @@ List<rust.Track> sortPlaylistTracks(
         final c = _normSortKey(b.$2.title).compareTo(_normSortKey(a.$2.title));
         return c != 0 ? c : a.$1.compareTo(b.$1);
       case PlaylistSortMode.artistAsc:
-        final c =
-            _normSortKey(a.$2.artist).compareTo(_normSortKey(b.$2.artist));
+        final c = _normSortKey(a.$2.artist)
+            .compareTo(_normSortKey(b.$2.artist));
         return c != 0 ? c : compareTitle(a, b);
       case PlaylistSortMode.dateNewest:
         final c = b.$2.addedAt.compareTo(a.$2.addedAt);

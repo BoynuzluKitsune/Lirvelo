@@ -1,7 +1,8 @@
 import 'dart:io';
+
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import 'package:sonea/core/app_logger.dart';
+import 'package:lirvelo/core/app_logger.dart';
 
 /// Centralized, cached filesystem paths for database and artwork cache.
 class AppPaths {
@@ -19,7 +20,7 @@ class AppPaths {
 
   static Future<String> databasePath() async {
     final base = await supportDir();
-    return p.join(base, 'sonea.db');
+    return p.join(base, 'lirvelo.db');
   }
 
   static Future<String> cacheDir() async {
@@ -39,6 +40,13 @@ class AppPaths {
     return dirPath;
   }
 
+  static Future<String> trackCoversDir() async {
+    final base = await supportDir();
+    final dirPath = p.join(base, 'track_covers');
+    await Directory(dirPath).create(recursive: true);
+    return dirPath;
+  }
+
   /// App-owned backup directory safe under Android 11-15 Scoped Storage.
   static Future<String> backupsDir() async {
     try {
@@ -49,7 +57,11 @@ class AppPaths {
         return dirPath;
       }
     } catch (e) {
-      appLog('AppPaths', 'External backups dir unavailable, using supportDir', e);
+      appLog(
+        'AppPaths',
+        'External backups dir unavailable, using supportDir',
+        e,
+      );
     }
     final base = await supportDir();
     final dirPath = p.join(base, 'backups');
