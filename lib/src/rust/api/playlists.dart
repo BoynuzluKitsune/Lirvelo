@@ -89,6 +89,16 @@ Future<void> removePlaylistTrackById({
   trackId: trackId,
 );
 
+Future<int> removeTracksFromPlaylist({
+  required String dbPath,
+  required PlatformInt64 playlistId,
+  required Int64List trackIds,
+}) => RustLib.instance.api.crateApiPlaylistsRemoveTracksFromPlaylist(
+  dbPath: dbPath,
+  playlistId: playlistId,
+  trackIds: trackIds,
+);
+
 Future<void> reorderPlaylistTracks({
   required String dbPath,
   required PlatformInt64 playlistId,

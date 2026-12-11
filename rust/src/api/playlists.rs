@@ -69,11 +69,7 @@ pub fn create_playlist(db_path: String, name: String) -> Result<Playlist, String
     })
 }
 
-pub fn rename_playlist(
-    db_path: String,
-    playlist_id: i64,
-    new_name: String,
-) -> Result<(), String> {
+pub fn rename_playlist(db_path: String, playlist_id: i64, new_name: String) -> Result<(), String> {
     let trimmed = new_name.trim();
     if trimmed.is_empty() {
         return Err("Playlist name cannot be empty".to_string());
@@ -114,13 +110,11 @@ pub fn list_playlists(db_path: String) -> Result<Vec<Playlist>, String> {
         })
         .map_err(|e| e.to_string())?;
 
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
 }
 
-pub fn get_playlist_tracks(
-    db_path: String,
-    playlist_id: i64,
-) -> Result<Vec<Track>, String> {
+pub fn get_playlist_tracks(db_path: String, playlist_id: i64) -> Result<Vec<Track>, String> {
     let conn = get_connection(&db_path)?;
     let sql = format!(
         "{TRACK_SELECT} JOIN playlist_entries pe ON pe.track_id = t.id WHERE pe.playlist_id = ?1 ORDER BY pe.position ASC"
@@ -130,7 +124,8 @@ pub fn get_playlist_tracks(
         .query_map([playlist_id], map_track)
         .map_err(|e| e.to_string())?;
 
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
 }
 
 pub fn add_track_to_playlist(
@@ -264,6 +259,69 @@ pub fn remove_playlist_track_by_id(
     .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(())
+}
+
+pub fn remove_tracks_from_playlist(
+    db_path: String,
+    playlist_id: i64,
+    track_ids: Vec<i64>,
+) -> Result<u32, String> {
+    let remove_set: HashSet<i64> = track_ids.into_iter().collect();
+    if remove_set.is_empty() {
+        return Ok(0);
+    }
+
+    let conn = get_connection(&db_path)?;
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+
+    let current: Vec<i64> = {
+        let mut stmt = tx
+            .prepare(
+                "SELECT track_id FROM playlist_entries WHERE playlist_id = ?1 ORDER BY position ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([playlist_id], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?
+    };
+
+    let remaining: Vec<i64> = current
+        .iter()
+        .copied()
+        .filter(|tid| !remove_set.contains(tid))
+        .collect();
+    let removed = (current.len() - remaining.len()) as u32;
+    if removed == 0 {
+        return Ok(0);
+    }
+
+    tx.execute(
+        "DELETE FROM playlist_entries WHERE playlist_id = ?1",
+        [playlist_id],
+    )
+    .map_err(|e| e.to_string())?;
+
+    {
+        let mut ins = tx
+            .prepare(
+                "INSERT INTO playlist_entries(playlist_id, position, track_id) VALUES(?1, ?2, ?3)",
+            )
+            .map_err(|e| e.to_string())?;
+        for (pos, tid) in remaining.into_iter().enumerate() {
+            ins.execute(params![playlist_id, pos as i64, tid])
+                .map_err(|e| e.to_string())?;
+        }
+    }
+
+    tx.execute(
+        "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
+        params![now(), playlist_id],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(removed)
 }
 
 pub fn reorder_playlist_tracks(
@@ -438,10 +496,9 @@ fn unescape_xml_entities(input: &str) -> String {
                             .ok()
                             .and_then(char::from_u32)
                     }
-                    _ if entity.starts_with('#') => entity[1..]
-                        .parse::<u32>()
-                        .ok()
-                        .and_then(char::from_u32),
+                    _ if entity.starts_with('#') => {
+                        entity[1..].parse::<u32>().ok().and_then(char::from_u32)
+                    }
                     _ => None,
                 };
                 if let Some(ch) = decoded {
@@ -578,7 +635,8 @@ fn parse_xspf_entries(content: &str) -> Vec<ParsedPlaylistEntry> {
                 break;
             };
             let val_end = val_start + rel_close;
-            let decoded = percent_decode_uri(&unescape_xml_entities(content[val_start..val_end].trim()));
+            let decoded =
+                percent_decode_uri(&unescape_xml_entities(content[val_start..val_end].trim()));
             if !decoded.is_empty() {
                 entries.push(ParsedPlaylistEntry {
                     raw_label: decoded.clone(),
@@ -611,7 +669,11 @@ fn parse_artist_title_pair(raw: &str) -> (Option<String>, Option<String>) {
 }
 
 fn parse_playlist_entries(content: &str, ext_lower: &str) -> Vec<ParsedPlaylistEntry> {
-    let lower_sample = content.chars().take(2048).collect::<String>().to_ascii_lowercase();
+    let lower_sample = content
+        .chars()
+        .take(2048)
+        .collect::<String>()
+        .to_ascii_lowercase();
     if ext_lower == "xspf"
         || lower_sample.contains("<playlist")
         || lower_sample.contains("<tracklist")
@@ -1067,7 +1129,7 @@ mod tests {
 
     #[test]
     fn test_playlist_rejects_blank_names_compacts_and_reorders_positions() {
-        let dir = std::env::temp_dir().join(format!("sonea_pl_test_{}", now()));
+        let dir = std::env::temp_dir().join(format!("lirvelo_pl_test_{}", now()));
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("test.sqlite3").to_string_lossy().to_string();
         crate::api::library::initialize_database(db.clone()).unwrap();
@@ -1108,7 +1170,7 @@ mod tests {
     #[test]
     fn test_reorder_playlist_tracks_persists_custom_order_and_rejects_foreign_ids() {
         let dir = std::env::temp_dir().join(format!(
-            "sonea_pl_bulk_reorder_{}",
+            "lirvelo_pl_bulk_reorder_{}",
             std::time::SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -1196,7 +1258,7 @@ mod tests {
     fn test_playlist_import_handles_malformed_xspf_and_rejects_traversal() {
         assert!(import_playlist_file(":memory:".to_string(), "../bad.m3u8".to_string()).is_err());
 
-        let dir = std::env::temp_dir().join(format!("sonea_xspf_test_{}", now()));
+        let dir = std::env::temp_dir().join(format!("lirvelo_xspf_test_{}", now()));
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("test.db").to_string_lossy().to_string();
         crate::api::library::initialize_database(db.clone()).unwrap();
@@ -1212,7 +1274,7 @@ mod tests {
     #[test]
     fn test_playlist_import_multiline_xspf_entities_and_scored_matching() {
         let dir = std::env::temp_dir().join(format!(
-            "sonea_xspf_scored_{}",
+            "lirvelo_xspf_scored_{}",
             std::time::SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -1270,6 +1332,69 @@ mod tests {
             imported.iter().map(|t| t.id).collect::<Vec<_>>(),
             vec![1, 3]
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_remove_tracks_from_playlist_batch_compacts_positions_and_handles_empty() {
+        let dir = std::env::temp_dir().join(format!(
+            "lirvelo_pl_batch_rm_{}",
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("test.db").to_string_lossy().to_string();
+        crate::api::library::initialize_database(db.clone()).unwrap();
+
+        let conn = get_connection(&db).unwrap();
+        conn.execute(
+            "INSERT INTO tracks(id,path,title,file_modified,added_at,unreadable) VALUES
+             (1,'/a.mp3','A',1,1,0),
+             (2,'/b.mp3','B',1,1,0),
+             (3,'/c.mp3','C',1,1,0),
+             (4,'/d.mp3','D',1,1,0),
+             (5,'/e.mp3','E',1,1,0)",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+
+        let pl = create_playlist(db.clone(), "Batch".to_string()).unwrap();
+        add_tracks_to_playlist(db.clone(), pl.id, vec![1, 2, 3, 4, 5]).unwrap();
+
+        // Empty and non-existent IDs return 0 cleanly
+        assert_eq!(
+            remove_tracks_from_playlist(db.clone(), pl.id, vec![]).unwrap(),
+            0
+        );
+        assert_eq!(
+            remove_tracks_from_playlist(db.clone(), pl.id, vec![999, 1000]).unwrap(),
+            0
+        );
+
+        // Batch remove with duplicate ID removes 2 and 4 once each and compacts positions to 0, 1, 2
+        let removed = remove_tracks_from_playlist(db.clone(), pl.id, vec![2, 4, 2, 999]).unwrap();
+        assert_eq!(removed, 2);
+
+        let remaining = get_playlist_tracks(db.clone(), pl.id).unwrap();
+        assert_eq!(
+            remaining.iter().map(|t| t.id).collect::<Vec<_>>(),
+            vec![1, 3, 5]
+        );
+
+        let conn = get_connection(&db).unwrap();
+        let positions: Vec<i64> = conn
+            .prepare("SELECT position FROM playlist_entries WHERE playlist_id = ?1 ORDER BY position ASC")
+            .unwrap()
+            .query_map([pl.id], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(positions, vec![0, 1, 2]);
+        drop(conn);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

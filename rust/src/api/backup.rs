@@ -68,10 +68,7 @@ fn now() -> i64 {
         .as_secs() as i64
 }
 
-pub fn export_backup_json(
-    db_path: String,
-    output_file_path: String,
-) -> Result<(), String> {
+pub fn export_backup_json(db_path: String, output_file_path: String) -> Result<(), String> {
     let out_path = validate_safe_file_path(&output_file_path, Some("json"))?;
     let conn = get_connection(&db_path)?;
 
@@ -90,8 +87,9 @@ pub fn export_backup_json(
             })
         })
         .map_err(|e| e.to_string())?;
-    let favorites: Vec<FavoriteBackupItem> =
-        fav_rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+    let favorites: Vec<FavoriteBackupItem> = fav_rows
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
 
     // Playlists
     let mut pl_stmt = conn
@@ -117,8 +115,9 @@ pub fn export_backup_json(
                 })
             })
             .map_err(|e| e.to_string())?;
-        let tracks: Vec<BackupTrackRef> =
-            tr_rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+        let tracks: Vec<BackupTrackRef> = tr_rows
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
         let track_paths: Vec<String> = tracks.iter().map(|t| t.path.clone()).collect();
 
         playlists.push(PlaylistBackupItem {
@@ -144,8 +143,9 @@ pub fn export_backup_json(
             })
         })
         .map_err(|e| e.to_string())?;
-    let play_stats: Vec<PlayStatBackupItem> =
-        ps_rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+    let play_stats: Vec<PlayStatBackupItem> = ps_rows
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
 
     let payload = AppBackupPayload {
         version: 1,
@@ -268,10 +268,7 @@ impl BackupTrackIndex {
     }
 }
 
-pub fn import_backup_json(
-    db_path: String,
-    input_file_path: String,
-) -> Result<String, String> {
+pub fn import_backup_json(db_path: String, input_file_path: String) -> Result<String, String> {
     let in_path = validate_safe_file_path(&input_file_path, Some("json"))?;
     let meta = fs::symlink_metadata(&in_path).map_err(|e| e.to_string())?;
     if !meta.file_type().is_file() {
@@ -286,7 +283,10 @@ pub fn import_backup_json(
         serde_json::from_str(&json).map_err(|e| format!("Invalid backup JSON: {e}"))?;
 
     if payload.version != 1 {
-        return Err(format!("Unsupported backup schema version: {}", payload.version));
+        return Err(format!(
+            "Unsupported backup schema version: {}",
+            payload.version
+        ));
     }
     if payload.favorites.len() > MAX_BACKUP_FAVORITES
         || payload.playlists.len() > MAX_BACKUP_PLAYLISTS
@@ -334,35 +334,36 @@ pub fn import_backup_json(
             )
             .ok();
 
-        let (pl_id, mut existing_tracks, mut max_pos, was_existing) =
-            if let Some(id) = existing_pl_id {
-                let mut existing: HashSet<i64> = {
-                    let mut stmt = tx
-                        .prepare("SELECT track_id FROM playlist_entries WHERE playlist_id = ?1")
-                        .map_err(|e| e.to_string())?;
-                    let rows = stmt
-                        .query_map([id], |r| r.get(0))
-                        .map_err(|e| e.to_string())?;
-                    rows.filter_map(Result::ok).collect()
-                };
-                let max_p: i64 = tx
+        let (pl_id, mut existing_tracks, mut max_pos, was_existing) = if let Some(id) =
+            existing_pl_id
+        {
+            let mut existing: HashSet<i64> = {
+                let mut stmt = tx
+                    .prepare("SELECT track_id FROM playlist_entries WHERE playlist_id = ?1")
+                    .map_err(|e| e.to_string())?;
+                let rows = stmt
+                    .query_map([id], |r| r.get(0))
+                    .map_err(|e| e.to_string())?;
+                rows.filter_map(Result::ok).collect()
+            };
+            let max_p: i64 = tx
                     .query_row(
                         "SELECT COALESCE(MAX(position), -1) FROM playlist_entries WHERE playlist_id = ?1",
                         [id],
                         |r| r.get(0),
                     )
                     .unwrap_or(-1);
-                // Keep HashSet mutable
-                let _ = &mut existing;
-                (id, existing, max_p, true)
-            } else {
-                tx.execute(
-                    "INSERT INTO playlists(name, created_at, updated_at) VALUES(?1, ?2, ?3)",
-                    rusqlite::params![clean_name, ts, ts],
-                )
-                .map_err(|e| e.to_string())?;
-                (tx.last_insert_rowid(), HashSet::new(), -1i64, false)
-            };
+            // Keep HashSet mutable
+            let _ = &mut existing;
+            (id, existing, max_p, true)
+        } else {
+            tx.execute(
+                "INSERT INTO playlists(name, created_at, updated_at) VALUES(?1, ?2, ?3)",
+                rusqlite::params![clean_name, ts, ts],
+            )
+            .map_err(|e| e.to_string())?;
+            (tx.last_insert_rowid(), HashSet::new(), -1i64, false)
+        };
 
         let refs: Vec<BackupTrackRef> = if !pl.tracks.is_empty() {
             pl.tracks
@@ -465,18 +466,15 @@ mod tests {
 
     #[test]
     fn test_backup_rejects_path_traversal_and_bad_version() {
-        assert!(import_backup_json(
-            ":memory:".to_string(),
-            "../evil/backup.json".to_string()
-        )
-        .is_err());
-        assert!(export_backup_json(
-            ":memory:".to_string(),
-            "/tmp/a/../../evil.json".to_string()
-        )
-        .is_err());
+        assert!(
+            import_backup_json(":memory:".to_string(), "../evil/backup.json".to_string()).is_err()
+        );
+        assert!(
+            export_backup_json(":memory:".to_string(), "/tmp/a/../../evil.json".to_string())
+                .is_err()
+        );
 
-        let tmp = std::env::temp_dir().join(format!("sonea_bad_ver_{}.json", now()));
+        let tmp = std::env::temp_dir().join(format!("lirvelo_bad_ver_{}.json", now()));
         fs::write(
             &tmp,
             r#"{"version":99,"exported_at":1,"favorites":[],"playlists":[],"play_stats":[]}"#,
@@ -490,7 +488,7 @@ mod tests {
     #[test]
     fn test_backup_restore_is_idempotent_and_merges_playlists() {
         let dir = std::env::temp_dir().join(format!(
-            "sonea_backup_idem_{}",
+            "lirvelo_backup_idem_{}",
             std::time::SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -561,7 +559,10 @@ mod tests {
         let pl_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM playlists", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(pl_count, 1, "must merge into existing playlist instead of duplicating");
+        assert_eq!(
+            pl_count, 1,
+            "must merge into existing playlist instead of duplicating"
+        );
 
         let entry_ids: Vec<i64> = {
             let mut stmt = conn
@@ -580,7 +581,7 @@ mod tests {
     #[test]
     fn test_backup_restore_resolves_moved_paths_via_metadata_and_duration() {
         let dir = std::env::temp_dir().join(format!(
-            "sonea_backup_portable_{}",
+            "lirvelo_backup_portable_{}",
             std::time::SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()

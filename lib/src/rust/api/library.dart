@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `cache_cover_dedup`, `escape_like_pattern`, `find_sidecar_cover_bytes`, `get_connection`, `get_migrated`, `get_pool`, `has_duplicate_copy_marker`, `index_file`, `is_audio`, `is_better_duplicate_copy`, `is_lossless_track`, `is_unknown_artist_for_dedup`, `list_group`, `map_track`, `migrate`, `normalize_dedup_key`, `now`, `parse_audio_metadata`, `parse_year_str`, `preload_cover_cache`, `removable_storage_volume_root`, `remove_missing_tracks_with_mount_check`, `remove_missing_tracks`, `run_incremental_scan`, `validate_safe_file_path`
+// These functions are ignored because they are not marked as `pub`: `cache_cover_dedup`, `escape_like_pattern`, `find_sidecar_cover_bytes`, `get_connection`, `get_migrated`, `get_pool`, `has_duplicate_copy_marker`, `index_file`, `is_audio`, `is_better_duplicate_copy`, `is_lossless_track`, `is_unknown_artist_for_dedup`, `list_group`, `map_track`, `migrate`, `normalize_dedup_key`, `now`, `open_connection`, `parse_audio_metadata`, `parse_opus_r128`, `parse_replaygain`, `parse_year_str`, `preload_cover_cache`, `removable_storage_volume_root`, `remove_missing_tracks_with_mount_check`, `remove_missing_tracks`, `run_incremental_scan`, `validate_safe_file_path`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `IncrementalScanStats`, `ParsedTrack`, `PooledConn`, `ScanProgress`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `deref_mut`, `deref`, `drop`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 // These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `default`
@@ -21,25 +21,31 @@ Future<void> initializeDatabase({required String dbPath}) =>
 Future<List<Track>> searchTracks({
   required String dbPath,
   required String query,
+  String? sort,
 }) => RustLib.instance.api.crateApiLibrarySearchTracks(
   dbPath: dbPath,
   query: query,
+  sort: sort,
 );
 
 Future<List<String>> listAlbums({
   required String dbPath,
   required String query,
+  String? sort,
 }) => RustLib.instance.api.crateApiLibraryListAlbums(
   dbPath: dbPath,
   query: query,
+  sort: sort,
 );
 
 Future<List<String>> listArtists({
   required String dbPath,
   required String query,
+  String? sort,
 }) => RustLib.instance.api.crateApiLibraryListArtists(
   dbPath: dbPath,
   query: query,
+  sort: sort,
 );
 
 Stream<String> scanPaths({

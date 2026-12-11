@@ -8,9 +8,10 @@ import 'library.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `parse_year_prefix`, `sanitize_query_term`, `shared_cover_client`, `shared_mb_client`, `urlencode`, `validate_trusted_cover_url`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `MbArtistCredit`, `MbRecording`, `MbRelease`, `MbSearchResponse`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `build_cover_fallback_urls`, `download_cover_bytes`, `download_single_cover_with_size_fallback`, `fallback_cover_url`, `is_valid_mbid`, `parse_release_date_key`, `parse_year_prefix`, `rank_releases`, `sanitize_query_term`, `score_release`, `shared_cover_client`, `shared_mb_client`, `try_fetch_cover_once`, `urlencode`, `validate_local_track_cover_path`, `validate_trusted_cover_url`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `CoverFetchOutcome`, `MbArtistCredit`, `MbRecording`, `MbReleaseGroup`, `MbRelease`, `MbSearchResponse`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`
+// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `default`, `default`
 
 Future<List<MetadataCandidate>> searchTrackMetadata({
   required String title,

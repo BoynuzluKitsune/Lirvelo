@@ -7,4 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-String helloFromRust() => RustLib.instance.api.crateApiSimpleHelloFromRust();
+// These functions are ignored because they are not marked as `pub`: `require_online_consent`
+
+void setOnlineConsent({required bool granted}) =>
+    RustLib.instance.api.crateApiSimpleSetOnlineConsent(granted: granted);

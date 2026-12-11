@@ -90,7 +90,10 @@ fn transliterate_japanese(text: &str) -> Option<String> {
         let surface = token.text;
         let details = token.get_details();
 
-        let pos = details.as_ref().and_then(|d| d.first().copied()).unwrap_or("*");
+        let pos = details
+            .as_ref()
+            .and_then(|d| d.first().copied())
+            .unwrap_or("*");
         let reading = details.as_ref().and_then(|d| d.get(7).copied());
         let pron = details.as_ref().and_then(|d| d.get(8).copied());
 
@@ -139,7 +142,10 @@ fn transliterate_japanese(text: &str) -> Option<String> {
 
     let mut result = String::new();
     for (i, (word, is_kat)) in words.iter().enumerate() {
-        let is_punct = matches!(word.as_str(), "," | "." | "!" | "?" | ")" | "]" | "~" | "\"");
+        let is_punct = matches!(
+            word.as_str(),
+            "," | "." | "!" | "?" | ")" | "]" | "~" | "\""
+        );
 
         if i > 0 {
             let (_prev_word, prev_kat) = &words[i - 1];
@@ -166,9 +172,8 @@ fn contains_kana(text: &str) -> bool {
 }
 
 fn has_non_latin(text: &str) -> bool {
-    text.chars().any(|c| {
-        is_hangul(c) || is_cyrillic(c) || is_greek(c) || is_chinese_hanzi(c) || is_kana(c)
-    })
+    text.chars()
+        .any(|c| is_hangul(c) || is_cyrillic(c) || is_greek(c) || is_chinese_hanzi(c) || is_kana(c))
 }
 
 fn is_kana(c: char) -> bool {
@@ -202,13 +207,16 @@ fn transliterate_hangul_char(c: char) -> String {
     let final_idx = (code % 28) as usize;
 
     const INITIALS: &[&str] = &[
-        "g", "kk", "n", "d", "tt", "r", "m", "b", "pp", "s", "ss", "", "j", "jj", "ch", "k", "t", "p", "h",
+        "g", "kk", "n", "d", "tt", "r", "m", "b", "pp", "s", "ss", "", "j", "jj", "ch", "k", "t",
+        "p", "h",
     ];
     const VOWELS: &[&str] = &[
-        "a", "ae", "ya", "yae", "eo", "e", "yeo", "ye", "o", "wa", "wae", "oe", "yo", "u", "weo", "we", "wi", "yu", "eu", "ui", "i",
+        "a", "ae", "ya", "yae", "eo", "e", "yeo", "ye", "o", "wa", "wae", "oe", "yo", "u", "weo",
+        "we", "wi", "yu", "eu", "ui", "i",
     ];
     const FINALS: &[&str] = &[
-        "", "g", "gg", "gs", "n", "nj", "nh", "d", "l", "lg", "lm", "lb", "ls", "lt", "lp", "lh", "m", "b", "bs", "s", "ss", "ng", "j", "ch", "k", "t", "p", "h",
+        "", "g", "gg", "gs", "n", "nj", "nh", "d", "l", "lg", "lm", "lb", "ls", "lt", "lp", "lh",
+        "m", "b", "bs", "s", "ss", "ng", "j", "ch", "k", "t", "p", "h",
     ];
 
     let init = INITIALS.get(initial_idx).copied().unwrap_or("");
@@ -220,39 +228,123 @@ fn transliterate_hangul_char(c: char) -> String {
 
 fn transliterate_cyrillic_char(c: char) -> &'static str {
     match c {
-        'А' => "A", 'а' => "a", 'Б' => "B", 'б' => "b", 'В' => "V", 'в' => "v",
-        'Г' => "G", 'г' => "g", 'Д' => "D", 'д' => "d", 'Е' => "E", 'е' => "e",
-        'Ё' => "Yo", 'ё' => "yo", 'Ж' => "Zh", 'ж' => "zh", 'З' => "Z", 'з' => "z",
-        'И' => "I", 'и' => "i", 'Й' => "Y", 'й' => "y", 'К' => "K", 'к' => "k",
-        'Л' => "L", 'л' => "l", 'М' => "M", 'м' => "m", 'Н' => "N", 'н' => "n",
-        'О' => "O", 'о' => "o", 'П' => "P", 'п' => "p", 'Р' => "R", 'р' => "r",
-        'С' => "S", 'с' => "s", 'Т' => "T", 'т' => "t", 'У' => "U", 'у' => "u",
-        'Ф' => "F", 'ф' => "f", 'Х' => "Kh", 'х' => "kh", 'Ц' => "Ts", 'ц' => "ts",
-        'Ч' => "Ch", 'ч' => "ch", 'Ш' => "Sh", 'ш' => "sh", 'Щ' => "Shch", 'щ' => "shch",
-        'Ъ' | 'ъ' | 'Ь' | 'ь' => "", 'Ы' => "Y", 'ы' => "y", 'Э' => "E", 'э' => "e",
-        'Ю' => "Yu", 'ю' => "yu", 'Я' => "Ya", 'я' => "ya",
+        'А' => "A",
+        'а' => "a",
+        'Б' => "B",
+        'б' => "b",
+        'В' => "V",
+        'в' => "v",
+        'Г' => "G",
+        'г' => "g",
+        'Д' => "D",
+        'д' => "d",
+        'Е' => "E",
+        'е' => "e",
+        'Ё' => "Yo",
+        'ё' => "yo",
+        'Ж' => "Zh",
+        'ж' => "zh",
+        'З' => "Z",
+        'з' => "z",
+        'И' => "I",
+        'и' => "i",
+        'Й' => "Y",
+        'й' => "y",
+        'К' => "K",
+        'к' => "k",
+        'Л' => "L",
+        'л' => "l",
+        'М' => "M",
+        'м' => "m",
+        'Н' => "N",
+        'н' => "n",
+        'О' => "O",
+        'о' => "o",
+        'П' => "P",
+        'п' => "p",
+        'Р' => "R",
+        'р' => "r",
+        'С' => "S",
+        'с' => "s",
+        'Т' => "T",
+        'т' => "t",
+        'У' => "U",
+        'у' => "u",
+        'Ф' => "F",
+        'ф' => "f",
+        'Х' => "Kh",
+        'х' => "kh",
+        'Ц' => "Ts",
+        'ц' => "ts",
+        'Ч' => "Ch",
+        'ч' => "ch",
+        'Ш' => "Sh",
+        'ш' => "sh",
+        'Щ' => "Shch",
+        'щ' => "shch",
+        'Ъ' | 'ъ' | 'Ь' | 'ь' => "",
+        'Ы' => "Y",
+        'ы' => "y",
+        'Э' => "E",
+        'э' => "e",
+        'Ю' => "Yu",
+        'ю' => "yu",
+        'Я' => "Ya",
+        'я' => "ya",
         _ => "",
     }
 }
 
 fn transliterate_greek_char(c: char) -> &'static str {
     match c {
-        'Α' | 'Ά' => "A", 'α' | 'ά' => "a",
-        'Β' => "V", 'β' => "v",
-        'Γ' => "G", 'γ' => "g",
-        'Δ' => "D", 'δ' => "d",
-        'Ε' | 'Έ' => "E", 'ε' | 'έ' => "e",
-        'Ζ' => "Z", 'ζ' => "z",
-        'Η' | 'Ή' => "I", 'η' | 'ή' => "i",
-        'Θ' => "Th", 'θ' => "th", 'Ι' | 'Ί' | 'Ϊ' => "I", 'ι' | 'ί' | 'ϊ' | 'ΐ' => "i",
-        'Κ' => "K", 'κ' => "k",
-        'Λ' => "L", 'λ' => "l", 'Μ' => "M", 'μ' => "m",
-        'Ν' => "N", 'ν' => "n", 'Ξ' => "X", 'ξ' => "x",
-        'Ο' | 'Ό' => "O", 'ο' | 'ό' => "o",
-        'Π' => "P", 'π' => "p", 'Ρ' => "R", 'ρ' => "r",
-        'Σ' | 'Ϲ' => "S", 'σ' | 'ς' => "s", 'Τ' => "T", 'τ' => "t", 'Υ' | 'Ύ' | 'Ϋ' => "Y", 'υ' | 'ύ' | 'ϋ' | 'ΰ' => "y",
-        'Φ' => "F", 'φ' => "f", 'Χ' => "Ch", 'χ' => "ch",
-        'Ψ' => "Ps", 'ψ' => "ps", 'Ω' | 'Ώ' => "O", 'ω' | 'ώ' => "o",
+        'Α' | 'Ά' => "A",
+        'α' | 'ά' => "a",
+        'Β' => "V",
+        'β' => "v",
+        'Γ' => "G",
+        'γ' => "g",
+        'Δ' => "D",
+        'δ' => "d",
+        'Ε' | 'Έ' => "E",
+        'ε' | 'έ' => "e",
+        'Ζ' => "Z",
+        'ζ' => "z",
+        'Η' | 'Ή' => "I",
+        'η' | 'ή' => "i",
+        'Θ' => "Th",
+        'θ' => "th",
+        'Ι' | 'Ί' | 'Ϊ' => "I",
+        'ι' | 'ί' | 'ϊ' | 'ΐ' => "i",
+        'Κ' => "K",
+        'κ' => "k",
+        'Λ' => "L",
+        'λ' => "l",
+        'Μ' => "M",
+        'μ' => "m",
+        'Ν' => "N",
+        'ν' => "n",
+        'Ξ' => "X",
+        'ξ' => "x",
+        'Ο' | 'Ό' => "O",
+        'ο' | 'ό' => "o",
+        'Π' => "P",
+        'π' => "p",
+        'Ρ' => "R",
+        'ρ' => "r",
+        'Σ' | 'Ϲ' => "S",
+        'σ' | 'ς' => "s",
+        'Τ' => "T",
+        'τ' => "t",
+        'Υ' | 'Ύ' | 'Ϋ' => "Y",
+        'υ' | 'ύ' | 'ϋ' | 'ΰ' => "y",
+        'Φ' => "F",
+        'φ' => "f",
+        'Χ' => "Ch",
+        'χ' => "ch",
+        'Ψ' => "Ps",
+        'ψ' => "ps",
+        'Ω' | 'Ώ' => "O",
+        'ω' | 'ώ' => "o",
         _ => "",
     }
 }
@@ -278,14 +370,8 @@ mod tests {
             transliterate_text("君の名は。"),
             Some("kimi no na wa.".to_string())
         );
-        assert_eq!(
-            transliterate_text("「夢」"),
-            Some("\"yume\"".to_string())
-        );
-        assert_eq!(
-            transliterate_text("あっ！"),
-            Some("a!".to_string())
-        );
+        assert_eq!(transliterate_text("「夢」"), Some("\"yume\"".to_string()));
+        assert_eq!(transliterate_text("あっ！"), Some("a!".to_string()));
         assert_eq!(
             transliterate_text("東京の夜"),
             Some("tookyoo no yoru".to_string())

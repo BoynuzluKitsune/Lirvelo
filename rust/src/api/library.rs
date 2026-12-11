@@ -16,8 +16,10 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use unicode_normalization::UnicodeNormalization;
 
-const SCHEMA_VERSION: i32 = 10;
-const EXTENSIONS: &[&str] = &["mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "aiff", "wv"];
+const SCHEMA_VERSION: i32 = 11;
+const EXTENSIONS: &[&str] = &[
+    "mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "aiff", "wv",
+];
 const MAX_POOL_SIZE: usize = 4;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -126,7 +128,10 @@ pub(crate) fn escape_like_pattern(input: &str) -> String {
 }
 
 fn now() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
 }
 
 pub fn normalize_for_search(text: &str) -> String {
@@ -213,13 +218,7 @@ pub(crate) fn get_connection(db_path: &str) -> Result<PooledConn, String> {
         }
     }
 
-    let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
-    let _ = conn.pragma_update(None, "journal_mode", "WAL");
-    let _ = conn.pragma_update(None, "synchronous", "NORMAL");
-    let _ = conn.pragma_update(None, "temp_store", "MEMORY");
-    let _ = conn.pragma_update(None, "cache_size", -8000i64);
-    conn.pragma_update(None, "foreign_keys", "ON").map_err(|e| e.to_string())?;
-    conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e| e.to_string())?;
+    let conn = open_connection(db_path)?;
 
     if !already_migrated {
         let mut migrated = get_migrated().lock().map_err(|e| e.to_string())?;
@@ -233,6 +232,21 @@ pub(crate) fn get_connection(db_path: &str) -> Result<PooledConn, String> {
         conn: ManuallyDrop::new(conn),
         db_path: db_path.to_string(),
     })
+}
+
+pub(crate) fn open_connection(db_path: &str) -> Result<Connection, String> {
+    let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))
+        .map_err(|e| e.to_string())?;
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA cache_size = -8000;
+         PRAGMA foreign_keys = ON;",
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(conn)
 }
 
 fn migrate(conn: &Connection) -> Result<(), String> {
@@ -315,7 +329,7 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
-        return Ok(());
+        return migrate_library_sort(conn);
     }
     if version < 2 {
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
@@ -362,8 +376,16 @@ fn migrate(conn: &Connection) -> Result<(), String> {
 
         for row in rows {
             let norm_title = normalize_for_search(&row.title);
-            let norm_art = row.artist.as_deref().map(normalize_for_search).unwrap_or_default();
-            let norm_alb = row.album.as_deref().map(normalize_for_search).unwrap_or_default();
+            let norm_art = row
+                .artist
+                .as_deref()
+                .map(normalize_for_search)
+                .unwrap_or_default();
+            let norm_alb = row
+                .album
+                .as_deref()
+                .map(normalize_for_search)
+                .unwrap_or_default();
             let norm_alb_art = row
                 .album_artist
                 .as_deref()
@@ -377,7 +399,8 @@ fn migrate(conn: &Connection) -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         }
 
-        tx.execute_batch("PRAGMA user_version = 2;").map_err(|e| e.to_string())?;
+        tx.execute_batch("PRAGMA user_version = 2;")
+            .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
     }
     if version < 3 {
@@ -520,11 +543,8 @@ fn migrate(conn: &Connection) -> Result<(), String> {
                 rows.collect::<Result<Vec<_>, _>>()
                     .map_err(|e| e.to_string())?
             };
-            tx.execute(
-                "DELETE FROM playlist_entries WHERE playlist_id = ?1",
-                [pid],
-            )
-            .map_err(|e| e.to_string())?;
+            tx.execute("DELETE FROM playlist_entries WHERE playlist_id = ?1", [pid])
+                .map_err(|e| e.to_string())?;
             let mut ins = tx
                 .prepare(
                     "INSERT INTO playlist_entries(playlist_id, position, track_id) VALUES(?1, ?2, ?3)",
@@ -564,11 +584,48 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
     }
+    if version < 11 {
+        migrate_library_sort(conn)?;
+    }
     Ok(())
 }
 
 pub fn initialize_database(db_path: String) -> Result<(), String> {
     get_connection(&db_path).map(|_| ())
+}
+
+fn migrate_library_sort(conn: &Connection) -> Result<(), String> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let columns: HashSet<String> = tx
+        .prepare("PRAGMA table_xinfo(tracks)")
+        .and_then(|mut stmt| stmt.query_map([], |row| row.get(1))?.collect())
+        .map_err(|e| e.to_string())?;
+    for column in ["title", "artist", "album", "album_artist"] {
+        if columns.contains(&format!("{column}_sort")) {
+            continue;
+        }
+        let expression = crate::text_norm::turkish_sort_expression(column);
+        tx.execute_batch(&format!(
+            "ALTER TABLE tracks ADD COLUMN {column}_sort TEXT
+             GENERATED ALWAYS AS ({expression}) VIRTUAL;"
+        ))
+        .map_err(|e| e.to_string())?;
+    }
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS tracks_sort_title ON tracks(title_sort, id) WHERE unreadable = 0;
+         CREATE INDEX IF NOT EXISTS tracks_sort_artist ON tracks(artist_sort, title_sort, id) WHERE unreadable = 0;
+         CREATE INDEX IF NOT EXISTS tracks_sort_added ON tracks(added_at DESC, id DESC) WHERE unreadable = 0;
+         CREATE INDEX IF NOT EXISTS tracks_sort_duration ON tracks(duration_ms, id) WHERE unreadable = 0;
+         CREATE INDEX IF NOT EXISTS tracks_sort_album ON tracks(album_sort, album, album_artist_sort, artist_sort, year)
+             WHERE unreadable = 0;
+         CREATE INDEX IF NOT EXISTS tracks_sort_artist_group ON tracks(artist_sort, artist, album)
+             WHERE unreadable = 0;
+         UPDATE tracks SET file_modified = -1
+             WHERE lower(format) IN ('opus', 'ogg', 'oga');
+         PRAGMA user_version = 11;",
+    ).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 pub(crate) fn map_track(row: &rusqlite::Row<'_>) -> rusqlite::Result<Track> {
@@ -601,43 +658,115 @@ pub(crate) fn map_track(row: &rusqlite::Row<'_>) -> rusqlite::Result<Track> {
 
 pub const TRACK_SELECT: &str = "SELECT t.id,t.path,t.title,t.artist,t.album,t.album_artist,t.duration_ms,t.track_no,t.year,t.format,t.bitrate,t.sample_rate,t.bit_depth,t.channels,t.cover_path,t.file_modified,t.added_at,COALESCE(p.play_count,0),p.last_played,t.replaygain_track_gain,t.replaygain_album_gain,t.replaygain_track_peak,t.file_size FROM tracks t LEFT JOIN play_stats p ON p.track_id=t.id";
 
-pub fn search_tracks(db_path: String, query: String) -> Result<Vec<Track>, String> {
+fn search_tracks_sql(sort: Option<&str>) -> String {
+    let (index, order) = match sort {
+        Some("nameDesc") => ("tracks_sort_title", "t.title_sort DESC, t.id DESC"),
+        Some("artist") => ("tracks_sort_artist", "t.artist_sort, t.title_sort, t.id"),
+        Some("added") => ("tracks_sort_added", "t.added_at DESC, t.id DESC"),
+        Some("duration") => ("tracks_sort_duration", "t.duration_ms ASC NULLS LAST, t.id"),
+        _ => ("tracks_sort_title", "t.title_sort, t.id"),
+    };
+    let source = TRACK_SELECT.replacen(
+        "FROM tracks t",
+        &format!("FROM tracks t INDEXED BY {index}"),
+        1,
+    );
+    format!("{source} WHERE t.unreadable = 0 AND (?1 = '' OR t.search_text LIKE ?2 ESCAPE '\\') ORDER BY {order}")
+}
+
+pub fn search_tracks(
+    db_path: String,
+    query: String,
+    sort: Option<String>,
+) -> Result<Vec<Track>, String> {
     let conn = get_connection(&db_path)?;
     let trimmed = query.trim();
     let norm_query = escape_like_pattern(&normalize_for_search(trimmed));
     let pat = format!("%{norm_query}%");
-    let sql = format!("{TRACK_SELECT} WHERE t.unreadable = 0 AND (?1 = '' OR t.search_text LIKE ?2 ESCAPE '\\') ORDER BY t.title COLLATE NOCASE");
+    let sql = search_tracks_sql(sort.as_deref());
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params![trimmed, pat], map_track)
         .map_err(|e| e.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
 }
 
-pub fn list_albums(db_path: String, query: String) -> Result<Vec<String>, String> {
-    list_group(&db_path, &query, "album")
-}
-
-pub fn list_artists(db_path: String, query: String) -> Result<Vec<String>, String> {
-    list_group(&db_path, &query, "artist")
-}
-
-fn list_group(db_path: &str, query: &str, column: &str) -> Result<Vec<String>, String> {
-    let (safe_col, norm_col) = match column {
-        "artist" => ("artist", "norm_artist"),
-        "album" => ("album", "norm_album"),
-        _ => return Err("Invalid group column".to_string()),
+pub fn list_albums(
+    db_path: String,
+    query: String,
+    sort: Option<String>,
+) -> Result<Vec<String>, String> {
+    let order = match sort.as_deref() {
+        Some("nameDesc") => "album_sort DESC, album DESC",
+        Some("artist") => {
+            "MIN(coalesce(nullif(album_artist_sort, ''), artist_sort)), album_sort, album"
+        }
+        Some("year") => "MAX(year) DESC NULLS LAST, album_sort, album",
+        Some("trackCount") => "COUNT(*) DESC, album_sort, album",
+        _ => "album_sort, album",
     };
+    list_group(&db_path, &query, "album", "tracks_sort_album", order)
+}
+
+pub fn list_artists(
+    db_path: String,
+    query: String,
+    sort: Option<String>,
+) -> Result<Vec<String>, String> {
+    let order = match sort.as_deref() {
+        Some("nameDesc") => "artist_sort DESC, artist DESC",
+        Some("trackCount") => "COUNT(*) DESC, artist_sort, artist",
+        Some("albumCount") => "COUNT(DISTINCT nullif(trim(album), '')) DESC, artist_sort, artist",
+        _ => "artist_sort, artist",
+    };
+    list_group(
+        &db_path,
+        &query,
+        "artist",
+        "tracks_sort_artist_group",
+        order,
+    )
+}
+
+fn list_group(
+    db_path: &str,
+    query: &str,
+    column: &str,
+    index: &str,
+    order: &str,
+) -> Result<Vec<String>, String> {
     let conn = get_connection(db_path)?;
     let trimmed = query.trim();
     let norm_query = escape_like_pattern(&normalize_for_search(trimmed));
     let pat = format!("%{norm_query}%");
-    let sql = format!("SELECT DISTINCT {safe_col} FROM tracks WHERE unreadable = 0 AND {safe_col} IS NOT NULL AND {safe_col} != '' AND (?1 = '' OR {norm_col} LIKE ?2 ESCAPE '\\') ORDER BY {safe_col} COLLATE NOCASE");
+    let sql = format!(
+        "SELECT trim({column}) FROM tracks INDEXED BY {index} WHERE unreadable = 0
+         AND {column}_sort != '' AND (?1 = '' OR search_text LIKE ?2 ESCAPE '\\')
+         GROUP BY {column}_sort, {column} ORDER BY {order}"
+    );
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params![trimmed, pat], |r| r.get(0))
         .map_err(|e| e.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
+
+fn parse_replaygain(value: &str) -> Option<f64> {
+    value
+        .trim()
+        .to_ascii_lowercase()
+        .trim_end_matches("db")
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|gain| gain.is_finite())
+}
+
+fn parse_opus_r128(value: &str) -> Option<f64> {
+    let q78 = value.trim().parse::<i16>().ok()?;
+    Some(f64::from(q78) / 256.0 + 5.0)
 }
 
 struct ParsedTrack {
@@ -684,7 +813,11 @@ ON CONFLICT(path) DO UPDATE SET
     sample_rate=excluded.sample_rate,
     bit_depth=excluded.bit_depth,
     channels=excluded.channels,
-    cover_path=excluded.cover_path,
+    cover_path=CASE
+        WHEN tracks.cover_path LIKE '%/track_covers/%' OR tracks.cover_path LIKE '%\\track_covers\\%'
+        THEN tracks.cover_path
+        ELSE excluded.cover_path
+    END,
     file_modified=excluded.file_modified,
     file_size=excluded.file_size,
     unreadable=excluded.unreadable,
@@ -713,7 +846,10 @@ fn preload_cover_cache(covers_dir: &Path) -> HashMap<String, String> {
         for entry in entries.flatten() {
             let p = entry.path();
             if p.extension().and_then(|e| e.to_str()) == Some("jpg") {
-                let valid = entry.metadata().map(|m| m.is_file() && m.len() > 0).unwrap_or(false);
+                let valid = entry
+                    .metadata()
+                    .map(|m| m.is_file() && m.len() > 0)
+                    .unwrap_or(false);
                 if valid {
                     if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
                         cache.insert(stem.to_string(), p.to_string_lossy().to_string());
@@ -860,7 +996,9 @@ where
 
     // 1. Pre-fetch existing (path -> (file_modified, file_size, unreadable, cover_path)) in a single fast query.
     let mut existing_map: HashMap<String, (i64, i64, i64, Option<String>)> = HashMap::new();
-    if let Ok(mut stmt) = conn.prepare("SELECT path, file_modified, file_size, unreadable, cover_path FROM tracks") {
+    if let Ok(mut stmt) =
+        conn.prepare("SELECT path, file_modified, file_size, unreadable, cover_path FROM tracks")
+    {
         if let Ok(rows) = stmt.query_map([], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         }) {
@@ -893,9 +1031,9 @@ where
         if let Some((old_mod, old_size, old_unread, old_cover)) = existing_map.get(&item.path) {
             let size_unchanged = *old_size == 0 || *old_size == disk_size;
             let cover_intact = match old_cover.as_deref() {
-                Some(cp) if !cp.trim().is_empty() => {
-                    fs::metadata(cp).map(|m| m.is_file() && m.len() > 0).unwrap_or(false)
-                }
+                Some(cp) if !cp.trim().is_empty() => fs::metadata(cp)
+                    .map(|m| m.is_file() && m.len() > 0)
+                    .unwrap_or(false),
                 _ => true,
             };
             if *old_mod == item.file_modified && size_unchanged && cover_intact {
@@ -1087,7 +1225,9 @@ where
     let seen_json = serde_json::to_string(seen).map_err(|e| e.to_string())?;
     let missing: Vec<(i64, String)> = {
         let mut stmt = conn
-            .prepare("SELECT id, path FROM tracks WHERE path NOT IN (SELECT value FROM json_each(?1))")
+            .prepare(
+                "SELECT id, path FROM tracks WHERE path NOT IN (SELECT value FROM json_each(?1))",
+            )
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([&seen_json], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -1183,84 +1323,103 @@ fn parse_audio_metadata(
     let mut rg_album_gain: Option<f64> = None;
     let mut rg_track_peak: Option<f64> = None;
 
-    let parse_rg = |v: &str| -> Option<f64> {
-        v.replace("dB", "").replace("db", "").trim().parse::<f64>().ok()
-    };
-
-    let (duration_ms, bitrate, sample_rate, bit_depth, channels, format) = if let Some(file) = parsed {
-        let tag = file.primary_tag().or_else(|| file.first_tag());
-        if let Some(tag) = tag {
-            title = tag
-                .title()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .unwrap_or(display);
-            artist = tag
-                .artist()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty());
-            album = tag
-                .album()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty());
-            album_artist = tag
-                .get_string(lofty::tag::ItemKey::AlbumArtist)
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty());
-            track_no = tag.track().map(i64::from);
-            year = tag
-                .get_string(lofty::tag::ItemKey::Year)
-                .or_else(|| tag.get_string(lofty::tag::ItemKey::RecordingDate))
-                .and_then(parse_year_str);
-            if let Some(val) = tag.get_string(lofty::tag::ItemKey::ReplayGainTrackGain) {
-                rg_track_gain = parse_rg(val);
+    let (duration_ms, bitrate, sample_rate, bit_depth, channels, format) =
+        if let Some(file) = parsed {
+            let tag = file.primary_tag().or_else(|| file.first_tag());
+            if let Some(tag) = tag {
+                title = tag
+                    .title()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(display);
+                artist = tag
+                    .artist()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                album = tag
+                    .album()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                album_artist = tag
+                    .get_string(lofty::tag::ItemKey::AlbumArtist)
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                track_no = tag.track().map(i64::from);
+                year = tag
+                    .get_string(lofty::tag::ItemKey::Year)
+                    .or_else(|| tag.get_string(lofty::tag::ItemKey::RecordingDate))
+                    .and_then(parse_year_str);
+                use lofty::tag::ItemKey;
+                rg_track_gain = tag
+                    .get_string(ItemKey::ReplayGainTrackGain)
+                    .and_then(parse_replaygain);
+                rg_album_gain = tag
+                    .get_string(ItemKey::ReplayGainAlbumGain)
+                    .and_then(parse_replaygain);
+                rg_track_peak = tag
+                    .get_string(ItemKey::ReplayGainTrackPeak)
+                    .and_then(parse_replaygain)
+                    .filter(|peak| *peak > 0.0);
+                if file.file_type() == lofty::file::FileType::Opus {
+                    rg_track_gain = tag
+                        .get_string(ItemKey::R128TrackGain)
+                        .and_then(parse_opus_r128)
+                        .or(rg_track_gain);
+                    rg_album_gain = tag
+                        .get_string(ItemKey::R128AlbumGain)
+                        .and_then(parse_opus_r128)
+                        .or(rg_album_gain);
+                }
             }
-            if let Some(val) = tag.get_string(lofty::tag::ItemKey::ReplayGainAlbumGain) {
-                rg_album_gain = parse_rg(val);
+            // Search across ALL tags in the file (ID3v2, VorbisComments, MP4, APE, etc.)
+            // because FLAC/MP3 files often store CoverFront outside the primary tag.
+            let preferred_pic = file
+                .tags()
+                .iter()
+                .flat_map(|t| t.pictures().iter())
+                .find(|p| p.pic_type() == lofty::picture::PictureType::CoverFront)
+                .or_else(|| file.tags().iter().flat_map(|t| t.pictures().iter()).next());
+            if let Some(pic) = preferred_pic {
+                cover_path = cache_cover_dedup(pic.data(), covers, cover_cache);
             }
-            if let Some(val) = tag.get_string(lofty::tag::ItemKey::ReplayGainTrackPeak) {
-                rg_track_peak = parse_rg(val);
+            if cover_path.is_none() {
+                if let Some(sidecar) = find_sidecar_cover_bytes(path) {
+                    cover_path = cache_cover_dedup(&sidecar, covers, cover_cache);
+                }
             }
-        }
-        // Search across ALL tags in the file (ID3v2, VorbisComments, MP4, APE, etc.)
-        // because FLAC/MP3 files often store CoverFront outside the primary tag.
-        let preferred_pic = file
-            .tags()
-            .iter()
-            .flat_map(|t| t.pictures().iter())
-            .find(|p| p.pic_type() == lofty::picture::PictureType::CoverFront)
-            .or_else(|| file.tags().iter().flat_map(|t| t.pictures().iter()).next());
-        if let Some(pic) = preferred_pic {
-            cover_path = cache_cover_dedup(pic.data(), covers, cover_cache);
-        }
-        if cover_path.is_none() {
-            if let Some(sidecar) = find_sidecar_cover_bytes(path) {
-                cover_path = cache_cover_dedup(&sidecar, covers, cover_cache);
-            }
-        }
-        let props = file.properties();
-        (
-            Some(props.duration().as_millis() as i64),
-            Some(i64::from(props.audio_bitrate().unwrap_or(0))),
-            Some(i64::from(props.sample_rate().unwrap_or(0))),
-            props.bit_depth().map(i64::from),
-            Some(i64::from(props.channels().unwrap_or(0))),
-            path.extension().and_then(|x| x.to_str()).map(str::to_uppercase),
-        )
-    } else {
-        (
-            None,
-            None,
-            None,
-            None,
-            None,
-            path.extension().and_then(|x| x.to_str()).map(str::to_uppercase),
-        )
-    };
+            let props = file.properties();
+            (
+                Some(props.duration().as_millis() as i64),
+                Some(i64::from(props.audio_bitrate().unwrap_or(0))),
+                Some(i64::from(props.sample_rate().unwrap_or(0))),
+                props.bit_depth().map(i64::from),
+                Some(i64::from(props.channels().unwrap_or(0))),
+                path.extension()
+                    .and_then(|x| x.to_str())
+                    .map(str::to_uppercase),
+            )
+        } else {
+            (
+                None,
+                None,
+                None,
+                None,
+                None,
+                path.extension()
+                    .and_then(|x| x.to_str())
+                    .map(str::to_uppercase),
+            )
+        };
 
     let norm_title = normalize_for_search(&title);
-    let norm_art = artist.as_deref().map(normalize_for_search).unwrap_or_default();
-    let norm_alb = album.as_deref().map(normalize_for_search).unwrap_or_default();
+    let norm_art = artist
+        .as_deref()
+        .map(normalize_for_search)
+        .unwrap_or_default();
+    let norm_alb = album
+        .as_deref()
+        .map(normalize_for_search)
+        .unwrap_or_default();
     let norm_alb_art = album_artist
         .as_deref()
         .map(normalize_for_search)
@@ -1295,7 +1454,12 @@ fn parse_audio_metadata(
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
-fn index_file(conn: &Connection, path: &Path, modified: i64, covers: &Path) -> Result<bool, String> {
+fn index_file(
+    conn: &Connection,
+    path: &Path,
+    modified: i64,
+    covers: &Path,
+) -> Result<bool, String> {
     let file_size = fs::metadata(path).map(|m| m.len() as i64).unwrap_or(0);
     let track = parse_audio_metadata(path, modified, file_size, covers, None);
     let unreadable_int: i64 = if track.unreadable { 1 } else { 0 };
@@ -1339,7 +1503,10 @@ fn parse_year_str(raw: &str) -> Option<i64> {
     }
     let prefix: String = trimmed.chars().take(4).collect();
     if prefix.len() == 4 && prefix.chars().all(|c| c.is_ascii_digit()) {
-        prefix.parse::<i64>().ok().filter(|&y| (1000..=9999).contains(&y))
+        prefix
+            .parse::<i64>()
+            .ok()
+            .filter(|&y| (1000..=9999).contains(&y))
     } else {
         None
     }
@@ -1353,7 +1520,10 @@ fn cache_cover_dedup(
     if bytes.is_empty() || bytes.len() > 20 * 1024 * 1024 {
         return None;
     }
-    if covers.components().any(|c| matches!(c, Component::ParentDir)) {
+    if covers
+        .components()
+        .any(|c| matches!(c, Component::ParentDir))
+    {
         return None;
     }
     let digest = Sha256::digest(bytes);
@@ -1388,9 +1558,7 @@ fn cache_cover_dedup(
             if let Ok(mut out_file) = fs::File::create(&tmp_path) {
                 let mut encoder =
                     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out_file, 80);
-                if encoder.encode_image(&resized).is_ok()
-                    && fs::rename(&tmp_path, &path).is_ok()
-                {
+                if encoder.encode_image(&resized).is_ok() && fs::rename(&tmp_path, &path).is_ok() {
                     encoded_ok = true;
                 } else {
                     let _ = fs::remove_file(&tmp_path);
@@ -1507,14 +1675,13 @@ pub fn get_tracks_by_ids(db_path: String, ids: Vec<i64>) -> Result<Vec<Track>, S
     }
     let conn = get_connection(&db_path)?;
     let ids_json = serde_json::to_string(&ids).map_err(|e| e.to_string())?;
-    let sql = format!(
-        "{TRACK_SELECT} JOIN json_each(?1) j ON t.id = j.value ORDER BY j.key"
-    );
+    let sql = format!("{TRACK_SELECT} JOIN json_each(?1) j ON t.id = j.value ORDER BY j.key");
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params![ids_json], map_track)
         .map_err(|e| e.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
 }
 
 pub fn toggle_favorite(db_path: String, track_id: i64) -> Result<bool, String> {
@@ -1561,7 +1728,11 @@ pub fn add_tracks_to_favorites(db_path: String, track_ids: Vec<i64>) -> Result<u
 
     for tid in track_ids {
         let count: u32 = tx
-            .query_row("SELECT COUNT(*) FROM favorites WHERE track_id = ?1", [tid], |r| r.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM favorites WHERE track_id = ?1",
+                [tid],
+                |r| r.get(0),
+            )
             .unwrap_or(0);
 
         if count == 0 {
@@ -1584,10 +1755,9 @@ pub fn list_favorite_tracks(db_path: String) -> Result<Vec<Track>, String> {
         "{TRACK_SELECT} JOIN favorites f ON f.track_id = t.id WHERE t.unreadable = 0 ORDER BY f.added_at DESC"
     );
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map([], map_track)
-        .map_err(|e| e.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    let rows = stmt.query_map([], map_track).map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
 }
 
 pub fn list_recently_played_tracks(db_path: String, limit: u32) -> Result<Vec<Track>, String> {
@@ -1599,7 +1769,8 @@ pub fn list_recently_played_tracks(db_path: String, limit: u32) -> Result<Vec<Tr
     let rows = stmt
         .query_map(params![limit], map_track)
         .map_err(|e| e.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
 }
 
 pub fn list_most_played_tracks(db_path: String, limit: u32) -> Result<Vec<Track>, String> {
@@ -1611,7 +1782,8 @@ pub fn list_most_played_tracks(db_path: String, limit: u32) -> Result<Vec<Track>
     let rows = stmt
         .query_map(params![limit], map_track)
         .map_err(|e| e.to_string())?;
-    rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
 }
 
 fn normalize_dedup_key(input: &str) -> String {
@@ -1653,7 +1825,12 @@ fn is_lossless_track(track: &Track) -> bool {
         .extension()
         .and_then(|e| e.to_str())
         .map(|s| s.to_ascii_uppercase())
-        .is_some_and(|ext| matches!(ext.as_str(), "FLAC" | "WAV" | "ALAC" | "WV" | "AIFF" | "AIF"))
+        .is_some_and(|ext| {
+            matches!(
+                ext.as_str(),
+                "FLAC" | "WAV" | "ALAC" | "WV" | "AIFF" | "AIF"
+            )
+        })
 }
 
 fn has_duplicate_copy_marker(path: &str) -> bool {
@@ -1732,9 +1909,7 @@ pub fn deduplicate_tracks(tracks: Vec<Track>) -> Vec<Track> {
 
         if !norm_title.is_empty() && !is_unknown_artist_for_dedup(&norm_artist) {
             let dur_ms = track.duration_ms.unwrap_or(0);
-            let slots = tagged_buckets
-                .entry((norm_title, norm_artist))
-                .or_default();
+            let slots = tagged_buckets.entry((norm_title, norm_artist)).or_default();
             let matched_slot = slots.iter().copied().find(|&idx| {
                 let existing_dur = kept[idx].duration_ms.unwrap_or(0);
                 if dur_ms > 0 && existing_dur > 0 {
@@ -1780,6 +1955,129 @@ mod tests {
     use super::*;
 
     #[test]
+    fn opus_q78_matches_replaygain_reference() {
+        assert_eq!(parse_opus_r128("-3200"), parse_replaygain("-7.50 dB"));
+        assert_eq!(parse_opus_r128("-3200"), Some(-7.5));
+        assert_eq!(parse_opus_r128("+256"), Some(6.0));
+        assert_eq!(parse_opus_r128("32768"), None);
+        assert_eq!(parse_opus_r128("-12.50 dB"), None);
+    }
+
+    #[test]
+    fn library_sort_indexes_follow_turkish_alphabet() {
+        let dir = std::env::temp_dir().join(format!("lirvelo-sort-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("library.sqlite");
+        let path = db.to_string_lossy().into_owned();
+        let conn = get_connection(&path).unwrap();
+        let alphabetical = [
+            "Cz",
+            "\u{c7}aa",
+            "D",
+            "Gz",
+            "\u{11e}aa",
+            "H",
+            "I\u{15f}\u{131}k",
+            "\u{130}stanbul",
+            "J",
+            "Oz",
+            "\u{d6}aa",
+            "P",
+            "Sz",
+            "\u{15e}aa",
+            "T",
+            "Uz",
+            "\u{dc}aa",
+            "V",
+        ];
+        for (index, title) in alphabetical.iter().rev().enumerate() {
+            let index = index as i64;
+            conn.execute(
+                "INSERT INTO tracks(path,title,artist,album,file_modified,added_at,duration_ms,year)
+                 VALUES (?1,?1,?1,?1,0,?2,?2,?2)",
+                params![title, index],
+            ).unwrap();
+        }
+        let names = |sort: &str| {
+            search_tracks(path.clone(), "".into(), Some(sort.into()))
+                .unwrap()
+                .into_iter()
+                .map(|track| track.title)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names("nameAsc"), alphabetical);
+        assert_eq!(names("artist"), alphabetical);
+        assert_eq!(names("added"), alphabetical);
+        let descending = alphabetical.into_iter().rev().collect::<Vec<_>>();
+        assert_eq!(names("nameDesc"), descending);
+        assert_eq!(names("duration"), descending);
+        assert_eq!(
+            list_albums(path.clone(), "".into(), None).unwrap(),
+            alphabetical
+        );
+        assert_eq!(
+            list_artists(path.clone(), "".into(), None).unwrap(),
+            alphabetical
+        );
+        assert_eq!(
+            list_albums(path.clone(), "".into(), Some("nameDesc".into())).unwrap(),
+            descending
+        );
+        assert_eq!(
+            list_artists(path.clone(), "".into(), Some("nameDesc".into())).unwrap(),
+            descending
+        );
+        for (sort, index) in [
+            ("nameAsc", "tracks_sort_title"),
+            ("nameDesc", "tracks_sort_title"),
+            ("artist", "tracks_sort_artist"),
+            ("added", "tracks_sort_added"),
+            ("duration", "tracks_sort_duration"),
+        ] {
+            let sql = format!("EXPLAIN QUERY PLAN {}", search_tracks_sql(Some(sort)));
+            let mut statement = conn.prepare(&sql).unwrap();
+            let plan = statement
+                .query_map(["", "%%"], |row| row.get::<_, String>(3))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert!(plan.iter().any(|step| step.contains(index)), "{plan:?}");
+            assert!(
+                plan.iter().all(|step| !step.contains("TEMP B-TREE")),
+                "{plan:?}"
+            );
+        }
+
+        conn.execute(
+            "INSERT INTO tracks(path,title,artist,album,album_artist,file_modified,added_at,year)
+             VALUES ('new','New','V','V','A',0,0,2026),
+                    ('other','Other','V','New album','B',0,0,2025)",
+            [],
+        )
+        .unwrap();
+        for sort in ["artist", "year", "trackCount"] {
+            assert_eq!(
+                list_albums(path.clone(), "".into(), Some(sort.into())).unwrap()[0],
+                "V"
+            );
+        }
+        for sort in ["trackCount", "albumCount"] {
+            assert_eq!(
+                list_artists(path.clone(), "".into(), Some(sort.into())).unwrap()[0],
+                "V"
+            );
+        }
+        let busy: i64 = conn
+            .pragma_query_value(None, "busy_timeout", |row| row.get(0))
+            .unwrap();
+        assert_eq!(busy, 5000);
+        drop(conn);
+        get_pool().lock().unwrap().remove(&path);
+        get_migrated().lock().unwrap().remove(&path);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn migrations_create_schema_and_version() {
         let c = Connection::open_in_memory().unwrap();
         migrate(&c).unwrap();
@@ -1804,7 +2102,10 @@ mod tests {
             "norm_artist",
             "norm_album",
         ] {
-            assert!(cols.iter().any(|c| c == required), "Missing column {required}");
+            assert!(
+                cols.iter().any(|c| c == required),
+                "Missing column {required}"
+            );
         }
 
         let tables: Vec<String> = c
@@ -1819,7 +2120,7 @@ mod tests {
 
     #[test]
     fn corrupt_audio_fixture_is_kept_with_filename_metadata_and_hidden_from_search() {
-        let root = std::env::temp_dir().join(format!("sonea-corrupt-{}", now()));
+        let root = std::env::temp_dir().join(format!("lirvelo-corrupt-{}", now()));
         std::fs::create_dir_all(&root).unwrap();
         let audio = root.join("Artist - broken.flac");
         std::fs::write(&audio, b"not a flac file").unwrap();
@@ -1839,8 +2140,14 @@ mod tests {
         assert_eq!(unreadable, 1);
 
         // Verify unreadable track is hidden from search
-        let mut stmt = c.prepare(&format!("{TRACK_SELECT} WHERE t.unreadable = 0")).unwrap();
-        let tracks: Vec<Track> = stmt.query_map([], map_track).unwrap().map(Result::unwrap).collect();
+        let mut stmt = c
+            .prepare(&format!("{TRACK_SELECT} WHERE t.unreadable = 0"))
+            .unwrap();
+        let tracks: Vec<Track> = stmt
+            .query_map([], map_track)
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
         assert_eq!(tracks.len(), 0);
 
         let _ = std::fs::remove_dir_all(root);
@@ -1951,13 +2258,25 @@ mod tests {
         assert_eq!(normalize_for_search("çağrı"), "cagri");
 
         // Turkish: İstanbul vs istanbul vs İSTANBUL
-        assert_eq!(normalize_for_search("İstanbul"), normalize_for_search("istanbul"));
-        assert_eq!(normalize_for_search("İSTANBUL"), normalize_for_search("istanbul"));
+        assert_eq!(
+            normalize_for_search("İstanbul"),
+            normalize_for_search("istanbul")
+        );
+        assert_eq!(
+            normalize_for_search("İSTANBUL"),
+            normalize_for_search("istanbul")
+        );
         assert_eq!(normalize_for_search("İstanbul"), "istanbul");
 
         // Cyrillic: Привет vs привет vs ПРИВЕТ
-        assert_eq!(normalize_for_search("Привет"), normalize_for_search("привет"));
-        assert_eq!(normalize_for_search("ПРИВЕТ"), normalize_for_search("привет"));
+        assert_eq!(
+            normalize_for_search("Привет"),
+            normalize_for_search("привет")
+        );
+        assert_eq!(
+            normalize_for_search("ПРИВЕТ"),
+            normalize_for_search("привет")
+        );
         assert_eq!(normalize_for_search("Привет"), "привет");
 
         // Japanese: Kanji and Katakana preserved
@@ -2092,7 +2411,7 @@ mod tests {
 
     #[test]
     fn incremental_scan_skips_unchanged_reindexes_modified_and_prunes_deleted() {
-        let root = std::env::temp_dir().join(format!("sonea_inc_scan_{}", now()));
+        let root = std::env::temp_dir().join(format!("lirvelo_inc_scan_{}", now()));
         let covers = root.join("covers");
         std::fs::create_dir_all(&covers).unwrap();
         let f1 = root.join("alpha.flac");
@@ -2144,7 +2463,7 @@ mod tests {
 
     #[test]
     fn cover_cache_deduplicates_identical_bytes_in_memory() {
-        let root = std::env::temp_dir().join(format!("sonea_cover_dedup_{}", now()));
+        let root = std::env::temp_dir().join(format!("lirvelo_cover_dedup_{}", now()));
         std::fs::create_dir_all(&root).unwrap();
 
         // Build a valid tiny 2x2 PNG in memory.
@@ -2168,7 +2487,7 @@ mod tests {
 
     #[test]
     fn v6_to_v7_migration_is_idempotent_and_scans_valid_wav_audio() {
-        let root = std::env::temp_dir().join(format!("sonea_v6_v7_{}", now()));
+        let root = std::env::temp_dir().join(format!("lirvelo_v6_v7_{}", now()));
         let covers = root.join("covers");
         std::fs::create_dir_all(&covers).unwrap();
 
@@ -2232,7 +2551,9 @@ mod tests {
         migrate(&conn).unwrap();
         conn.pragma_update(None, "user_version", 6).unwrap();
         migrate(&conn).unwrap();
-        let ver: i32 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        let ver: i32 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
         assert_eq!(ver, SCHEMA_VERSION);
 
         let stats = run_incremental_scan(
@@ -2266,7 +2587,7 @@ mod tests {
     #[test]
     fn cache_cover_dedup_resizes_rgba_png_to_max_512_jpeg() {
         let root = std::env::temp_dir().join(format!(
-            "sonea_cover_test_{}",
+            "lirvelo_cover_test_{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -2277,12 +2598,7 @@ mod tests {
         // Build a synthetic 1024x1024 RGBA PNG image.
         let mut img = image::RgbaImage::new(1024, 1024);
         for (x, y, pixel) in img.enumerate_pixels_mut() {
-            *pixel = image::Rgba([
-                ((x * 255) / 1024) as u8,
-                ((y * 255) / 1024) as u8,
-                160,
-                255,
-            ]);
+            *pixel = image::Rgba([((x * 255) / 1024) as u8, ((y * 255) / 1024) as u8, 160, 255]);
         }
         let mut png_bytes = std::io::Cursor::new(Vec::new());
         image::DynamicImage::ImageRgba8(img)
@@ -2303,7 +2619,7 @@ mod tests {
     #[test]
     fn incremental_scan_discovers_sidecar_cover_and_regenerates_when_deleted() {
         let root = std::env::temp_dir().join(format!(
-            "sonea_sidecar_regen_{}",
+            "lirvelo_sidecar_regen_{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -2376,7 +2692,7 @@ mod tests {
 
     #[test]
     fn live_scan_emits_initial_and_intermediate_progress_before_finish() {
-        let root = std::env::temp_dir().join(format!("sonea_live_progress_{}", now()));
+        let root = std::env::temp_dir().join(format!("lirvelo_live_progress_{}", now()));
         let covers = root.join("covers");
         std::fs::create_dir_all(&covers).unwrap();
 
@@ -2400,7 +2716,10 @@ mod tests {
         .unwrap();
 
         assert_eq!(stats.total, 8);
-        assert!(events.len() >= 3, "expected initial, intermediate, and final progress events");
+        assert!(
+            events.len() >= 3,
+            "expected initial, intermediate, and final progress events"
+        );
         assert!(!events[0].finished);
         assert_eq!(events[0].total_count, 8);
         assert!(
@@ -2421,7 +2740,7 @@ mod tests {
         assert!(validate_safe_file_path("/tmp/a/../../etc/passwd", None).is_err());
         assert!(validate_safe_file_path("/tmp/bad\0name.json", Some("json")).is_err());
         assert!(validate_safe_file_path("/tmp/backup.txt", Some("json")).is_err());
-        assert!(validate_safe_file_path("/tmp/sonea_backup.json", Some("json")).is_ok());
+        assert!(validate_safe_file_path("/tmp/lirvelo_backup.json", Some("json")).is_ok());
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2625,7 +2944,10 @@ mod tests {
             zero_size_b,
         ]);
         assert_eq!(result.len(), 4);
-        assert_eq!(result[0].id, 21, "cleaner path should win untagged Tier 2 match");
+        assert_eq!(
+            result[0].id, 21,
+            "cleaner path should win untagged Tier 2 match"
+        );
         assert_eq!(result[1].id, 22);
         assert_eq!(result[2].id, 23);
         assert_eq!(result[3].id, 24);
@@ -2684,10 +3006,14 @@ mod tests {
         let version: i32 = conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 10);
+        assert_eq!(version, SCHEMA_VERSION);
 
         let last_checked: i64 = conn
-            .query_row("SELECT last_checked_at FROM lyrics WHERE track_id = 1", [], |r| r.get(0))
+            .query_row(
+                "SELECT last_checked_at FROM lyrics WHERE track_id = 1",
+                [],
+                |r| r.get(0),
+            )
             .unwrap();
         assert_eq!(last_checked, 555);
 
@@ -2700,7 +3026,7 @@ mod tests {
     #[test]
     fn clear_playback_state_deletes_persisted_session_row() {
         let dir = std::env::temp_dir().join(format!(
-            "sonea_clear_pb_{}",
+            "lirvelo_clear_pb_{}",
             std::time::SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -2771,5 +3097,113 @@ mod tests {
         };
         assert_eq!(playlist_track_ids, vec![3]);
     }
-}
 
+    #[test]
+    fn upsert_track_sql_preserves_custom_track_covers_and_updates_standard_covers() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+
+        let insert_or_update = |path: &str, title: &str, cover: Option<&str>| {
+            conn.execute(
+                UPSERT_TRACK_SQL,
+                params![
+                    path,
+                    title,
+                    Option::<String>::None,
+                    Option::<String>::None,
+                    Option::<String>::None,
+                    180_000_i64,
+                    Option::<i64>::None,
+                    Option::<i64>::None,
+                    "flac",
+                    1000_i64,
+                    44100_i64,
+                    16_i64,
+                    2_i64,
+                    cover,
+                    1_i64,
+                    1024_i64,
+                    1_i64,
+                    0_i64,
+                    title.to_lowercase(),
+                    "",
+                    "",
+                    Option::<f64>::None,
+                    Option::<f64>::None,
+                    Option::<f64>::None,
+                ],
+            )
+            .unwrap();
+        };
+
+        // 1. POSIX custom cover under /track_covers/ must survive re-scan with different or NULL cover
+        insert_or_update(
+            "/music/custom_posix.flac",
+            "Track A",
+            Some("/data/user/0/com.lirvelo.app/files/track_covers/1.jpg"),
+        );
+        insert_or_update(
+            "/music/custom_posix.flac",
+            "Track A Updated",
+            Some("/data/user/0/com.lirvelo.app/files/covers/embedded_hash.jpg"),
+        );
+        insert_or_update("/music/custom_posix.flac", "Track A Null", None);
+        let posix_cover: Option<String> = conn
+            .query_row(
+                "SELECT cover_path FROM tracks WHERE path = '/music/custom_posix.flac'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            posix_cover.as_deref(),
+            Some("/data/user/0/com.lirvelo.app/files/track_covers/1.jpg")
+        );
+
+        // 2. Windows-style custom cover under \track_covers\ must also survive re-scan
+        insert_or_update(
+            "C:\\Music\\custom_win.flac",
+            "Track B",
+            Some("C:\\Users\\Lirvelo\\track_covers\\2.jpg"),
+        );
+        insert_or_update(
+            "C:\\Music\\custom_win.flac",
+            "Track B Updated",
+            Some("C:\\Users\\Lirvelo\\covers\\hash.jpg"),
+        );
+        let win_cover: Option<String> = conn
+            .query_row(
+                "SELECT cover_path FROM tracks WHERE path = 'C:\\Music\\custom_win.flac'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            win_cover.as_deref(),
+            Some("C:\\Users\\Lirvelo\\track_covers\\2.jpg")
+        );
+
+        // 3. Standard cached cover or NULL should update normally on re-scan
+        insert_or_update(
+            "/music/standard.flac",
+            "Track C",
+            Some("/data/user/0/com.lirvelo.app/files/covers/old.jpg"),
+        );
+        insert_or_update(
+            "/music/standard.flac",
+            "Track C Updated",
+            Some("/data/user/0/com.lirvelo.app/files/covers/new.jpg"),
+        );
+        let std_cover: Option<String> = conn
+            .query_row(
+                "SELECT cover_path FROM tracks WHERE path = '/music/standard.flac'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            std_cover.as_deref(),
+            Some("/data/user/0/com.lirvelo.app/files/covers/new.jpg")
+        );
+    }
+}
