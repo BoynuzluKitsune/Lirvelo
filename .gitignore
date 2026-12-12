@@ -59,6 +59,5 @@ android/app/release/
 # Rust Build Artifacts
 rust/target/
 **/target/
-Cargo.lock
 
 .codex/

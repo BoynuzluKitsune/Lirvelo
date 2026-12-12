@@ -26,16 +26,22 @@ val hasReleaseSigning = releaseStoreFile != null &&
     !keystoreProperties.getProperty("keyAlias").isNullOrBlank() &&
     !keystoreProperties.getProperty("keyPassword").isNullOrBlank() &&
     !keystoreProperties.getProperty("storePassword").isNullOrBlank()
-val requireReleaseSigning =
-    (project.findProperty("requireReleaseSigning") as? String)?.equals("true", ignoreCase = true) == true
+val requireReleaseSigning = when (providers.gradleProperty("requireReleaseSigning").orNull?.lowercase()) {
+    "true" -> true
+    "false", null -> false
+    else -> throw GradleException("requireReleaseSigning must be true or false.")
+}
 if (!hasReleaseSigning) {
-    val msg =
-        "android/key.properties is absent or incomplete — release APK will be signed with the debug keystore. Pass -PrequireReleaseSigning=true to enforce release signing."
     if (requireReleaseSigning) {
-        throw GradleException("Release signing required (-PrequireReleaseSigning=true), but $msg")
-    } else {
-        logger.warn("WARNING: $msg")
+        throw GradleException(
+            "Release signing is required. Set storeFile, storePassword, keyAlias, and keyPassword in " +
+                "android/key.properties and make sure storeFile points to an existing keystore.",
+        )
     }
+    logger.warn(
+        "Release signing is unavailable. Release builds will use the debug keystore. " +
+            "Pass -PrequireReleaseSigning=true to enforce release signing.",
+    )
 }
 
 android {
@@ -56,7 +62,7 @@ android {
     defaultConfig {
         applicationId = "com.lirvelo.app"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
         // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
