@@ -112,7 +112,7 @@ jobs:
       - name: Install Dart dependencies
         run: flutter pub get
 
-      - name: Build ARM64 Release APK
+
         env:
           CARGO_HTTP_MULTIPLEXING: "false"
         run: flutter build apk --release --target-platform android-arm64
