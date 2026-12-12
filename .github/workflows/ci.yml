@@ -81,7 +81,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Setup Android SDK & NDK
         run: |
@@ -120,7 +120,7 @@ jobs:
       # The Flutter build provisions the ignored Gradle wrapper and local.properties.
       - name: Run Android unit tests
         working-directory: android
-        run: ./gradlew testDebugUnitTest
+        run: ./gradlew :app:testDebugUnitTest
 
       - name: Verify 16 KB native library alignment
         run: |
