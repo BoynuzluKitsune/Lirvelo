@@ -7,6 +7,7 @@ import 'package:lirvelo/library/library_filter_controller.dart';
 import 'package:lirvelo/settings/app_settings_controller.dart';
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:lirvelo/ui/settings/settings_widgets.dart';
+import 'package:lirvelo/ui/settings/library_health_screen.dart';
 
 class LibrarySettingsScreen extends ConsumerWidget {
   const LibrarySettingsScreen({super.key});
@@ -77,6 +78,23 @@ class LibrarySettingsScreen extends ConsumerWidget {
                     ? null
                     : () => ref.read(libraryProvider.notifier).scan(),
                 child: Text(strings.quickScanButton),
+              ),
+            ),
+            const SettingsDivider(),
+            ListTile(
+              leading: Icon(
+                Icons.health_and_safety_outlined,
+                color: tokens.accentColor,
+              ),
+              title: Text(strings.libraryHealthTitle),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(tokens.controlRadius),
+              ),
+              onTap: () => Navigator.of(context).push(
+                MotionMaterialPageRoute<void>(
+                  builder: (_) => const LibraryHealthScreen(),
+                ),
               ),
             ),
             const SettingsDivider(),
