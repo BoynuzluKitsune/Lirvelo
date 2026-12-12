@@ -1,23 +1,30 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:lirvelo/library/library_controller.dart';
+import 'package:lirvelo/library/library_filter_controller.dart';
+import 'package:lirvelo/library/library_refresh.dart';
 import 'package:lirvelo/playback/audio_interruption_coordinator.dart';
 import 'package:lirvelo/playback/playback_backend.dart';
 import 'package:lirvelo/playback/playback_controller.dart';
+import 'package:lirvelo/playback/playback_session.dart';
 import 'package:lirvelo/playback/queue_manager.dart';
 import 'package:lirvelo/src/rust/api/library.dart' as rust;
+import 'package:lirvelo/src/rust/api/playlists.dart' as rust_pl;
 
-rust.Track _track(int id) => rust.Track(
+rust.Track _track(int id, {int durationMs = 180000}) => rust.Track(
   id: id,
   path: '/music/t$id.flac',
   title: 'Track $id',
   artist: 'Artist $id',
   album: 'Album $id',
-  durationMs: 180000,
+  durationMs: durationMs,
   format: 'FLAC',
   fileModified: 1000,
   addedAt: 1000,
@@ -62,6 +69,7 @@ class _SpyPlaybackBackend extends PlaybackBackend {
       currentTrack: tracks.isNotEmpty ? tracks[initialIndex] : null,
       position: initialPosition,
       isPlaying: playImmediately,
+      isShuffleEnabled: shuffle,
     );
     _ctrl.add(_state);
   }
@@ -109,7 +117,9 @@ class _SpyPlaybackBackend extends PlaybackBackend {
   Future<void> setShuffleMode(bool enabled) async {}
 
   @override
-  Future<void> setRepeatMode(RepeatMode mode) async {}
+  Future<void> setRepeatMode(RepeatMode mode) async {
+    _state = _state.copyWith(repeatMode: mode);
+  }
 
   @override
   Future<void> setVolume(double volume) async {}
@@ -150,12 +160,17 @@ class _RaceTestPlaybackController extends PlaybackController {
     required this.savedState,
     required this.resolvedTracks,
     this.onBeforeLoadCompleter,
+    this.snapshot,
+    this.widgetSync = false,
   });
 
   final _SpyPlaybackBackend backend;
   final rust.SavedPlaybackState? savedState;
   final List<rust.Track> resolvedTracks;
   final Completer<void>? onBeforeLoadCompleter;
+  final PlaybackSession? snapshot;
+  final bool widgetSync;
+  List<rust_pl.Playlist> widgetPlaylists = [];
   int loadCalls = 0;
 
   @override
@@ -182,12 +197,35 @@ class _RaceTestPlaybackController extends PlaybackController {
   ) async => resolvedTracks;
 
   @override
-  Future<void> persistSessionToStore({
-    required String dbPath,
-    required List<int> queueTrackIds,
-    required int currentIndex,
-    required int positionMs,
-  }) async {}
+  Future<PlaybackSession?> readSessionSnapshot() async => snapshot;
+
+  @override
+  Future<List<rust.Track>> loadWidgetLibraryTracks(String dbPath) async =>
+      resolvedTracks;
+
+  @override
+  Future<List<rust_pl.Playlist>> loadWidgetPlaylists(String dbPath) async =>
+      widgetPlaylists;
+
+  @override
+  bool get supportsWidgetSync => widgetSync;
+
+  @override
+  Future<void> writeSessionSnapshot(PlaybackSession session) async {}
+}
+
+class _RefreshLibrary extends LibraryController {
+  int loads = 0;
+
+  @override
+  Future<void> ensureDatabase() async {}
+
+  @override
+  Future<String> fetchPermissionStatus() async => 'granted';
+
+  @override
+  Future<LibraryState> loadFromDatabase(LibraryState current) async =>
+      current.copyWith(tracks: [_track(++loads)]);
 }
 
 void main() {
@@ -274,6 +312,191 @@ void main() {
   });
 
   group('PlaybackController.restoreLastSession', () {
+    test('restores the persisted active ID ahead of a stale index', () async {
+      SharedPreferences.setMockInitialValues({});
+      final backend = _SpyPlaybackBackend();
+      final controller = _RaceTestPlaybackController(
+        backend: backend,
+        savedState: null,
+        resolvedTracks: [_track(2), _track(3)],
+        snapshot: const PlaybackSession(
+          queueTrackIds: [1, 2, 3],
+          trackId: 3,
+          currentIndex: 1,
+          positionMs: 8000,
+          shuffle: true,
+          repeatMode: RepeatMode.one,
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: [playbackControllerProvider.overrideWith(() => controller)],
+      );
+      addTearDown(container.dispose);
+
+      final playback = await container.read(playbackControllerProvider.future);
+      expect(playback.currentTrack?.id, 3);
+      expect(playback.position, const Duration(seconds: 8));
+      expect(playback.isShuffleEnabled, isTrue);
+      expect(playback.repeatMode, RepeatMode.one);
+      expect(controller.loadCalls, 0);
+    });
+
+    test(
+      'session snapshots serialize whole writes, including an empty queue',
+      () async {
+        final directory = await Directory.systemTemp.createTemp(
+          'lirvelo-session-test-',
+        );
+        addTearDown(() => directory.delete(recursive: true));
+        final path = '${directory.path}/library.sqlite';
+        final store = PlaybackSessionStore(path);
+        expect(await store.read(), isNull);
+        const first = PlaybackSession(
+          queueTrackIds: [6, 8],
+          trackId: 8,
+          currentIndex: 1,
+          positionMs: 6000,
+          shuffle: true,
+          repeatMode: RepeatMode.all,
+        );
+        const cleared = PlaybackSession(
+          queueTrackIds: [],
+          trackId: null,
+          currentIndex: 0,
+          positionMs: 0,
+          shuffle: false,
+          repeatMode: RepeatMode.off,
+        );
+        final writes = [store.write(first), store.write(cleared)];
+        expect((await store.read())?.encode(), cleared.encode());
+        await Future.wait(writes);
+        expect(
+          (await PlaybackSessionStore(path).read())?.encode(),
+          cleared.encode(),
+        );
+        await store.write(first);
+        expect(
+          (await PlaybackSessionStore(path).read())?.encode(),
+          first.encode(),
+        );
+      },
+    );
+
+    test(
+      'empty widget play respects filters and starts once tracks are allowed',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final backend = _SpyPlaybackBackend();
+        final controller = _RaceTestPlaybackController(
+          backend: backend,
+          savedState: null,
+          resolvedTracks: [_track(1, durationMs: 1000)],
+        );
+        final container = ProviderContainer(
+          overrides: [
+            playbackControllerProvider.overrideWith(() => controller),
+          ],
+        );
+        addTearDown(container.dispose);
+        await container.read(playbackControllerProvider.future);
+        container.read(libraryFilterProvider);
+        await Future<void>.delayed(Duration.zero);
+        const action = 'com.lirvelo.app.WIDGET_PLAY_PAUSE';
+        await controller.handleWidgetActionArguments(action);
+        expect(backend.setQueueCalls, 0);
+        await container
+            .read(libraryFilterProvider.notifier)
+            .setMinDurationSec(0);
+        expect(container.read(libraryFilterProvider).minTrackDurationSec, 0);
+        await controller.handleWidgetActionArguments(action);
+        expect(backend.setQueueCalls, 1);
+      },
+    );
+
+    test(
+      'one backup signal reloads library data and syncs widget shortcuts',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final messages = <Object?>[];
+        const channel = MethodChannel('com.lirvelo.app/widgets');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'syncFullWidgetState') {
+            messages.add(call.arguments);
+          }
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final library = _RefreshLibrary();
+        final controller = _RaceTestPlaybackController(
+          backend: _SpyPlaybackBackend(),
+          savedState: null,
+          resolvedTracks: [],
+          widgetSync: true,
+        );
+        final container = ProviderContainer(
+          overrides: [
+            playbackControllerProvider.overrideWith(() => controller),
+            libraryProvider.overrideWith(() => library),
+          ],
+        );
+        addTearDown(container.dispose);
+        await container.read(libraryProvider.future);
+        await container.read(playbackControllerProvider.future);
+        controller.widgetPlaylists = [
+          const rust_pl.Playlist(
+            id: 1,
+            name: 'Restored Mix',
+            trackCount: 2,
+            createdAt: 0,
+            updatedAt: 1,
+          ),
+        ];
+        container.read(libraryRefreshProvider.notifier).backupRestored();
+        await Future<void>.delayed(Duration.zero);
+        expect(library.loads, 2);
+        expect(container.read(libraryProvider).value?.tracks.single.id, 2);
+        expect(messages.last.toString(), contains('Restored Mix'));
+      },
+    );
+
+    for (final (savedIndex, expectedPosition) in [
+      (1, const Duration(seconds: 12)),
+      (0, Duration.zero),
+    ]) {
+      test(
+        'restores the correct track and position with filtered index $savedIndex',
+        () async {
+          SharedPreferences.setMockInitialValues({});
+          final backend = _SpyPlaybackBackend();
+          final container = ProviderContainer(
+            overrides: [
+              playbackControllerProvider.overrideWith(
+                () => _RaceTestPlaybackController(
+                  backend: backend,
+                  savedState: rust.SavedPlaybackState(
+                    queueTrackIds: Int64List.fromList([1, 2, 3]),
+                    currentIndex: savedIndex,
+                    positionMs: 12000,
+                  ),
+                  resolvedTracks: [_track(2), _track(3)],
+                ),
+              ),
+            ],
+          );
+          addTearDown(container.dispose);
+
+          final result = await container.read(
+            playbackControllerProvider.future,
+          );
+          expect(result.currentTrack?.id, 2);
+          expect(result.position, expectedPosition);
+          expect(result.isPlaying, isFalse);
+        },
+      );
+    }
+
     test(
       'runs at most once and never overwrites an active playing session',
       () async {

@@ -108,6 +108,25 @@ class _RecordingPlayer extends AudioPlayer {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('relative seeks use the current configured skip duration', () async {
+    var skipSeconds = 15;
+    final player = _RecordingPlayer();
+    final handler = LirveloAudioHandler.withPlayer(
+      player,
+      readSkipSeconds: () => skipSeconds,
+    );
+    addTearDown(handler.dispose);
+
+    await handler.fastForward();
+    expect(player.position, const Duration(seconds: 15));
+    skipSeconds = 7;
+    await handler.rewind();
+    expect(player.position, const Duration(seconds: 8));
+    skipSeconds = 20;
+    await handler.rewind();
+    expect(player.position, Duration.zero);
+  });
+
   test(
     'live shuffle batches surrounding sources without reloading or seeking',
     () async {

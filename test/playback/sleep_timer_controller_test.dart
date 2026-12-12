@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:lirvelo/playback/playback_backend.dart';
 import 'package:lirvelo/playback/playback_controller.dart';
+import 'package:lirvelo/playback/playback_session.dart';
 import 'package:lirvelo/playback/queue_manager.dart';
 import 'package:lirvelo/playback/sleep_timer_controller.dart';
 import 'package:lirvelo/src/rust/api/library.dart' as rust;
@@ -139,12 +140,10 @@ class _TestPlaybackController extends PlaybackController {
   ) async => const [];
 
   @override
-  Future<void> persistSessionToStore({
-    required String dbPath,
-    required List<int> queueTrackIds,
-    required int currentIndex,
-    required int positionMs,
-  }) async {}
+  Future<PlaybackSession?> readSessionSnapshot() async => null;
+
+  @override
+  Future<void> writeSessionSnapshot(PlaybackSession session) async {}
 }
 
 void main() {

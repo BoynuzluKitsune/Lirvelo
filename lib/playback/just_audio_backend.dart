@@ -11,9 +11,12 @@ class JustAudioBackend implements PlaybackBackend {
 
   final LirveloAudioHandler _handler;
 
-  static Future<JustAudioBackend> init({required String dbPath}) async {
+  static Future<JustAudioBackend> init({
+    required String dbPath,
+    required int Function() readSkipSeconds,
+  }) async {
     final handler = await AudioService.init(
-      builder: () => LirveloAudioHandler(),
+      builder: () => LirveloAudioHandler(readSkipSeconds: readSkipSeconds),
       config: const AudioServiceConfig(
         androidNotificationChannelId: 'com.lirvelo.app.playback',
         androidNotificationChannelName: 'Lirvelo Playback Controls',

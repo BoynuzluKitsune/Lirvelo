@@ -10,10 +10,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:lirvelo/core/app_logger.dart';
 import 'package:lirvelo/core/app_paths.dart';
 import 'package:lirvelo/library/library_filter_controller.dart';
+import 'package:lirvelo/library/library_refresh.dart';
 import 'package:lirvelo/library/playlist_cover_service.dart';
 import 'package:lirvelo/playback/equalizer_controller.dart';
 import 'package:lirvelo/playback/just_audio_backend.dart';
 import 'package:lirvelo/playback/playback_backend.dart';
+import 'package:lirvelo/playback/playback_session.dart';
 import 'package:lirvelo/playback/queue_manager.dart';
 import 'package:lirvelo/playback/replay_gain_controller.dart';
 import 'package:lirvelo/playback/widget_payload.dart';
@@ -21,8 +23,6 @@ import 'package:lirvelo/settings/app_settings_controller.dart';
 import 'package:lirvelo/src/rust/api/library.dart' as rust;
 import 'package:lirvelo/src/rust/api/playlists.dart' as rust_pl;
 import 'package:lirvelo/theme/theme_controller.dart';
-import 'package:lirvelo/ui/playlists/playlists_tab.dart'
-    show playlistsRefreshProvider;
 
 const _nativeLibraryChannel = MethodChannel('com.lirvelo.app/library');
 const _nativeWidgetChannel = MethodChannel('com.lirvelo.app/widgets');
@@ -50,6 +50,7 @@ final playbackControllerProvider =
 class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   PlaybackBackend? _backend;
   String? _dbPath;
+  PlaybackSessionStore? _sessionStore;
   StreamSubscription<PlaybackStateData>? _subscription;
   AppLifecycleListener? _lifecycleListener;
   DateTime _lastSaveTime = DateTime.fromMillisecondsSinceEpoch(0);
@@ -60,11 +61,15 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   bool _sessionRestored = false;
 
   String? _lastWidgetFingerprint;
+  int _widgetPlaylistsRevision = 0;
   List<WidgetPlaylistShortcut> _cachedWidgetPlaylists = const [];
 
   @protected
-  Future<PlaybackBackend> createBackend(String dbPath) =>
-      JustAudioBackend.init(dbPath: dbPath);
+  Future<PlaybackBackend> createBackend(String dbPath) => JustAudioBackend.init(
+    dbPath: dbPath,
+    readSkipSeconds: () =>
+        _disposed ? 10 : ref.read(appSettingsProvider).skipSeconds,
+  );
 
   @protected
   Future<String> resolveDatabasePath() => AppPaths.databasePath();
@@ -78,21 +83,22 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
       rust.getTracksByIds(dbPath: dbPath, ids: Int64List.fromList(ids));
 
   @protected
-  Future<void> persistSessionToStore({
-    required String dbPath,
-    required List<int> queueTrackIds,
-    required int currentIndex,
-    required int positionMs,
-  }) => rust.savePlaybackState(
-    dbPath: dbPath,
-    queueTrackIds: Int64List.fromList(queueTrackIds),
-    currentIndex: currentIndex,
-    positionMs: positionMs,
-  );
+  Future<PlaybackSession?> readSessionSnapshot() => _sessionStore!.read();
 
   @protected
-  Future<void> clearPersistedSessionFromStore(String dbPath) =>
-      rust.clearPlaybackState(dbPath: dbPath);
+  Future<void> writeSessionSnapshot(PlaybackSession session) =>
+      _sessionStore!.write(session);
+
+  @protected
+  Future<List<rust.Track>> loadWidgetLibraryTracks(String dbPath) =>
+      rust.searchTracks(dbPath: dbPath, query: '');
+
+  @protected
+  Future<List<rust_pl.Playlist>> loadWidgetPlaylists(String dbPath) =>
+      rust_pl.listPlaylists(dbPath: dbPath);
+
+  @protected
+  bool get supportsWidgetSync => Platform.isAndroid;
 
   @override
   Future<PlaybackStateData> build() async {
@@ -110,6 +116,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     });
 
     _dbPath = await resolveDatabasePath();
+    _sessionStore ??= PlaybackSessionStore(_dbPath!);
 
     if (_backend == null) {
       _backend = await createBackend(_dbPath!);
@@ -150,37 +157,75 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     _sessionRestored = true;
 
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final wasShuffled = prefs.getBool(_kSessionShuffleKey) ?? false;
-      final saved = await loadSavedSessionFromStore(_dbPath!);
-      if (_disposed ||
-          _backend == null ||
-          _backend!.currentState.isPlaying ||
-          _backend!.currentState.queue.isNotEmpty) {
-        return;
+      bool canRestore() =>
+          !_disposed &&
+          ref.mounted &&
+          _backend != null &&
+          !_backend!.currentState.isPlaying &&
+          _backend!.currentState.queue.isEmpty;
+
+      final snapshot = await readSessionSnapshot();
+      if (!canRestore()) return;
+      final legacy = snapshot == null
+          ? await loadSavedSessionFromStore(_dbPath!)
+          : null;
+      final ids =
+          snapshot?.queueTrackIds ??
+          legacy?.queueTrackIds.map((id) => id.toInt()).toList() ??
+          const <int>[];
+      if (!canRestore() || ids.isEmpty) return;
+
+      final wasShuffled =
+          snapshot?.shuffle ??
+          (await SharedPreferences.getInstance()).getBool(
+            _kSessionShuffleKey,
+          ) ??
+          false;
+      if (!canRestore()) return;
+      final tracks = await resolveSessionTracks(_dbPath!, ids);
+      if (!canRestore() || tracks.isEmpty) return;
+
+      final savedIndex = (snapshot?.currentIndex ?? legacy!.currentIndex).clamp(
+        0,
+        ids.length - 1,
+      );
+      final trackId = snapshot == null ? ids[savedIndex] : snapshot.trackId;
+      // Keep the original occurrence when a track occurs twice in the queue.
+      var resolvedIndex = 0;
+      for (var i = 0; i < savedIndex && resolvedIndex < tracks.length; i++) {
+        if (ids[i] == tracks[resolvedIndex].id.toInt()) resolvedIndex++;
       }
-      if (saved != null && saved.queueTrackIds.isNotEmpty) {
-        final rawIds = saved.queueTrackIds.map((id) => id.toInt()).toList();
-        final tracks = await resolveSessionTracks(_dbPath!, rawIds);
-        if (_disposed ||
-            _backend == null ||
-            _backend!.currentState.isPlaying ||
-            _backend!.currentState.queue.isNotEmpty) {
-          return;
-        }
-        if (tracks.isNotEmpty) {
-          final safeIndex = saved.currentIndex.clamp(0, tracks.length - 1);
-          final safePosMs = saved.positionMs.toInt().clamp(0, 86400000);
-          await _backend!.setQueue(
-            tracks,
-            initialIndex: safeIndex,
-            initialPosition: Duration(milliseconds: safePosMs),
-            playImmediately: false,
-            shuffle: wasShuffled,
-            preserveOrderWhenShuffled: wasShuffled,
-          );
-        }
+
+      final activeIndex =
+          resolvedIndex < tracks.length &&
+              tracks[resolvedIndex].id.toInt() == trackId
+          ? resolvedIndex
+          : tracks.indexWhere((track) => track.id.toInt() == trackId);
+      final index = activeIndex >= 0
+          ? activeIndex
+          : resolvedIndex.clamp(0, tracks.length - 1);
+      final positionMs = activeIndex >= 0
+          ? (snapshot?.positionMs ?? legacy!.positionMs.toInt()).clamp(
+              0,
+              86400000,
+            )
+          : 0;
+      if (snapshot != null) {
+        await _backend!.setRepeatMode(snapshot.repeatMode);
+        if (!canRestore()) return;
+        await ref
+            .read(appSettingsProvider.notifier)
+            .setRepeatMode(snapshot.repeatMode);
+        if (!canRestore()) return;
       }
+      await _backend!.setQueue(
+        tracks,
+        initialIndex: index,
+        initialPosition: Duration(milliseconds: positionMs),
+        playImmediately: false,
+        shuffle: wasShuffled,
+        preserveOrderWhenShuffled: wasShuffled,
+      );
     } catch (e, st) {
       appLog('PlaybackController', 'Failed to restore playback state: $e\n$st');
     }
@@ -201,11 +246,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     final latest = state.value ?? _backend?.currentState;
     if (latest == null) return;
     _lastSaveTime = DateTime.now();
-    if (latest.queue.isEmpty) {
-      unawaited(_clearSavedState());
-    } else {
-      unawaited(_saveState(latest));
-    }
+    unawaited(_saveState(latest));
   }
 
   Future<void> _applyInitialPersistedRepeatAndSettings() async {
@@ -245,13 +286,13 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   }
 
   Future<void> _consumePendingWidgetAction() async {
-    if (_disposed || !Platform.isAndroid) return;
+    if (_disposed || !supportsWidgetSync) return;
     try {
       final raw = await _nativeWidgetChannel.invokeMethod<Object?>(
         'getPendingWidgetAction',
       );
       if (!_disposed && raw != null) {
-        await _handleWidgetActionArguments(raw);
+        await handleWidgetActionArguments(raw);
       }
     } on MissingPluginException {
       // Ignored in tests or non-Android platforms.
@@ -296,7 +337,10 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
       });
     });
 
-    ref.listen(playlistsRefreshProvider, (_, _) {
+    ref.listen(libraryRefreshProvider.select((event) => event.playlists), (
+      _,
+      _,
+    ) {
       unawaited(
         _refreshWidgetPlaylists().then((_) {
           if (_disposed || !ref.mounted) return;
@@ -323,9 +367,10 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
 
   Future<void> _refreshWidgetPlaylists() async {
     if (_disposed || _dbPath == null) return;
+    final revision = ++_widgetPlaylistsRevision;
     try {
-      final list = await rust_pl.listPlaylists(dbPath: _dbPath!);
-      if (_disposed) return;
+      final list = await loadWidgetPlaylists(_dbPath!);
+      if (_disposed || revision != _widgetPlaylistsRevision) return;
       final covers = ref.read(playlistCoversProvider);
       final sorted = List<rust_pl.Playlist>.from(list)
         ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
@@ -373,7 +418,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
       );
     }
 
-    if (trackChanged || playingChanged || queueChanged) {
+    if (trackChanged || playingChanged || queueChanged || repeatChanged) {
       _scheduleSaveState(data, immediate: true);
     } else {
       _scheduleSaveState(data, immediate: false);
@@ -412,11 +457,12 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   void _initWidgetChannel() {
     _nativeWidgetChannel.setMethodCallHandler((call) async {
       if (_disposed || call.method != 'onWidgetAction') return;
-      await _handleWidgetActionArguments(call.arguments);
+      await handleWidgetActionArguments(call.arguments);
     });
   }
 
-  Future<void> _handleWidgetActionArguments(Object? rawArgs) async {
+  @visibleForTesting
+  Future<void> handleWidgetActionArguments(Object? rawArgs) async {
     if (_disposed) return;
     String? action;
     int? queueIndex;
@@ -473,13 +519,12 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   Future<void> _playAllLibraryShuffled() async {
     if (_disposed || _dbPath == null) return;
     try {
-      final rawTracks = await rust.searchTracks(dbPath: _dbPath!, query: '');
+      final rawTracks = await loadWidgetLibraryTracks(_dbPath!);
       if (_disposed) return;
       final filter = ref.read(libraryFilterProvider);
       final allowed = rawTracks.where(filter.isTrackAllowed).toList();
-      final target = allowed.isNotEmpty ? allowed : rawTracks;
-      if (target.isNotEmpty) {
-        await playShuffled(target);
+      if (allowed.isNotEmpty) {
+        await playShuffled(allowed);
       }
     } catch (e, st) {
       appLog('PlaybackController', '_playAllLibraryShuffled failed: $e\n$st');
@@ -502,7 +547,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   }
 
   void _updateWidgetDataIfNeeded(PlaybackStateData data, {bool force = false}) {
-    if (_disposed || !Platform.isAndroid) return;
+    if (_disposed || !supportsWidgetSync) return;
     final platformBrightness = PlatformDispatcher.instance.platformBrightness;
     final theme = ref
         .read(themeControllerProvider)
@@ -531,15 +576,9 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   void _scheduleSaveState(PlaybackStateData data, {required bool immediate}) {
     if (_disposed || _dbPath == null) return;
 
-    if (data.queue.isEmpty) {
-      _trailingSaveTimer?.cancel();
-      _lastSaveTime = DateTime.now();
-      unawaited(_clearSavedState());
-      return;
-    }
-
     final now = DateTime.now();
-    if (immediate ||
+    if (data.queue.isEmpty ||
+        immediate ||
         now.difference(_lastSaveTime) >= const Duration(seconds: 5)) {
       _trailingSaveTimer?.cancel();
       _lastSaveTime = now;
@@ -552,41 +591,27 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
       if (_disposed) return;
       _lastSaveTime = DateTime.now();
       final latest = state.value;
-      if (latest != null) {
-        if (latest.queue.isEmpty) {
-          unawaited(_clearSavedState());
-        } else {
-          unawaited(_saveState(latest));
-        }
-      }
+      if (latest != null) unawaited(_saveState(latest));
     });
   }
 
-  Future<void> _clearSavedState() async {
+  Future<void> _saveState(PlaybackStateData data) async {
     if (_disposed || _dbPath == null) return;
     try {
-      await clearPersistedSessionFromStore(_dbPath!);
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_kSessionShuffleKey);
-    } catch (e) {
-      appLog('PlaybackController', '_clearSavedState failed: $e');
-    }
-  }
-
-  Future<void> _saveState(PlaybackStateData data) async {
-    if (_disposed || _dbPath == null || data.queue.isEmpty) return;
-    try {
-      final ids = data.queue.map((t) => t.id.toInt()).toList(growable: false);
-      await persistSessionToStore(
-        dbPath: _dbPath!,
-        queueTrackIds: ids,
-        currentIndex: data.currentIndex.clamp(0, ids.length - 1),
-        positionMs: data.position.inMilliseconds,
+      await writeSessionSnapshot(
+        PlaybackSession(
+          queueTrackIds: data.queue
+              .map((track) => track.id.toInt())
+              .toList(growable: false),
+          trackId: data.currentTrack?.id.toInt(),
+          currentIndex: data.currentIndex,
+          positionMs: data.position.inMilliseconds,
+          shuffle: data.isShuffleEnabled,
+          repeatMode: data.repeatMode,
+        ),
       );
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_kSessionShuffleKey, data.isShuffleEnabled);
-    } catch (e) {
-      appLog('PlaybackController', '_saveState failed: $e');
+    } catch (e, st) {
+      appLog('PlaybackController', '_saveState failed: $e', e, st);
     }
   }
 

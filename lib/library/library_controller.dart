@@ -9,6 +9,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lirvelo/core/app_logger.dart';
 import 'package:lirvelo/core/app_paths.dart';
+import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/library/library_refresh.dart';
 import 'package:lirvelo/src/rust/api/library.dart' as rust;
 
 const _nativeLibraryChannel = MethodChannel('com.lirvelo.app/library');
@@ -159,11 +161,14 @@ class LibraryController extends AsyncNotifier<LibraryState> {
   }
 
   @protected
-  Future<List<Object?>> invokeQueryAudio() async {
-    return await _nativeLibraryChannel.invokeListMethod<Object?>(
+  Future<Map<Object?, Object?>> invokeQueryAudio() async {
+    return await _nativeLibraryChannel.invokeMapMethod<Object?, Object?>(
           'queryAudio',
+          const bool.fromEnvironment('LIRVELO_SCAN_TIMING')
+              ? const {'scanTiming': true}
+              : null,
         ) ??
-        const [];
+        const {};
   }
 
   @protected
@@ -171,8 +176,14 @@ class LibraryController extends AsyncNotifier<LibraryState> {
     required String dbPath,
     required String cacheDir,
     required List<rust.MediaPath> paths,
+    required List<rust.ScanVolume> volumes,
   }) {
-    return rust.scanPaths(dbPath: dbPath, cacheDir: cacheDir, paths: paths);
+    return rust.scanPaths(
+      dbPath: dbPath,
+      cacheDir: cacheDir,
+      paths: paths,
+      volumes: volumes,
+    );
   }
 
   @protected
@@ -205,6 +216,14 @@ class LibraryController extends AsyncNotifier<LibraryState> {
 
   @override
   Future<LibraryState> build() async {
+    ref.listen(libraryRefreshProvider.select((event) => event.backup), (_, _) {
+      final loaded = state.value;
+      if (loaded?.permission == 'granted') {
+        unawaited(reloadSort());
+      } else if (loaded == null && state.isLoading) {
+        ref.invalidateSelf();
+      }
+    });
     try {
       await ensureDatabase();
     } catch (e, st) {
@@ -365,34 +384,56 @@ class LibraryController extends AsyncNotifier<LibraryState> {
         ),
       );
       await ensureDatabase();
-      final rows = await invokeQueryAudio();
+      const reportTiming = bool.fromEnvironment('LIRVELO_SCAN_TIMING');
+      final channelTimer = reportTiming ? (Stopwatch()..start()) : null;
+      final snapshot = await invokeQueryAudio();
+      if (channelTimer != null) {
+        final nativeUs = snapshot['nativeQueryUs'];
+        final roundTripUs = channelTimer.elapsedMicroseconds;
+        debugPrint(
+          'scan_timing channel_round_trip_us=$roundTripUs '
+          'native_query_us=$nativeUs '
+          'channel_and_dispatch_estimate_us=${nativeUs is int ? roundTripUs - nativeUs : 'unavailable'}',
+        );
+      }
+      final rows = snapshot['files'];
+      final volumeRows = snapshot['volumes'];
+      var validSnapshot = rows is List && volumeRows is List;
       final paths = <rust.MediaPath>[];
-      for (final row in rows) {
-        if (row is! Map) continue;
-        final item = Map<Object?, Object?>.from(row);
-        final path = item['path'];
-        final modified = item['fileModified'];
-        if (path is String && path.trim().isNotEmpty && modified is num) {
-          paths.add(rust.MediaPath(path: path, fileModified: modified.toInt()));
+      if (rows is List) {
+        for (final row in rows) {
+          if (row
+              case {
+                'path': final String path,
+                'fileModified': final int modified,
+              }
+              when path.trim().isNotEmpty) {
+            paths.add(rust.MediaPath(path: path, fileModified: modified));
+          } else {
+            validSnapshot = false;
+          }
         }
       }
-
-      if (paths.isEmpty) {
-        stopwatch.stop();
-        final reloaded = await loadFromDatabase(
-          (state.value ?? baseline).copyWith(
-            scanning: false,
-            scanDurationMs: stopwatch.elapsedMilliseconds,
-          ),
-        );
-        state = AsyncData(
-          reloaded.copyWith(
-            error: reloaded.tracks.isEmpty
-                ? 'No audio files found on device storage.'
-                : null,
-          ),
-        );
-        return;
+      final volumes = <rust.ScanVolume>[];
+      final permissionGranted = snapshot['permissionGranted'] == true;
+      if (volumeRows is List) {
+        for (final row in volumeRows) {
+          if (row
+              case {
+                'scope': final String scope,
+                'completed': final bool completed,
+              }
+              when scope.isNotEmpty) {
+            volumes.add(
+              rust.ScanVolume(
+                scope: scope,
+                completed: completed && permissionGranted,
+              ),
+            );
+          } else {
+            validSnapshot = false;
+          }
+        }
       }
 
       // Immediately reflect discovered total count so UI never sits at "0 / 0".
@@ -409,6 +450,7 @@ class LibraryController extends AsyncNotifier<LibraryState> {
         dbPath: _dbPath ?? '',
         cacheDir: _cacheDir ?? '',
         paths: paths,
+        volumes: validSnapshot ? volumes : const [],
       )) {
         final decoded = jsonDecode(raw);
         if (decoded is! Map<String, dynamic>) continue;
@@ -448,11 +490,29 @@ class LibraryController extends AsyncNotifier<LibraryState> {
       stopwatch.stop();
       final latest = state.value ?? baseline;
       final durationMs = stopwatch.elapsedMilliseconds;
-      state = AsyncData(
-        await loadFromDatabase(
-          latest.copyWith(scanning: false, scanDurationMs: durationMs),
+      final refreshTimer = reportTiming ? (Stopwatch()..start()) : null;
+      final reloaded = await loadFromDatabase(
+        latest.copyWith(
+          scanning: false,
+          scanDurationMs: durationMs,
+          permission: snapshot['permissionGranted'] == false ? 'denied' : null,
         ),
       );
+      state = AsyncData(
+        reloaded.copyWith(
+          error:
+              snapshot['permissionGranted'] != false &&
+                  paths.isEmpty &&
+                  reloaded.tracks.isEmpty
+              ? ref.read(stringsProvider).noMusicFound
+              : null,
+        ),
+      );
+      if (refreshTimer != null) {
+        debugPrint(
+          'scan_timing flutter_refresh_us=${refreshTimer.elapsedMicroseconds}',
+        );
+      }
       appLog(
         'LibraryController',
         'scan complete: ${latest.indexed} indexed, ${latest.skipped} skipped, '

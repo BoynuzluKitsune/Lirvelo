@@ -114,6 +114,21 @@ class LyricsController extends Notifier<LyricsState> {
   @protected
   Stream<String> bulkDownloadFromBackend(String dbPath) =>
       rust_lyrics.bulkDownloadLyrics(dbPath: dbPath);
+
+  @protected
+  Future<void> persistCustomLyrics({
+    required String dbPath,
+    required int trackId,
+    String? syncedLrc,
+    String? plainLyrics,
+    required String source,
+  }) => rust_lyrics.saveCustomLyrics(
+    dbPath: dbPath,
+    trackId: trackId,
+    syncedLrc: syncedLrc,
+    plainLyrics: plainLyrics,
+    source: source,
+  );
   Timer? _networkDebounceTimer;
   int _loadRequestId = 0;
   bool _disposed = false;
@@ -452,19 +467,25 @@ class LyricsController extends Notifier<LyricsState> {
     String? plainLyrics,
     required String source,
   }) async {
-    _cancelPendingNetworkDebounce();
-
     await _ensureDb();
-    if (_dbPath == null) return;
-    await rust_lyrics.saveCustomLyrics(
+    if (_disposed || _dbPath == null) return;
+    await persistCustomLyrics(
       dbPath: _dbPath!,
       trackId: trackId,
       syncedLrc: syncedLrc,
       plainLyrics: plainLyrics,
       source: source,
     );
-    await loadLyrics(trackId, allowNetwork: false, forceRefresh: false);
-    unawaited(refreshCoverage());
+    if (_disposed || !ref.mounted) return;
+    final activeId = ref
+        .read(playbackControllerProvider)
+        .value
+        ?.currentTrack
+        ?.id;
+    if (activeId?.toInt() == trackId) {
+      await loadLyrics(trackId, allowNetwork: false);
+    }
+    if (!_disposed) unawaited(refreshCoverage());
   }
 
   Future<rust_lyrics.LyricsCoverageStats?> getCoverageStats() async {

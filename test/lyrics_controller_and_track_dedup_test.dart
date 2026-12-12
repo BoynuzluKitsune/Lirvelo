@@ -37,11 +37,14 @@ class _TestableLyricsController extends LyricsController {
     this.localByTrack = const {},
     this.networkByTrack = const {},
     this.initialState,
+    this.saveCompleter,
   });
 
   final Map<int, rust_lyrics.LyricsResult?> localByTrack;
   final Map<int, rust_lyrics.LyricsResult?> networkByTrack;
   final LyricsState? initialState;
+  final Completer<void>? saveCompleter;
+  final savedTrackIds = <int>[];
 
   final List<_FetchCall> calls = [];
   final List<int> markedInstrumentalIds = [];
@@ -52,6 +55,18 @@ class _TestableLyricsController extends LyricsController {
 
   @override
   Future<rust_lyrics.LyricsCoverageStats?> getCoverageStats() async => null;
+
+  @override
+  Future<void> persistCustomLyrics({
+    required String dbPath,
+    required int trackId,
+    String? syncedLrc,
+    String? plainLyrics,
+    required String source,
+  }) async {
+    savedTrackIds.add(trackId);
+    await saveCompleter?.future;
+  }
 
   @override
   Future<rust_lyrics.LyricsResult?> fetchLyricsFromBackend({
@@ -125,6 +140,9 @@ class _StubPlaybackController extends PlaybackController {
 
   @override
   Future<PlaybackStateData> build() async => _initial;
+
+  void selectTrack(rust.Track track) =>
+      state = AsyncData(PlaybackStateData(currentTrack: track));
 }
 
 rust.Track _track({
@@ -155,6 +173,59 @@ rust.Track _track({
 );
 
 void main() {
+  test(
+    'finishing a custom lyrics save does not reload the previous track',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final first = _track(id: 1, path: '/song1.flac', title: 'One');
+      final second = _track(id: 2, path: '/song2.flac', title: 'Two');
+      final playback = _StubPlaybackController(
+        PlaybackStateData(currentTrack: first),
+      );
+      final save = Completer<void>();
+      final lyrics = _TestableLyricsController(
+        saveCompleter: save,
+        localByTrack: const {
+          2: rust_lyrics.LyricsResult(
+            trackId: 2,
+            lines: [],
+            plainText: 'Lyrics for Two',
+            isSynced: false,
+            isInstrumental: false,
+            source: 'manual',
+          ),
+        },
+      );
+      final container = ProviderContainer(
+        overrides: [
+          playbackControllerProvider.overrideWith(() => playback),
+          lyricsControllerProvider.overrideWith(() => lyrics),
+        ],
+      );
+      addTearDown(container.dispose);
+      await container.read(playbackControllerProvider.future);
+      container.read(lyricsControllerProvider);
+      await Future<void>.delayed(Duration.zero);
+
+      final pending = lyrics.applyCustomLyrics(
+        trackId: 1,
+        plainLyrics: 'Edited',
+        source: 'manual',
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(lyrics.savedTrackIds, [1]);
+      playback.selectTrack(second);
+      await Future<void>.delayed(Duration.zero);
+      final fetches = lyrics.calls.length;
+      save.complete();
+      await pending;
+      expect(lyrics.calls.length, fetches);
+      final current = container.read(lyricsControllerProvider);
+      expect(current.trackId, 2);
+      expect(current.lyrics?.plainText, 'Lyrics for Two');
+    },
+  );
+
   test(
     'bulk consent, duplicate start, and cancel/restart generations',
     () async {

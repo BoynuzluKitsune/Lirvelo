@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lirvelo/library/library_controller.dart';
 import 'package:lirvelo/src/rust/api/library.dart' as rust;
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeLibraryController extends LibraryController {
   _FakeLibraryController({
@@ -15,8 +16,9 @@ class _FakeLibraryController extends LibraryController {
   });
 
   String permissionToReturn;
-  Future<List<Object?>> Function()? queryAudioHandler;
-  Stream<String> Function(List<rust.MediaPath> paths)? scanPathsHandler;
+  Future<Map<Object?, Object?>> Function()? queryAudioHandler;
+  Stream<String> Function(List<rust.MediaPath>, List<rust.ScanVolume>)?
+  scanPathsHandler;
 
   @override
   Future<void> ensureDatabase() async {}
@@ -28,9 +30,9 @@ class _FakeLibraryController extends LibraryController {
   Future<String> invokeRequestAudioPermission() async => permissionToReturn;
 
   @override
-  Future<List<Object?>> invokeQueryAudio() async {
+  Future<Map<Object?, Object?>> invokeQueryAudio() async {
     if (queryAudioHandler != null) return queryAudioHandler!();
-    return const [];
+    return const {};
   }
 
   @override
@@ -38,8 +40,9 @@ class _FakeLibraryController extends LibraryController {
     required String dbPath,
     required String cacheDir,
     required List<rust.MediaPath> paths,
+    required List<rust.ScanVolume> volumes,
   }) {
-    if (scanPathsHandler != null) return scanPathsHandler!(paths);
+    if (scanPathsHandler != null) return scanPathsHandler!(paths, volumes);
     return const Stream.empty();
   }
 
@@ -48,6 +51,9 @@ class _FakeLibraryController extends LibraryController {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
   group('LibraryController scan error visibility & lock reset', () {
     test('resets _scanInFlight and exposes error on PlatformException(permission_denied)', () async {
       final fake = _FakeLibraryController(
@@ -80,10 +86,13 @@ void main() {
       () async {
         final fake = _FakeLibraryController(
           permissionToReturn: 'granted',
-          queryAudioHandler: () async => [
-            {'path': '/storage/emulated/0/Music/a.flac', 'fileModified': 100},
-          ],
-          scanPathsHandler: (_) =>
+          queryAudioHandler: () async => {
+            'files': [
+              {'path': '/storage/emulated/0/Music/a.flac', 'fileModified': 100},
+            ],
+            'volumes': [],
+          },
+          scanPathsHandler: (_, _) =>
               Stream.error(StateError('SQLite disk I/O error')),
         );
         final container = ProviderContainer(
@@ -106,7 +115,7 @@ void main() {
       () async {
         final fake = _FakeLibraryController(
           permissionToReturn: 'granted',
-          queryAudioHandler: () async => const [],
+          queryAudioHandler: () async => const {'files': [], 'volumes': []},
         );
         final container = ProviderContainer(
           overrides: [libraryProvider.overrideWith(() => fake)],
@@ -127,14 +136,27 @@ void main() {
       final progressStream = StreamController<String>();
       final fake = _FakeLibraryController(
         permissionToReturn: 'granted',
-        queryAudioHandler: () async => List.generate(
-          420,
-          (i) => {
-            'path': '/storage/emulated/0/Music/track_$i.flac',
-            'fileModified': 1000 + i,
-          },
-        ),
-        scanPathsHandler: (_) => progressStream.stream,
+        queryAudioHandler: () async => {
+          'files': List.generate(
+            420,
+            (i) => {
+              'path': '/storage/emulated/0/Music/track_$i.flac',
+              'fileModified': 1000 + i,
+            },
+          ),
+          'volumes': [
+            {'scope': '/storage/emulated/0', 'completed': true},
+            {'scope': '/storage/ABCD-1234', 'completed': false},
+          ],
+          'permissionGranted': true,
+        },
+        scanPathsHandler: (_, volumes) {
+          expect(volumes.map((v) => (v.scope, v.completed)), [
+            ('/storage/emulated/0', true),
+            ('/storage/ABCD-1234', false),
+          ]);
+          return progressStream.stream;
+        },
       );
 
       final container = ProviderContainer(

@@ -11,6 +11,7 @@ import 'package:lirvelo/core/app_logger.dart';
 import 'package:lirvelo/l10n/app_strings.dart';
 import 'package:lirvelo/playback/playback_backend.dart';
 import 'package:lirvelo/playback/playback_controller.dart';
+import 'package:lirvelo/playback/playback_session.dart';
 import 'package:lirvelo/playback/queue_manager.dart';
 import 'package:lirvelo/playback/lirvelo_audio_handler.dart';
 import 'package:lirvelo/settings/app_settings_controller.dart';
@@ -175,18 +176,15 @@ class _TestPlaybackCtrl extends PlaybackController {
   ) async => const [];
 
   @override
-  Future<void> persistSessionToStore({
-    required String dbPath,
-    required List<int> queueTrackIds,
-    required int currentIndex,
-    required int positionMs,
-  }) async {
-    saveCalls++;
-  }
+  Future<PlaybackSession?> readSessionSnapshot() async => null;
 
   @override
-  Future<void> clearPersistedSessionFromStore(String dbPath) async {
-    clearCalls++;
+  Future<void> writeSessionSnapshot(PlaybackSession session) async {
+    if (session.queueTrackIds.isEmpty) {
+      clearCalls++;
+    } else {
+      saveCalls++;
+    }
   }
 }
 

@@ -25,7 +25,6 @@ void main() {
       await ctrl1.setInterruptionBehavior(AudioInterruptionBehavior.pause);
       await ctrl1.setSkipSeconds(30);
       await ctrl1.setPlaybackSpeed(1.5);
-      await ctrl1.setGaplessPlayback(false);
       await ctrl1.setLibrarySort(
         LibrarySortTab.tracks,
         LibrarySortMode.duration,
@@ -61,7 +60,7 @@ void main() {
       expect(loaded.interruptionBehavior, AudioInterruptionBehavior.pause);
       expect(loaded.skipSeconds, 30);
       expect(loaded.playbackSpeed, 1.5);
-      expect(loaded.gaplessPlayback, isFalse);
+      expect(loaded.toJson(), isNot(contains('gaplessPlayback')));
       expect(loaded.librarySort, (
         tracks: LibrarySortMode.duration,
         albums: LibrarySortMode.year,
@@ -89,7 +88,6 @@ void main() {
       // Reset to recommended defaults restores smart values.
       await c2.read(appSettingsProvider.notifier).resetToDefaults();
       final reset = c2.read(appSettingsProvider);
-      expect(reset.gaplessPlayback, isTrue);
       expect(reset.librarySort, defaultLibrarySort);
       expect(reset.autoFetchLyrics, isFalse);
       expect(reset.japaneseTransliteration, isTrue);

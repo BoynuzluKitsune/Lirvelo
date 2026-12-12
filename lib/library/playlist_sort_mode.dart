@@ -62,13 +62,20 @@ String _normSortKey(String? input) {
 List<rust.Track> sortPlaylistTracks(
   List<rust.Track> customOrdered,
   PlaylistSortMode mode,
+) => sortPlaylistItems(customOrdered, mode, (track) => track);
+
+List<T> sortPlaylistItems<T>(
+  List<T> customOrdered,
+  PlaylistSortMode mode,
+  rust.Track Function(T) trackOf,
 ) {
   if (customOrdered.length <= 1 || mode == PlaylistSortMode.custom) {
-    return List<rust.Track>.from(customOrdered);
+    return List<T>.from(customOrdered);
   }
 
   final indexed = <(int, rust.Track)>[
-    for (int i = 0; i < customOrdered.length; i++) (i, customOrdered[i]),
+    for (int i = 0; i < customOrdered.length; i++)
+      (i, trackOf(customOrdered[i])),
   ];
 
   int compareTitle((int, rust.Track) a, (int, rust.Track) b) {
@@ -108,5 +115,5 @@ List<rust.Track> sortPlaylistTracks(
     }
   });
 
-  return indexed.map((e) => e.$2).toList(growable: false);
+  return indexed.map((e) => customOrdered[e.$1]).toList(growable: false);
 }

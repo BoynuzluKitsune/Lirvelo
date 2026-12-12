@@ -30,7 +30,6 @@ class AppSettings {
     this.interruptionBehavior = AudioInterruptionBehavior.duck,
     this.skipSeconds = 10,
     this.playbackSpeed = 1.0,
-    this.gaplessPlayback = true,
     this.librarySort = defaultLibrarySort,
     this.autoContinue = true,
     this.repeatMode = RepeatMode.off,
@@ -54,7 +53,6 @@ class AppSettings {
   final AudioInterruptionBehavior interruptionBehavior;
   final int skipSeconds;
   final double playbackSpeed;
-  final bool gaplessPlayback;
   final LibrarySortPreferences librarySort;
   final bool autoContinue;
   final RepeatMode repeatMode;
@@ -114,7 +112,6 @@ class AppSettings {
     AudioInterruptionBehavior? interruptionBehavior,
     int? skipSeconds,
     double? playbackSpeed,
-    bool? gaplessPlayback,
     LibrarySortPreferences? librarySort,
     bool? autoContinue,
     RepeatMode? repeatMode,
@@ -138,7 +135,6 @@ class AppSettings {
       interruptionBehavior: interruptionBehavior ?? this.interruptionBehavior,
       skipSeconds: skipSeconds ?? this.skipSeconds,
       playbackSpeed: playbackSpeed ?? this.playbackSpeed,
-      gaplessPlayback: gaplessPlayback ?? this.gaplessPlayback,
       librarySort: librarySort ?? this.librarySort,
       autoContinue: autoContinue ?? this.autoContinue,
       repeatMode: repeatMode ?? this.repeatMode,
@@ -167,7 +163,6 @@ class AppSettings {
     'interruptionBehavior': interruptionBehavior.index,
     'skipSeconds': skipSeconds,
     'playbackSpeed': playbackSpeed,
-    'gaplessPlayback': gaplessPlayback,
     for (final tab in LibrarySortTab.values)
       tab.preferenceKey: librarySort.forTab(tab).name,
     'autoContinue': autoContinue,
@@ -198,7 +193,6 @@ class AppSettingsController extends Notifier<AppSettings> {
   static const _kInterruptionBehavior = 'settings_interruption_behavior';
   static const _kSkipSeconds = 'settings_skip_seconds';
   static const _kPlaybackSpeed = 'settings_playback_speed';
-  static const _kGaplessPlayback = 'settings_gapless_playback';
   static const _kAutoContinue = 'settings_auto_continue';
   static const _kRepeatMode = 'settings_repeat_mode';
   static const _kAutoScanOnStartup = 'settings_auto_scan_startup';
@@ -255,7 +249,6 @@ class AppSettingsController extends Notifier<AppSettings> {
               .clamp(0, AudioInterruptionBehavior.values.length - 1)],
       skipSeconds: (prefs.getInt(_kSkipSeconds) ?? 10).clamp(5, 30),
       playbackSpeed: (prefs.getDouble(_kPlaybackSpeed) ?? 1.0).clamp(0.75, 2.0),
-      gaplessPlayback: prefs.getBool(_kGaplessPlayback) ?? true,
       librarySort: readLibrarySort(prefs),
       autoContinue: prefs.getBool(_kAutoContinue) ?? true,
       repeatMode:
@@ -367,12 +360,6 @@ class AppSettingsController extends Notifier<AppSettings> {
     if (await prefs.setString(tab.preferenceKey, mode.name) && !_disposed) {
       state = state.copyWith(librarySort: readLibrarySort(prefs));
     }
-  }
-
-  Future<void> setGaplessPlayback(bool value) async {
-    state = state.copyWith(gaplessPlayback: value);
-    final prefs = await _ensurePrefs();
-    await prefs.setBool(_kGaplessPlayback, value);
   }
 
   Future<void> setAutoContinue(bool value) async {
@@ -490,9 +477,6 @@ class AppSettingsController extends Notifier<AppSettings> {
         await setLibrarySort(tab, tab.decode(map[tab.preferenceKey]));
       }
     }
-    if (map['gaplessPlayback'] is bool) {
-      await setGaplessPlayback(map['gaplessPlayback'] as bool);
-    }
     if (map['autoContinue'] is bool) {
       await setAutoContinue(map['autoContinue'] as bool);
     }
@@ -567,7 +551,6 @@ class AppSettingsController extends Notifier<AppSettings> {
       prefs.remove(_kInterruptionBehavior),
       prefs.remove(_kSkipSeconds),
       prefs.remove(_kPlaybackSpeed),
-      prefs.remove(_kGaplessPlayback),
       prefs.remove(_kAutoContinue),
       prefs.remove(_kRepeatMode),
       prefs.remove(_kAutoScanOnStartup),

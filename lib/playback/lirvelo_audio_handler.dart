@@ -46,7 +46,7 @@ Future<List<rust.Track>> filterExistingAutoContinueTracks(
 }
 
 class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
-  LirveloAudioHandler() {
+  LirveloAudioHandler({this._readSkipSeconds}) {
     if (Platform.isAndroid) {
       final eq = AndroidEqualizer();
       final loudness = AndroidLoudnessEnhancer();
@@ -71,7 +71,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   @visibleForTesting
-  LirveloAudioHandler.withPlayer(AudioPlayer player) {
+  LirveloAudioHandler.withPlayer(AudioPlayer player, {this._readSkipSeconds}) {
     _equalizer = null;
     _loudnessEnhancer = null;
     _player = player;
@@ -1329,14 +1329,19 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     }
   }
 
+  final int Function()? _readSkipSeconds;
+
+  Duration get _skipDuration =>
+      Duration(seconds: _readSkipSeconds?.call() ?? 10);
+
   @override
   Future<void> fastForward() async {
-    await seek(_player.position + const Duration(seconds: 10));
+    await seek(_player.position + _skipDuration);
   }
 
   @override
   Future<void> rewind() async {
-    await seek(_player.position - const Duration(seconds: 10));
+    await seek(_player.position - _skipDuration);
   }
 
   Future<void> playNextTrack(rust.Track track) async {
