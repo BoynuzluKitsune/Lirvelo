@@ -77,12 +77,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-
       - name: Setup Android SDK & NDK
         run: |
           SDKMGR="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager | head -n 1)"
@@ -112,7 +106,13 @@ jobs:
       - name: Install Dart dependencies
         run: flutter pub get
 
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
 
+      - name: Build Android ARM64 release APK
         env:
           CARGO_HTTP_MULTIPLEXING: "false"
         run: flutter build apk --release --target-platform android-arm64
@@ -120,7 +120,10 @@ jobs:
       # The Flutter build provisions the ignored Gradle wrapper and local.properties.
       - name: Run Android unit tests
         working-directory: android
-        run: ./gradlew :app:testDebugUnitTest
+        run: |
+          java -version
+          ./gradlew --stop
+          ./gradlew :app:testDebugUnitTest
 
       - name: Verify 16 KB native library alignment
         run: |
