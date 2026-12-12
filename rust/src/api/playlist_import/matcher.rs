@@ -2,7 +2,7 @@ use super::parsers::ImportedTrackEntry;
 use crate::text_norm::normalize_match_key;
 use rapidfuzz::distance::{damerau_levenshtein, jaro_winkler};
 use rapidfuzz::fuzz;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 
 #[derive(Debug, Clone)]
@@ -78,13 +78,16 @@ const EDITION_NOISE: &[&str] = &[
 ];
 
 fn strip_edition_noise(normalized: &str) -> String {
-    let mut out = Vec::new();
+    let mut out = String::new();
     for tok in normalized.split_whitespace() {
         if !EDITION_NOISE.contains(&tok) {
-            out.push(tok);
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(tok);
         }
     }
-    out.join(" ")
+    out
 }
 
 fn file_basename_key(path: &str) -> Option<String> {
@@ -95,19 +98,24 @@ fn file_basename_key(path: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-fn trigrams(s: &str) -> Vec<String> {
-    let chars: Vec<char> = s.chars().collect();
-    if chars.len() < 3 {
-        return if s.is_empty() {
-            Vec::new()
-        } else {
-            vec![s.to_string()]
-        };
+fn trigrams(s: &str) -> impl Iterator<Item = &str> {
+    let offsets = || s.char_indices().map(|(offset, _)| offset);
+    let short = (s.chars().take(3).count() < 3 && !s.is_empty()).then_some(s);
+    short.into_iter().chain(
+        offsets()
+            .zip(offsets().chain(std::iter::once(s.len())).skip(3))
+            .map(|(start, end)| &s[start..end]),
+    )
+}
+
+fn add_posting(index: &mut HashMap<String, Vec<usize>>, key: &str, row: usize) {
+    if let Some(postings) = index.get_mut(key) {
+        if postings.last() != Some(&row) {
+            postings.push(row);
+        }
+    } else {
+        index.insert(key.to_owned(), vec![row]);
     }
-    chars
-        .windows(3)
-        .map(|w| w.iter().collect::<String>())
-        .collect()
 }
 
 struct IndexedLocalTrack {
@@ -123,6 +131,7 @@ pub(crate) fn match_entries_against_library(
     entries: &[ImportedTrackEntry],
     local_tracks: Vec<LocalTrackRow>,
 ) -> Vec<TrackMatchResult> {
+    let timing = (option_env!("LIRVELO_MATCH_TIMING") == Some("1")).then(std::time::Instant::now);
     let mut indexed = Vec::with_capacity(local_tracks.len());
     let mut exact_index: HashMap<String, Vec<usize>> = HashMap::new();
     let mut basename_index: HashMap<String, Vec<usize>> = HashMap::new();
@@ -142,16 +151,15 @@ pub(crate) fn match_entries_against_library(
             basename_index.entry(base).or_default().push(idx);
         }
 
-        let combined = format!("{clean_artist} {clean_title}");
-        let mut seen_keys = HashSet::new();
-        for tok in combined.split_whitespace() {
-            if tok.len() >= 2 && seen_keys.insert(tok.to_string()) {
-                block_index.entry(tok.to_string()).or_default().push(idx);
+        for tok in clean_artist
+            .split_whitespace()
+            .chain(clean_title.split_whitespace())
+        {
+            if tok.len() >= 2 {
+                add_posting(&mut block_index, tok, idx);
             }
             for tri in trigrams(tok) {
-                if seen_keys.insert(tri.clone()) {
-                    block_index.entry(tri).or_default().push(idx);
-                }
+                add_posting(&mut block_index, tri, idx);
             }
         }
 
@@ -165,7 +173,8 @@ pub(crate) fn match_entries_against_library(
         });
     }
 
-    entries
+    let matching = timing.map(|started| (started.elapsed(), std::time::Instant::now()));
+    let results = entries
         .iter()
         .enumerate()
         .map(|(entry_index, entry)| {
@@ -178,7 +187,15 @@ pub(crate) fn match_entries_against_library(
                 &block_index,
             )
         })
-        .collect()
+        .collect();
+    if let Some((index_elapsed, match_start)) = matching {
+        eprintln!(
+            "match_timing index_us={} matching_us={}",
+            index_elapsed.as_micros(),
+            match_start.elapsed().as_micros(),
+        );
+    }
+    results
 }
 
 fn match_single_entry(
@@ -220,16 +237,18 @@ fn match_single_entry(
     }
 
     // Stage 2: Token / 3-gram blocking (max 25 candidates, ±8000 ms duration filter)
-    let query_combined = format!("{clean_artist} {clean_title}");
     let mut hit_counts: HashMap<usize, usize> = HashMap::new();
-    for tok in query_combined.split_whitespace() {
+    for tok in clean_artist
+        .split_whitespace()
+        .chain(clean_title.split_whitespace())
+    {
         if let Some(list) = block_index.get(tok) {
             for &idx in list {
                 *hit_counts.entry(idx).or_insert(0) += 2;
             }
         }
         for tri in trigrams(tok) {
-            if let Some(list) = block_index.get(&tri) {
+            if let Some(list) = block_index.get(tri) {
                 for &idx in list {
                     *hit_counts.entry(idx).or_insert(0) += 1;
                 }

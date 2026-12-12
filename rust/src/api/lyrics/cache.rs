@@ -414,7 +414,7 @@ pub(crate) fn get_lyrics_coverage(db_path: String) -> Result<LyricsCoverageStats
     let conn = get_connection(&db_path)?;
     let total_tracks: u32 = conn
         .query_row(
-            "SELECT COUNT(*) FROM tracks WHERE unreadable = 0",
+            "SELECT COUNT(*) FROM tracks WHERE unreadable = 0 AND unavailable = 0",
             [],
             |r| r.get(0),
         )
@@ -422,7 +422,8 @@ pub(crate) fn get_lyrics_coverage(db_path: String) -> Result<LyricsCoverageStats
 
     let synced_count: u32 = conn
         .query_row(
-            "SELECT COUNT(*) FROM lyrics WHERE status = 'found' AND synced_lrc IS NOT NULL",
+            "SELECT COUNT(*) FROM lyrics l JOIN tracks t ON t.id = l.track_id
+             WHERE t.unreadable = 0 AND t.unavailable = 0 AND l.status = 'found' AND l.synced_lrc IS NOT NULL",
             [],
             |r| r.get(0),
         )
@@ -430,7 +431,9 @@ pub(crate) fn get_lyrics_coverage(db_path: String) -> Result<LyricsCoverageStats
 
     let plain_count: u32 = conn
         .query_row(
-            "SELECT COUNT(*) FROM lyrics WHERE status = 'found' AND synced_lrc IS NULL AND plain IS NOT NULL",
+            "SELECT COUNT(*) FROM lyrics l JOIN tracks t ON t.id = l.track_id
+             WHERE t.unreadable = 0 AND t.unavailable = 0 AND l.status = 'found'
+               AND l.synced_lrc IS NULL AND l.plain IS NOT NULL",
             [],
             |r| r.get(0),
         )
@@ -438,7 +441,8 @@ pub(crate) fn get_lyrics_coverage(db_path: String) -> Result<LyricsCoverageStats
 
     let instrumental_count: u32 = conn
         .query_row(
-            "SELECT COUNT(*) FROM lyrics WHERE status = 'instrumental'",
+            "SELECT COUNT(*) FROM lyrics l JOIN tracks t ON t.id = l.track_id
+             WHERE t.unreadable = 0 AND t.unavailable = 0 AND l.status = 'instrumental'",
             [],
             |r| r.get(0),
         )
@@ -446,7 +450,8 @@ pub(crate) fn get_lyrics_coverage(db_path: String) -> Result<LyricsCoverageStats
 
     let not_found_count: u32 = conn
         .query_row(
-            "SELECT COUNT(*) FROM lyrics WHERE status = 'not_found'",
+            "SELECT COUNT(*) FROM lyrics l JOIN tracks t ON t.id = l.track_id
+             WHERE t.unreadable = 0 AND t.unavailable = 0 AND l.status = 'not_found'",
             [],
             |r| r.get(0),
         )

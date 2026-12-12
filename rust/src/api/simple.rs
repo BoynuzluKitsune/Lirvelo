@@ -44,12 +44,13 @@ mod tests {
 pub fn init_app() {
     #[cfg(target_os = "android")]
     {
-        let level_spec = if cfg!(debug_assertions) {
+        let scan_timing = option_env!("LIRVELO_SCAN_TIMING") == Some("1");
+        let level_spec = if cfg!(debug_assertions) || scan_timing {
             "error,rust_lib_lirvelo=info"
         } else {
             "error"
         };
-        let max_level = if cfg!(debug_assertions) {
+        let max_level = if cfg!(debug_assertions) || scan_timing {
             log::LevelFilter::Info
         } else {
             log::LevelFilter::Error

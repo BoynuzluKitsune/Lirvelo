@@ -5,6 +5,7 @@
 
 import 'api/backup.dart';
 import 'api/library.dart';
+import 'api/library_health.dart';
 import 'api/lyrics.dart';
 import 'api/metadata.dart';
 import 'api/playlist_import.dart';
@@ -89,13 +90,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Playlist> dco_decode_list_playlist(dynamic raw);
 
   @protected
+  List<PlaylistEntry> dco_decode_list_playlist_entry(dynamic raw);
+
+  @protected
   List<PlaylistImportItem> dco_decode_list_playlist_import_item(dynamic raw);
+
+  @protected
+  List<PlaylistSummary> dco_decode_list_playlist_summary(dynamic raw);
 
   @protected
   Int64List dco_decode_list_prim_i_64_strict(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  List<ScanVolume> dco_decode_list_scan_volume(dynamic raw);
 
   @protected
   List<Track> dco_decode_list_track(dynamic raw);
@@ -142,6 +152,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Playlist dco_decode_playlist(dynamic raw);
 
   @protected
+  PlaylistEntry dco_decode_playlist_entry(dynamic raw);
+
+  @protected
   PlaylistImportItem dco_decode_playlist_import_item(dynamic raw);
 
   @protected
@@ -151,7 +164,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlaylistImportReport dco_decode_playlist_import_report(dynamic raw);
 
   @protected
+  PlaylistSummary dco_decode_playlist_summary(dynamic raw);
+
+  @protected
   SavedPlaybackState dco_decode_saved_playback_state(dynamic raw);
+
+  @protected
+  ScanVolume dco_decode_scan_volume(dynamic raw);
 
   @protected
   Track dco_decode_track(dynamic raw);
@@ -238,7 +257,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Playlist> sse_decode_list_playlist(SseDeserializer deserializer);
 
   @protected
+  List<PlaylistEntry> sse_decode_list_playlist_entry(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PlaylistImportItem> sse_decode_list_playlist_import_item(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PlaylistSummary> sse_decode_list_playlist_summary(
     SseDeserializer deserializer,
   );
 
@@ -247,6 +276,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<ScanVolume> sse_decode_list_scan_volume(SseDeserializer deserializer);
 
   @protected
   List<Track> sse_decode_list_track(SseDeserializer deserializer);
@@ -299,6 +331,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Playlist sse_decode_playlist(SseDeserializer deserializer);
 
   @protected
+  PlaylistEntry sse_decode_playlist_entry(SseDeserializer deserializer);
+
+  @protected
   PlaylistImportItem sse_decode_playlist_import_item(
     SseDeserializer deserializer,
   );
@@ -314,9 +349,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PlaylistSummary sse_decode_playlist_summary(SseDeserializer deserializer);
+
+  @protected
   SavedPlaybackState sse_decode_saved_playback_state(
     SseDeserializer deserializer,
   );
+
+  @protected
+  ScanVolume sse_decode_scan_volume(SseDeserializer deserializer);
 
   @protected
   Track sse_decode_track(SseDeserializer deserializer);
@@ -421,8 +462,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_playlist(List<Playlist> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_playlist_entry(
+    List<PlaylistEntry> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_playlist_import_item(
     List<PlaylistImportItem> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_playlist_summary(
+    List<PlaylistSummary> self,
     SseSerializer serializer,
   );
 
@@ -435,6 +488,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_scan_volume(
+    List<ScanVolume> self,
     SseSerializer serializer,
   );
 
@@ -499,6 +558,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_playlist(Playlist self, SseSerializer serializer);
 
   @protected
+  void sse_encode_playlist_entry(PlaylistEntry self, SseSerializer serializer);
+
+  @protected
   void sse_encode_playlist_import_item(
     PlaylistImportItem self,
     SseSerializer serializer,
@@ -517,10 +579,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_playlist_summary(
+    PlaylistSummary self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_saved_playback_state(
     SavedPlaybackState self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_scan_volume(ScanVolume self, SseSerializer serializer);
 
   @protected
   void sse_encode_track(Track self, SseSerializer serializer);

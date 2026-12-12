@@ -69,7 +69,7 @@ pub(super) enum Outcome {
 }
 
 pub(super) fn download(db_path: &str, sink: StreamSink<String>) -> Result<(), String> {
-    let http = HTTP.get_or_init(BulkHttp::default);
+    let http = HTTP.get_or_init(BulkHttp::new);
     run(
         db_path,
         || require_online_consent().is_ok(),
@@ -147,7 +147,7 @@ fn process(
         let conn = get_connection(db_path)?;
         let mut stmt = conn
             .prepare(&format!(
-                "{TRACK_SELECT} WHERE t.unreadable=0 AND NOT EXISTS (
+                "{TRACK_SELECT} WHERE t.unreadable=0 AND t.unavailable=0 AND NOT EXISTS (
                 SELECT 1 FROM lyrics WHERE track_id=t.id AND (
                     ({PROTECTED}) OR (status='not_found' AND
                         COALESCE(NULLIF(last_checked_at,0),last_attempt_at) >= ?1)))
@@ -312,7 +312,7 @@ fn persist(
     {
         let mut statement = transaction.prepare(&format!(
             "INSERT INTO lyrics(track_id,source,synced_lrc,plain,status,fetched_at,last_attempt_at,last_checked_at)
-             SELECT ?1,?2,?3,?4,?5,?6,?6,?6 FROM tracks WHERE id=?1 AND unreadable=0
+             SELECT ?1,?2,?3,?4,?5,?6,?6,?6 FROM tracks WHERE id=?1 AND unreadable=0 AND unavailable=0
                 AND path=?8 AND file_modified=?9 AND title=?10 AND artist IS ?11
                 AND album IS ?12 AND duration_ms IS ?13
              ON CONFLICT(track_id) DO UPDATE SET

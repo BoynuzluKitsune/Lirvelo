@@ -8,9 +8,9 @@ import 'library.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `extract_xml_tag_value`, `match_entry_to_track`, `normalize_match_text`, `normalize_slash_path`, `now`, `parse_artist_title_pair`, `parse_playlist_entries`, `parse_xspf_entries`, `percent_decode_uri`, `sanitize_single_line`, `token_jaccard`, `tokenize`, `unescape_xml_entities`
+// These functions are ignored because they are not marked as `pub`: `extract_xml_tag_value`, `load_ordered_entry_ids`, `load_playlist_entries`, `match_entry_to_track`, `normalize_match_text`, `normalize_slash_path`, `now`, `parse_artist_title_pair`, `parse_playlist_entries`, `parse_xspf_entries`, `percent_decode_uri`, `sanitize_single_line`, `token_jaccard`, `tokenize`, `unescape_xml_entities`, `write_entry_order`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `LibraryCandidate`, `ParsedPlaylistEntry`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<Playlist> createPlaylist({
   required String dbPath,
@@ -41,10 +41,26 @@ Future<void> deletePlaylist({
 Future<List<Playlist>> listPlaylists({required String dbPath}) =>
     RustLib.instance.api.crateApiPlaylistsListPlaylists(dbPath: dbPath);
 
+Future<List<PlaylistSummary>> listPlaylistSummaries({
+  required String dbPath,
+  required Int64List selectedTrackIds,
+}) => RustLib.instance.api.crateApiPlaylistsListPlaylistSummaries(
+  dbPath: dbPath,
+  selectedTrackIds: selectedTrackIds,
+);
+
 Future<List<Track>> getPlaylistTracks({
   required String dbPath,
   required PlatformInt64 playlistId,
 }) => RustLib.instance.api.crateApiPlaylistsGetPlaylistTracks(
+  dbPath: dbPath,
+  playlistId: playlistId,
+);
+
+Future<List<PlaylistEntry>> getPlaylistEntries({
+  required String dbPath,
+  required PlatformInt64 playlistId,
+}) => RustLib.instance.api.crateApiPlaylistsGetPlaylistEntries(
   dbPath: dbPath,
   playlistId: playlistId,
 );
@@ -69,56 +85,24 @@ Future<int> addTracksToPlaylist({
   trackIds: trackIds,
 );
 
-Future<void> removeTrackFromPlaylist({
+Future<int> removePlaylistEntries({
   required String dbPath,
   required PlatformInt64 playlistId,
-  required int position,
-}) => RustLib.instance.api.crateApiPlaylistsRemoveTrackFromPlaylist(
+  required Int64List entryIds,
+}) => RustLib.instance.api.crateApiPlaylistsRemovePlaylistEntries(
   dbPath: dbPath,
   playlistId: playlistId,
-  position: position,
+  entryIds: entryIds,
 );
 
-Future<void> removePlaylistTrackById({
+Future<void> reorderPlaylistEntries({
   required String dbPath,
   required PlatformInt64 playlistId,
-  required PlatformInt64 trackId,
-}) => RustLib.instance.api.crateApiPlaylistsRemovePlaylistTrackById(
+  required Int64List orderedEntryIds,
+}) => RustLib.instance.api.crateApiPlaylistsReorderPlaylistEntries(
   dbPath: dbPath,
   playlistId: playlistId,
-  trackId: trackId,
-);
-
-Future<int> removeTracksFromPlaylist({
-  required String dbPath,
-  required PlatformInt64 playlistId,
-  required Int64List trackIds,
-}) => RustLib.instance.api.crateApiPlaylistsRemoveTracksFromPlaylist(
-  dbPath: dbPath,
-  playlistId: playlistId,
-  trackIds: trackIds,
-);
-
-Future<void> reorderPlaylistTracks({
-  required String dbPath,
-  required PlatformInt64 playlistId,
-  required Int64List orderedTrackIds,
-}) => RustLib.instance.api.crateApiPlaylistsReorderPlaylistTracks(
-  dbPath: dbPath,
-  playlistId: playlistId,
-  orderedTrackIds: orderedTrackIds,
-);
-
-Future<void> reorderPlaylistTrack({
-  required String dbPath,
-  required PlatformInt64 playlistId,
-  required int oldIndex,
-  required int newIndex,
-}) => RustLib.instance.api.crateApiPlaylistsReorderPlaylistTrack(
-  dbPath: dbPath,
-  playlistId: playlistId,
-  oldIndex: oldIndex,
-  newIndex: newIndex,
+  orderedEntryIds: orderedEntryIds,
 );
 
 Future<PlaylistImportReport> importPlaylistFile({
@@ -174,6 +158,24 @@ class Playlist {
           trackCount == other.trackCount;
 }
 
+class PlaylistEntry {
+  final PlatformInt64 entryId;
+  final Track track;
+
+  const PlaylistEntry({required this.entryId, required this.track});
+
+  @override
+  int get hashCode => entryId.hashCode ^ track.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlaylistEntry &&
+          runtimeType == other.runtimeType &&
+          entryId == other.entryId &&
+          track == other.track;
+}
+
 class PlaylistImportReport {
   final PlatformInt64 playlistId;
   final String playlistName;
@@ -207,4 +209,35 @@ class PlaylistImportReport {
           totalEntries == other.totalEntries &&
           matchedCount == other.matchedCount &&
           unmatchedEntries == other.unmatchedEntries;
+}
+
+class PlaylistSummary {
+  final Playlist playlist;
+  final List<String> coverPaths;
+  final PlatformInt64 totalDurationMs;
+  final Int64List matchingTrackIds;
+
+  const PlaylistSummary({
+    required this.playlist,
+    required this.coverPaths,
+    required this.totalDurationMs,
+    required this.matchingTrackIds,
+  });
+
+  @override
+  int get hashCode =>
+      playlist.hashCode ^
+      coverPaths.hashCode ^
+      totalDurationMs.hashCode ^
+      matchingTrackIds.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlaylistSummary &&
+          runtimeType == other.runtimeType &&
+          playlist == other.playlist &&
+          coverPaths == other.coverPaths &&
+          totalDurationMs == other.totalDurationMs &&
+          matchingTrackIds == other.matchingTrackIds;
 }

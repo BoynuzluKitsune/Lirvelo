@@ -7,9 +7,10 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `load`, `normalize_backup_key`, `now`, `resolve`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppBackupPayload`, `BackupTrackIndex`, `BackupTrackRef`, `FavoriteBackupItem`, `PlayStatBackupItem`, `PlaylistBackupItem`
+// These functions are ignored because they are not marked as `pub`: `encode_backup`, `load`, `normalize_backup_key`, `now`, `read_backup_bytes`, `resolve`, `restore_legacy_playlists`, `restore_v2_playlists`, `validate_backup_counts`, `validate_v2_playlists`, `write_backup_atomically`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppBackupPayload`, `BackupTrackIndex`, `BackupTrackRef`, `FavoriteBackupItem`, `PlayStatBackupItem`, `PlaylistBackupItem`, `RestoreSummary`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `default`
 
 Future<void> exportBackupJson({
   required String dbPath,
@@ -22,7 +23,9 @@ Future<void> exportBackupJson({
 Future<String> importBackupJson({
   required String dbPath,
   required String inputFilePath,
+  required bool allowPlaylistReplacement,
 }) => RustLib.instance.api.crateApiBackupImportBackupJson(
   dbPath: dbPath,
   inputFilePath: inputFilePath,
+  allowPlaylistReplacement: allowPlaylistReplacement,
 );

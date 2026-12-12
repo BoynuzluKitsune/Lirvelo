@@ -1,5 +1,6 @@
 pub mod backup;
 pub mod library;
+pub mod library_health;
 pub mod lyrics;
 pub mod metadata;
 pub mod playlist_import;

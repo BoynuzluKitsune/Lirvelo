@@ -7,7 +7,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
+use std::error::Error;
 use std::fs;
+use std::io::{self, ErrorKind};
 use std::mem::ManuallyDrop;
 use std::ops::{Deref, DerefMut};
 use std::path::{Component, Path, PathBuf};
@@ -16,7 +18,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use unicode_normalization::UnicodeNormalization;
 
-const SCHEMA_VERSION: i32 = 11;
+const SCHEMA_VERSION: i32 = 12;
 const EXTENSIONS: &[&str] = &[
     "mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "aiff", "wv",
 ];
@@ -60,6 +62,12 @@ pub struct Track {
 pub struct MediaPath {
     pub path: String,
     pub file_modified: i64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ScanVolume {
+    pub scope: String,
+    pub completed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -329,7 +337,9 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
-        return migrate_library_sort(conn);
+        migrate_library_sort(conn)?;
+        migrate_playlist_entry_ids(conn)?;
+        return ensure_track_metadata_overrides(conn);
     }
     if version < 2 {
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
@@ -586,16 +596,79 @@ fn migrate(conn: &Connection) -> Result<(), String> {
     }
     if version < 11 {
         migrate_library_sort(conn)?;
+    } else {
+        add_track_availability(conn)?;
     }
-    Ok(())
+    if version < 12 {
+        migrate_playlist_entry_ids(conn)?;
+    }
+    ensure_track_metadata_overrides(conn)
+}
+
+fn ensure_track_metadata_overrides(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS track_metadata_overrides (
+            track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+            cover_edited INTEGER NOT NULL DEFAULT 0
+         );",
+    )
+    .map_err(|e| e.to_string())
+}
+
+fn migrate_playlist_entry_ids(conn: &Connection) -> Result<(), String> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let has_entry_id: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('playlist_entries') WHERE name = 'entry_id')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if !has_entry_id {
+        tx.execute_batch(
+            "CREATE TABLE playlist_entries_v12 (
+                 entry_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 playlist_id INTEGER REFERENCES playlists(id) ON DELETE CASCADE,
+                 position INTEGER NOT NULL,
+                 track_id INTEGER REFERENCES tracks(id) ON DELETE CASCADE,
+                 UNIQUE (playlist_id, position)
+             );
+             INSERT INTO playlist_entries_v12(playlist_id, position, track_id)
+                 SELECT playlist_id, position, track_id FROM playlist_entries ORDER BY playlist_id, position;
+             DROP TABLE playlist_entries;
+             ALTER TABLE playlist_entries_v12 RENAME TO playlist_entries;
+             CREATE INDEX playlist_entries_track_idx ON playlist_entries(track_id);",
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    tx.pragma_update(None, "user_version", 12)
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
 }
 
 pub fn initialize_database(db_path: String) -> Result<(), String> {
     get_connection(&db_path).map(|_| ())
 }
 
+fn add_track_availability(conn: &Connection) -> Result<(), String> {
+    // Early v11 databases already have the sort columns but lack availability.
+    let exists: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_xinfo('tracks') WHERE name = 'unavailable')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if !exists {
+        conn.execute_batch("ALTER TABLE tracks ADD COLUMN unavailable INTEGER NOT NULL DEFAULT 0;")
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 fn migrate_library_sort(conn: &Connection) -> Result<(), String> {
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    add_track_availability(&tx)?;
     let columns: HashSet<String> = tx
         .prepare("PRAGMA table_xinfo(tracks)")
         .and_then(|mut stmt| stmt.query_map([], |row| row.get(1))?.collect())
@@ -671,7 +744,7 @@ fn search_tracks_sql(sort: Option<&str>) -> String {
         &format!("FROM tracks t INDEXED BY {index}"),
         1,
     );
-    format!("{source} WHERE t.unreadable = 0 AND (?1 = '' OR t.search_text LIKE ?2 ESCAPE '\\') ORDER BY {order}")
+    format!("{source} WHERE t.unreadable = 0 AND t.unavailable = 0 AND (?1 = '' OR t.search_text LIKE ?2 ESCAPE '\\') ORDER BY {order}")
 }
 
 pub fn search_tracks(
@@ -741,7 +814,7 @@ fn list_group(
     let norm_query = escape_like_pattern(&normalize_for_search(trimmed));
     let pat = format!("%{norm_query}%");
     let sql = format!(
-        "SELECT trim({column}) FROM tracks INDEXED BY {index} WHERE unreadable = 0
+        "SELECT trim({column}) FROM tracks INDEXED BY {index} WHERE unreadable = 0 AND unavailable = 0
          AND {column}_sort != '' AND (?1 = '' OR search_text LIKE ?2 ESCAPE '\\')
          GROUP BY {column}_sort, {column} ORDER BY {order}"
     );
@@ -772,6 +845,7 @@ fn parse_opus_r128(value: &str) -> Option<f64> {
 struct ParsedTrack {
     path: String,
     title: String,
+    title_from_tag: bool,
     artist: Option<String>,
     album: Option<String>,
     album_artist: Option<String>,
@@ -801,32 +875,39 @@ const UPSERT_TRACK_SQL: &str = "INSERT INTO tracks(
     unreadable,search_text,norm_artist,norm_album,replaygain_track_gain,replaygain_album_gain,replaygain_track_peak
 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24)
 ON CONFLICT(path) DO UPDATE SET
-    title=excluded.title,
-    artist=excluded.artist,
-    album=excluded.album,
-    album_artist=excluded.album_artist,
+    title=CASE WHEN ?25 AND tracks.id NOT IN (SELECT track_id FROM track_metadata_overrides)
+        THEN excluded.title ELSE tracks.title END,
+    artist=CASE WHEN tracks.id IN (SELECT track_id FROM track_metadata_overrides)
+        THEN tracks.artist ELSE COALESCE(excluded.artist, tracks.artist) END,
+    album=CASE WHEN tracks.id IN (SELECT track_id FROM track_metadata_overrides)
+        THEN tracks.album ELSE COALESCE(excluded.album, tracks.album) END,
+    album_artist=COALESCE(excluded.album_artist, tracks.album_artist),
     duration_ms=excluded.duration_ms,
-    track_no=excluded.track_no,
-    year=excluded.year,
+    track_no=COALESCE(excluded.track_no, tracks.track_no),
+    year=CASE WHEN tracks.id IN (SELECT track_id FROM track_metadata_overrides)
+        THEN tracks.year ELSE COALESCE(excluded.year, tracks.year) END,
     format=excluded.format,
     bitrate=excluded.bitrate,
     sample_rate=excluded.sample_rate,
     bit_depth=excluded.bit_depth,
     channels=excluded.channels,
     cover_path=CASE
-        WHEN tracks.cover_path LIKE '%/track_covers/%' OR tracks.cover_path LIKE '%\\track_covers\\%'
+        WHEN tracks.id IN (SELECT track_id FROM track_metadata_overrides WHERE cover_edited)
+            OR tracks.cover_path LIKE '%/track_covers/%' OR tracks.cover_path LIKE '%\\track_covers\\%'
         THEN tracks.cover_path
         ELSE excluded.cover_path
     END,
     file_modified=excluded.file_modified,
     file_size=excluded.file_size,
     unreadable=excluded.unreadable,
+    unavailable=0,
     search_text=excluded.search_text,
     norm_artist=excluded.norm_artist,
     norm_album=excluded.norm_album,
     replaygain_track_gain=excluded.replaygain_track_gain,
     replaygain_album_gain=excluded.replaygain_album_gain,
-    replaygain_track_peak=excluded.replaygain_track_peak";
+    replaygain_track_peak=excluded.replaygain_track_peak
+RETURNING id,title,artist,album,album_artist";
 
 #[flutter_rust_bridge::frb(ignore)]
 #[derive(Debug, Default, Clone, Copy)]
@@ -913,10 +994,50 @@ fn run_incremental_scan<F>(
     conn: &Connection,
     covers_dir: &Path,
     paths: Vec<MediaPath>,
+    volumes: &[ScanVolume],
     on_progress: F,
 ) -> Result<IncrementalScanStats, String>
 where
     F: FnMut(ScanProgress) + Send,
+{
+    run_scan(
+        conn,
+        covers_dir,
+        paths,
+        volumes,
+        on_progress,
+        parse_audio_metadata,
+        |path| fs::metadata(path),
+    )
+}
+
+#[cfg(feature = "bench-support")]
+pub(crate) fn benchmark_rescan(conn: &Connection, covers: &Path, paths: Vec<MediaPath>) -> u32 {
+    let count = paths.len();
+    let stats = run_incremental_scan(conn, covers, paths, &[], |_| {}).unwrap();
+    assert_eq!(stats.skipped as usize, count);
+    stats.skipped
+}
+
+#[cfg(feature = "bench-support")]
+pub(crate) fn release_benchmark_fixture(database: &str) {
+    get_pool().lock().unwrap().remove(database);
+    get_migrated().lock().unwrap().remove(database);
+}
+
+fn run_scan<F, P>(
+    conn: &Connection,
+    covers_dir: &Path,
+    paths: Vec<MediaPath>,
+    volumes: &[ScanVolume],
+    on_progress: F,
+    parse: P,
+    metadata: impl Fn(&Path) -> io::Result<fs::Metadata>,
+) -> Result<IncrementalScanStats, String>
+where
+    F: FnMut(ScanProgress) + Send,
+    P: Fn(&Path, i64, i64, &Path, Option<&Mutex<HashMap<String, String>>>) -> Option<ParsedTrack>
+        + Sync,
 {
     if covers_dir
         .components()
@@ -928,7 +1049,8 @@ where
 
     let total_usize = paths.len();
     let total = total_usize as u32;
-    let mut seen = Vec::with_capacity(paths.len());
+    let mut seen = HashSet::with_capacity(paths.len());
+    let mut failed = HashSet::new();
     let mut to_parse: Vec<(String, i64, i64)> = Vec::new();
 
     // Live atomic counters updated on every single file across filter + parallel parse phases.
@@ -995,19 +1117,22 @@ where
     }
 
     // 1. Pre-fetch existing (path -> (file_modified, file_size, unreadable, cover_path)) in a single fast query.
-    let mut existing_map: HashMap<String, (i64, i64, i64, Option<String>)> = HashMap::new();
-    if let Ok(mut stmt) =
-        conn.prepare("SELECT path, file_modified, file_size, unreadable, cover_path FROM tracks")
-    {
-        if let Ok(rows) = stmt.query_map([], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-        }) {
-            for r in rows.flatten() {
-                existing_map.insert(r.0, (r.1, r.2, r.3, r.4));
-            }
-        }
-    }
+    let existing_map: HashMap<String, (i64, i64, i64, Option<String>)> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT path, file_modified, file_size, unreadable, cover_path
+                 FROM tracks WHERE unavailable = 0",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?
+    };
 
+    let probe_timing = (option_env!("LIRVELO_SCAN_TIMING") == Some("1")).then(Instant::now);
     // 2. Fast incremental filter: skip unchanged files without opening or parsing tags,
     //    unless their previously cached cover file was deleted or corrupted on disk.
     for item in paths {
@@ -1017,16 +1142,23 @@ where
             emit_progress(false, &item.path, false);
             continue;
         }
-        let meta = match fs::metadata(path) {
+        let meta = match metadata(path) {
             Ok(m) if m.is_file() => m,
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                scanned_count.fetch_add(1, Ordering::Relaxed);
+                emit_progress(false, &item.path, false);
+                continue;
+            }
             _ => {
+                failed.insert(item.path.clone());
+                unreadable_count.fetch_add(1, Ordering::Relaxed);
                 scanned_count.fetch_add(1, Ordering::Relaxed);
                 emit_progress(false, &item.path, false);
                 continue;
             }
         };
         let disk_size = meta.len() as i64;
-        seen.push(item.path.clone());
+        seen.insert(item.path.clone());
 
         if let Some((old_mod, old_size, old_unread, old_cover)) = existing_map.get(&item.path) {
             let size_unchanged = *old_size == 0 || *old_size == disk_size;
@@ -1052,6 +1184,13 @@ where
         to_parse.push((item.path, item.file_modified, disk_size));
     }
 
+    if let Some(start) = probe_timing {
+        log::info!(
+            "scan_timing filesystem_filter_us={}",
+            start.elapsed().as_micros()
+        );
+    }
+
     // Force an update after fast-skip filtering if any files were skipped.
     if skipped_count.load(Ordering::Relaxed) > 0 && !to_parse.is_empty() {
         emit_progress(true, "", false);
@@ -1059,7 +1198,8 @@ where
 
     // 3. Parse only new or modified files in parallel using a bounded thread pool (2..=4 threads),
     //    streaming live progress updates via AtomicUsize every ~85ms.
-    let parsed_tracks: Vec<ParsedTrack> = if to_parse.is_empty() {
+    let parse_timing = (option_env!("LIRVELO_SCAN_TIMING") == Some("1")).then(Instant::now);
+    let parse_results = if to_parse.is_empty() {
         Vec::new()
     } else {
         let cover_cache = Mutex::new(preload_cover_cache(covers_dir));
@@ -1070,7 +1210,7 @@ where
             .clamp(2, 4)
             .min(to_parse.len());
 
-        let results: Mutex<Vec<ParsedTrack>> = Mutex::new(Vec::with_capacity(to_parse.len()));
+        let results = Mutex::new(Vec::with_capacity(to_parse.len()));
         std::thread::scope(|s| {
             for _ in 0..worker_count {
                 let to_parse_ref = &to_parse;
@@ -1082,6 +1222,7 @@ where
                 let unreadable_ref = &unreadable_count;
                 let indexed_ref = &indexed_count;
                 let emit_ref = &emit_progress;
+                let parse_ref = &parse;
                 s.spawn(move || {
                     let mut local = Vec::new();
                     loop {
@@ -1090,22 +1231,30 @@ where
                             break;
                         }
                         let (ref p_str, modified, file_size) = to_parse_ref[idx];
-                        let parsed = parse_audio_metadata(
-                            Path::new(p_str),
-                            modified,
-                            file_size,
-                            covers_dir,
-                            Some(cover_cache_ref),
-                        );
-                        if parsed.unreadable {
+                        let parsed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            parse_ref(
+                                Path::new(p_str),
+                                modified,
+                                file_size,
+                                covers_dir,
+                                Some(cover_cache_ref),
+                            )
+                        }))
+                        .unwrap_or_else(|_| {
+                            log::warn!("Audio tag parser panicked");
+                            None
+                        });
+                        if parsed.as_ref().is_none_or(|track| track.unreadable) {
                             unreadable_ref.fetch_add(1, Ordering::Relaxed);
                         } else {
                             found_ref.fetch_add(1, Ordering::Relaxed);
                         }
-                        indexed_ref.fetch_add(1, Ordering::Relaxed);
+                        if parsed.is_some() {
+                            indexed_ref.fetch_add(1, Ordering::Relaxed);
+                        }
                         let done = scanned_ref.fetch_add(1, Ordering::Relaxed) + 1;
-                        emit_ref(done == 1, &parsed.path, false);
-                        local.push(parsed);
+                        emit_ref(done == 1, p_str, false);
+                        local.push(parsed.ok_or(p_str.as_str()));
                     }
                     if let Ok(mut guard) = results_ref.lock() {
                         guard.extend(local);
@@ -1115,7 +1264,25 @@ where
         });
         results.into_inner().unwrap_or_default()
     };
+    let parsed_tracks: Vec<_> = parse_results
+        .into_iter()
+        .filter_map(|result| match result {
+            Ok(track) => Some(track),
+            Err(path) => {
+                failed.insert(path.to_owned());
+                None
+            }
+        })
+        .collect();
 
+    if let Some(start) = parse_timing {
+        log::info!(
+            "scan_timing rust_parse_ms={} candidates={}",
+            start.elapsed().as_millis(),
+            to_parse.len()
+        );
+    }
+    let write_timing = parse_timing.map(|_| Instant::now());
     // 4. Bulk upsert in 500-row transactions + remove missing tracks.
     let mut committed_indexed: u32 = 0;
     let ts = now();
@@ -1125,34 +1292,7 @@ where
         {
             let mut stmt = tx.prepare(UPSERT_TRACK_SQL).map_err(|e| e.to_string())?;
             for track in chunk {
-                let unreadable_int: i64 = if track.unreadable { 1 } else { 0 };
-                stmt.execute(params![
-                    track.path,
-                    track.title,
-                    track.artist,
-                    track.album,
-                    track.album_artist,
-                    track.duration_ms,
-                    track.track_no,
-                    track.year,
-                    track.format,
-                    track.bitrate,
-                    track.sample_rate,
-                    track.bit_depth,
-                    track.channels,
-                    track.cover_path,
-                    track.file_modified,
-                    track.file_size,
-                    ts,
-                    unreadable_int,
-                    track.search_text,
-                    track.norm_artist,
-                    track.norm_album,
-                    track.rg_track_gain,
-                    track.rg_album_gain,
-                    track.rg_track_peak,
-                ])
-                .map_err(|e| e.to_string())?;
+                upsert_parsed_track(&tx, &mut stmt, track, ts)?;
                 committed_indexed += 1;
             }
         }
@@ -1164,7 +1304,20 @@ where
         );
     }
 
-    remove_missing_tracks(conn, &seen)?;
+    let reconcile_timing = write_timing.map(|_| Instant::now());
+    remove_missing_tracks_with_mount_check(conn, &seen, &failed, volumes, Path::is_dir, metadata)?;
+    if let Some(start) = reconcile_timing {
+        log::info!(
+            "scan_timing reconciliation_us={}",
+            start.elapsed().as_micros()
+        );
+    }
+    if let Some(start) = write_timing {
+        log::info!(
+            "scan_timing sqlite_write_and_reconcile_ms={} indexed={committed_indexed}",
+            start.elapsed().as_millis()
+        );
+    }
 
     let skipped = skipped_count.load(Ordering::Relaxed) as u32;
     let unreadable = unreadable_count.load(Ordering::Relaxed) as u32;
@@ -1184,12 +1337,13 @@ pub fn scan_paths(
     db_path: String,
     cache_dir: String,
     paths: Vec<MediaPath>,
+    volumes: Vec<ScanVolume>,
     sink: StreamSink<String>,
 ) -> Result<u32, String> {
     let conn = get_connection(&db_path)?;
     let covers_dir = PathBuf::from(cache_dir).join("covers");
 
-    let stats = run_incremental_scan(&conn, &covers_dir, paths, |progress| {
+    let stats = run_incremental_scan(&conn, &covers_dir, paths, &volumes, |progress| {
         if let Ok(json) = serde_json::to_string(&progress) {
             let _ = sink.add(json);
         }
@@ -1210,67 +1364,86 @@ fn removable_storage_volume_root(track_path: &str) -> Option<String> {
     Some(format!("/storage/{volume}"))
 }
 
-fn remove_missing_tracks_with_mount_check<F>(
+fn remove_missing_tracks_with_mount_check(
     conn: &Connection,
-    seen: &[String],
-    is_mount_present: F,
-) -> Result<(), String>
-where
-    F: Fn(&str) -> bool,
-{
-    if seen.is_empty() {
-        // Preserve existing library & favorites if MediaStore temporarily returns empty (e.g. unmounted SD).
-        return Ok(());
-    }
-    let seen_json = serde_json::to_string(seen).map_err(|e| e.to_string())?;
-    let missing: Vec<(i64, String)> = {
-        let mut stmt = conn
-            .prepare(
-                "SELECT id, path FROM tracks WHERE path NOT IN (SELECT value FROM json_each(?1))",
-            )
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map([&seen_json], |r| Ok((r.get(0)?, r.get(1)?)))
-            .map_err(|e| e.to_string())?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?
-    };
+    seen: &HashSet<String>,
+    failed: &HashSet<String>,
+    volumes: &[ScanVolume],
+    is_mount_present: impl Fn(&Path) -> bool,
+    metadata: impl Fn(&Path) -> io::Result<fs::Metadata>,
+) -> Result<(), String> {
+    let missing = (|| -> rusqlite::Result<Vec<String>> {
+        let mut stmt = conn.prepare("SELECT path FROM tracks")?;
+        let mut rows = stmt.query([])?;
+        let mut missing = Vec::new();
+        while let Some(row) = rows.next()? {
+            let path: &str = row.get_ref(0)?.as_str().map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            })?;
+            if !seen.contains(path) || failed.contains(path) {
+                missing.push(path.to_owned());
+            }
+        }
+        Ok(missing)
+    })()
+    .map_err(|e| e.to_string())?;
 
     if missing.is_empty() {
         return Ok(());
     }
 
-    let mut mount_cache: HashMap<String, bool> = HashMap::new();
-    let mut ids_to_delete: Vec<i64> = Vec::with_capacity(missing.len());
-    for (id, path) in missing {
-        if let Some(root) = removable_storage_volume_root(&path) {
-            let mounted = *mount_cache
-                .entry(root.clone())
-                .or_insert_with(|| is_mount_present(&root));
-            if !mounted {
-                continue;
-            }
+    let mut paths_to_delete = Vec::new();
+    let mut paths_unavailable = Vec::new();
+    for path in missing {
+        let track_path = Path::new(&path);
+        let removable_root = removable_storage_volume_root(&path);
+        let mut matching = volumes.iter().filter(|volume| {
+            let scope = Path::new(&volume.scope);
+            scope.has_root()
+                && scope.parent().is_some()
+                && !scope.components().any(|part| part == Component::ParentDir)
+                && track_path.starts_with(scope)
+                && removable_root
+                    .as_deref()
+                    .is_none_or(|root| scope == Path::new(root))
+        });
+        let confirmed_scope = matching
+            .next()
+            .filter(|volume| volume.completed && matching.all(|other| other.completed))
+            .map(|volume| Path::new(&volume.scope));
+        // Keep the empty-snapshot guard even if the provider reports success.
+        let confirmed_missing =
+            !seen.is_empty() && !failed.contains(&path) && confirmed_scope.is_some_and(|scope| {
+                matches!(metadata(track_path), Err(error) if error.kind() == ErrorKind::NotFound)
+                    && is_mount_present(scope)
+            });
+        if confirmed_missing {
+            paths_to_delete.push(path);
+        } else {
+            paths_unavailable.push(path);
         }
-        ids_to_delete.push(id);
     }
 
-    if ids_to_delete.is_empty() {
-        return Ok(());
-    }
-
-    let ids_json = serde_json::to_string(&ids_to_delete).map_err(|e| e.to_string())?;
+    let delete_json = serde_json::to_string(&paths_to_delete).map_err(|e| e.to_string())?;
+    let unavailable_json = serde_json::to_string(&paths_unavailable).map_err(|e| e.to_string())?;
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     tx.execute(
-        "DELETE FROM tracks WHERE id IN (SELECT value FROM json_each(?1))",
-        [ids_json],
+        "UPDATE tracks SET unavailable = 1 WHERE unavailable = 0
+         AND path IN (SELECT value FROM json_each(?1))",
+        [unavailable_json],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "DELETE FROM tracks WHERE path IN (SELECT value FROM json_each(?1))",
+        [delete_json],
     )
     .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(())
-}
-
-fn remove_missing_tracks(conn: &Connection, seen: &[String]) -> Result<(), String> {
-    remove_missing_tracks_with_mount_check(conn, seen, |root| Path::new(root).is_dir())
 }
 
 fn is_audio(path: &Path) -> bool {
@@ -1285,13 +1458,7 @@ fn parse_audio_metadata(
     file_size: i64,
     covers: &Path,
     cover_cache: Option<&Mutex<HashMap<String, String>>>,
-) -> ParsedTrack {
-    let display = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("Unknown track")
-        .to_string();
-
+) -> Option<ParsedTrack> {
     let parse_options = ParseOptions::new().parsing_mode(ParsingMode::Relaxed);
     let parsed = if file_size <= 0 {
         log::debug!("Audio unreadable: empty file");
@@ -1302,17 +1469,52 @@ fn parse_audio_metadata(
                 Ok(file) => Some(file),
                 Err(e) => {
                     log::debug!("Audio unreadable: parse error ({:?})", e);
+                    let mut cause = e.source();
+                    while let Some(error) = cause {
+                        if error.downcast_ref::<io::Error>().is_some_and(|io| {
+                            matches!(io.kind(), ErrorKind::NotFound | ErrorKind::PermissionDenied)
+                                || (io.raw_os_error().is_some()
+                                    && io.kind() != ErrorKind::InvalidInput)
+                        }) {
+                            return None;
+                        }
+                        cause = error.source();
+                    }
                     None
                 }
             },
             Err(e) => {
                 log::debug!("Audio unreadable: open error ({:?})", e);
-                None
+                return None;
             }
         }
     };
+    Some(build_parsed_track(
+        path,
+        modified,
+        file_size,
+        covers,
+        cover_cache,
+        parsed,
+    ))
+}
+
+fn build_parsed_track(
+    path: &Path,
+    modified: i64,
+    file_size: i64,
+    covers: &Path,
+    cover_cache: Option<&Mutex<HashMap<String, String>>>,
+    parsed: Option<lofty::file::TaggedFile>,
+) -> ParsedTrack {
+    let display = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Unknown track")
+        .to_owned();
     let unreadable = parsed.is_none();
-    let mut title = display.clone();
+    let mut title = display;
+    let mut title_from_tag = false;
     let mut artist = None;
     let mut album = None;
     let mut album_artist = None;
@@ -1323,112 +1525,107 @@ fn parse_audio_metadata(
     let mut rg_album_gain: Option<f64> = None;
     let mut rg_track_peak: Option<f64> = None;
 
-    let (duration_ms, bitrate, sample_rate, bit_depth, channels, format) =
-        if let Some(file) = parsed {
-            let tag = file.primary_tag().or_else(|| file.first_tag());
-            if let Some(tag) = tag {
-                title = tag
-                    .title()
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(display);
-                artist = tag
-                    .artist()
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty());
-                album = tag
-                    .album()
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty());
-                album_artist = tag
-                    .get_string(lofty::tag::ItemKey::AlbumArtist)
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty());
-                track_no = tag.track().map(i64::from);
-                year = tag
-                    .get_string(lofty::tag::ItemKey::Year)
-                    .or_else(|| tag.get_string(lofty::tag::ItemKey::RecordingDate))
-                    .and_then(parse_year_str);
-                use lofty::tag::ItemKey;
-                rg_track_gain = tag
-                    .get_string(ItemKey::ReplayGainTrackGain)
-                    .and_then(parse_replaygain);
-                rg_album_gain = tag
-                    .get_string(ItemKey::ReplayGainAlbumGain)
-                    .and_then(parse_replaygain);
-                rg_track_peak = tag
-                    .get_string(ItemKey::ReplayGainTrackPeak)
-                    .and_then(parse_replaygain)
-                    .filter(|peak| *peak > 0.0);
-                if file.file_type() == lofty::file::FileType::Opus {
-                    rg_track_gain = tag
-                        .get_string(ItemKey::R128TrackGain)
-                        .and_then(parse_opus_r128)
-                        .or(rg_track_gain);
-                    rg_album_gain = tag
-                        .get_string(ItemKey::R128AlbumGain)
-                        .and_then(parse_opus_r128)
-                        .or(rg_album_gain);
-                }
-            }
-            // Search across ALL tags in the file (ID3v2, VorbisComments, MP4, APE, etc.)
-            // because FLAC/MP3 files often store CoverFront outside the primary tag.
-            let preferred_pic = file
-                .tags()
-                .iter()
-                .flat_map(|t| t.pictures().iter())
-                .find(|p| p.pic_type() == lofty::picture::PictureType::CoverFront)
-                .or_else(|| file.tags().iter().flat_map(|t| t.pictures().iter()).next());
-            if let Some(pic) = preferred_pic {
-                cover_path = cache_cover_dedup(pic.data(), covers, cover_cache);
-            }
-            if cover_path.is_none() {
-                if let Some(sidecar) = find_sidecar_cover_bytes(path) {
-                    cover_path = cache_cover_dedup(&sidecar, covers, cover_cache);
-                }
-            }
-            let props = file.properties();
-            (
-                Some(props.duration().as_millis() as i64),
-                Some(i64::from(props.audio_bitrate().unwrap_or(0))),
-                Some(i64::from(props.sample_rate().unwrap_or(0))),
-                props.bit_depth().map(i64::from),
-                Some(i64::from(props.channels().unwrap_or(0))),
-                path.extension()
-                    .and_then(|x| x.to_str())
-                    .map(str::to_uppercase),
-            )
-        } else {
-            (
-                None,
-                None,
-                None,
-                None,
-                None,
-                path.extension()
-                    .and_then(|x| x.to_str())
-                    .map(str::to_uppercase),
+    let (duration_ms, bitrate, sample_rate, bit_depth, channels, format) = if let Some(file) =
+        parsed
+    {
+        let primary = file.primary_tag();
+        let tags = || {
+            primary.into_iter().chain(
+                file.tags()
+                    .iter()
+                    .filter(|tag| !primary.is_some_and(|first| std::ptr::eq(first, *tag))),
             )
         };
+        use lofty::tag::ItemKey;
+        if let Some(tagged_title) = tags().find_map(|tag| clean_tag_text(tag.title())) {
+            title = tagged_title;
+            title_from_tag = true;
+        }
+        artist = tags().find_map(|tag| clean_tag_text(tag.artist()));
+        album = tags().find_map(|tag| clean_tag_text(tag.album()));
+        album_artist = tags().find_map(|tag| clean_tag_text(tag.get_string(ItemKey::AlbumArtist)));
+        track_no = tags().find_map(|tag| tag.track().map(i64::from));
+        year = tags().find_map(|tag| {
+            tag.get_string(ItemKey::Year)
+                .and_then(parse_year_str)
+                .or_else(|| {
+                    tag.get_string(ItemKey::RecordingDate)
+                        .and_then(parse_year_str)
+                })
+        });
+        if let Some(tag) = tags().next() {
+            rg_track_gain = tag
+                .get_string(ItemKey::ReplayGainTrackGain)
+                .and_then(parse_replaygain);
+            rg_album_gain = tag
+                .get_string(ItemKey::ReplayGainAlbumGain)
+                .and_then(parse_replaygain);
+            rg_track_peak = tag
+                .get_string(ItemKey::ReplayGainTrackPeak)
+                .and_then(parse_replaygain)
+                .filter(|peak| *peak > 0.0);
+            if file.file_type() == lofty::file::FileType::Opus {
+                rg_track_gain = tag
+                    .get_string(ItemKey::R128TrackGain)
+                    .and_then(parse_opus_r128)
+                    .or(rg_track_gain);
+                rg_album_gain = tag
+                    .get_string(ItemKey::R128AlbumGain)
+                    .and_then(parse_opus_r128)
+                    .or(rg_album_gain);
+            }
+        }
+        // Search across ALL tags in the file (ID3v2, VorbisComments, MP4, APE, etc.)
+        // because FLAC/MP3 files often store CoverFront outside the primary tag.
+        let preferred_pic = file
+            .tags()
+            .iter()
+            .flat_map(|t| t.pictures().iter())
+            .find(|p| p.pic_type() == lofty::picture::PictureType::CoverFront)
+            .or_else(|| file.tags().iter().flat_map(|t| t.pictures().iter()).next());
+        if let Some(pic) = preferred_pic {
+            cover_path = cache_cover_dedup(pic.data(), covers, cover_cache);
+        }
+        if cover_path.is_none() {
+            if let Some(sidecar) = find_sidecar_cover_bytes(path) {
+                cover_path = cache_cover_dedup(&sidecar, covers, cover_cache);
+            }
+        }
+        let props = file.properties();
+        (
+            Some(props.duration().as_millis() as i64),
+            Some(i64::from(props.audio_bitrate().unwrap_or(0))),
+            Some(i64::from(props.sample_rate().unwrap_or(0))),
+            props.bit_depth().map(i64::from),
+            Some(i64::from(props.channels().unwrap_or(0))),
+            path.extension()
+                .and_then(|x| x.to_str())
+                .map(str::to_uppercase),
+        )
+    } else {
+        (
+            None,
+            None,
+            None,
+            None,
+            None,
+            path.extension()
+                .and_then(|x| x.to_str())
+                .map(str::to_uppercase),
+        )
+    };
 
-    let norm_title = normalize_for_search(&title);
-    let norm_art = artist
-        .as_deref()
-        .map(normalize_for_search)
-        .unwrap_or_default();
-    let norm_alb = album
-        .as_deref()
-        .map(normalize_for_search)
-        .unwrap_or_default();
-    let norm_alb_art = album_artist
-        .as_deref()
-        .map(normalize_for_search)
-        .unwrap_or_default();
-    let search_text = format!("{norm_title} {norm_art} {norm_alb} {norm_alb_art}");
+    let (search_text, norm_art, norm_alb) = track_search_fields(
+        &title,
+        artist.as_deref(),
+        album.as_deref(),
+        album_artist.as_deref(),
+    );
 
     ParsedTrack {
         path: path.to_string_lossy().to_string(),
         title,
+        title_from_tag,
         artist,
         album,
         album_artist,
@@ -1461,39 +1658,110 @@ fn index_file(
     covers: &Path,
 ) -> Result<bool, String> {
     let file_size = fs::metadata(path).map(|m| m.len() as i64).unwrap_or(0);
-    let track = parse_audio_metadata(path, modified, file_size, covers, None);
-    let unreadable_int: i64 = if track.unreadable { 1 } else { 0 };
-    conn.execute(
-        UPSERT_TRACK_SQL,
-        params![
-            track.path,
-            track.title,
-            track.artist,
-            track.album,
-            track.album_artist,
-            track.duration_ms,
-            track.track_no,
-            track.year,
-            track.format,
-            track.bitrate,
-            track.sample_rate,
-            track.bit_depth,
-            track.channels,
-            track.cover_path,
-            track.file_modified,
-            track.file_size,
-            now(),
-            unreadable_int,
-            track.search_text,
-            track.norm_artist,
-            track.norm_album,
-            track.rg_track_gain,
-            track.rg_album_gain,
-            track.rg_track_peak,
-        ],
-    )
-    .map_err(|e| e.to_string())?;
+    let track = parse_audio_metadata(path, modified, file_size, covers, None)
+        .ok_or_else(|| "Audio file could not be opened".to_string())?;
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    {
+        let mut stmt = tx.prepare(UPSERT_TRACK_SQL).map_err(|e| e.to_string())?;
+        upsert_parsed_track(&tx, &mut stmt, &track, now())?;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(track.unreadable)
+}
+
+fn clean_tag_text(value: Option<impl AsRef<str>>) -> Option<String> {
+    value
+        .map(|value| value.as_ref().trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+pub(crate) fn track_search_fields(
+    title: &str,
+    artist: Option<&str>,
+    album: Option<&str>,
+    album_artist: Option<&str>,
+) -> (String, String, String) {
+    let title = normalize_for_search(title);
+    let artist = normalize_for_search(artist.unwrap_or_default());
+    let album = normalize_for_search(album.unwrap_or_default());
+    let album_artist = normalize_for_search(album_artist.unwrap_or_default());
+    (
+        format!("{title} {artist} {album} {album_artist}"),
+        artist,
+        album,
+    )
+}
+
+fn upsert_parsed_track(
+    conn: &Connection,
+    stmt: &mut rusqlite::Statement<'_>,
+    track: &ParsedTrack,
+    added_at: i64,
+) -> Result<(), String> {
+    let (id, title, artist, album, album_artist): (
+        i64,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = stmt
+        .query_row(
+            params![
+                track.path,
+                track.title,
+                track.artist,
+                track.album,
+                track.album_artist,
+                track.duration_ms,
+                track.track_no,
+                track.year,
+                track.format,
+                track.bitrate,
+                track.sample_rate,
+                track.bit_depth,
+                track.channels,
+                track.cover_path,
+                track.file_modified,
+                track.file_size,
+                added_at,
+                track.unreadable,
+                track.search_text,
+                track.norm_artist,
+                track.norm_album,
+                track.rg_track_gain,
+                track.rg_album_gain,
+                track.rg_track_peak,
+                track.title_from_tag,
+            ],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .map_err(|e| e.to_string())?;
+    if title != track.title
+        || artist != track.artist
+        || album != track.album
+        || album_artist != track.album_artist
+    {
+        let (search, artist, album) = track_search_fields(
+            &title,
+            artist.as_deref(),
+            album.as_deref(),
+            album_artist.as_deref(),
+        );
+        conn.execute(
+            "UPDATE tracks SET search_text=?1, norm_artist=?2, norm_album=?3 WHERE id=?4",
+            params![search, artist, album, id],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 fn parse_year_str(raw: &str) -> Option<i64> {
@@ -1675,7 +1943,7 @@ pub fn get_tracks_by_ids(db_path: String, ids: Vec<i64>) -> Result<Vec<Track>, S
     }
     let conn = get_connection(&db_path)?;
     let ids_json = serde_json::to_string(&ids).map_err(|e| e.to_string())?;
-    let sql = format!("{TRACK_SELECT} JOIN json_each(?1) j ON t.id = j.value ORDER BY j.key");
+    let sql = format!("{TRACK_SELECT} JOIN json_each(?1) j ON t.id = j.value WHERE t.unavailable = 0 ORDER BY j.key");
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params![ids_json], map_track)
@@ -1752,7 +2020,7 @@ pub fn add_tracks_to_favorites(db_path: String, track_ids: Vec<i64>) -> Result<u
 pub fn list_favorite_tracks(db_path: String) -> Result<Vec<Track>, String> {
     let conn = get_connection(&db_path)?;
     let sql = format!(
-        "{TRACK_SELECT} JOIN favorites f ON f.track_id = t.id WHERE t.unreadable = 0 ORDER BY f.added_at DESC"
+        "{TRACK_SELECT} JOIN favorites f ON f.track_id = t.id WHERE t.unreadable = 0 AND t.unavailable = 0 ORDER BY f.added_at DESC"
     );
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt.query_map([], map_track).map_err(|e| e.to_string())?;
@@ -1763,7 +2031,7 @@ pub fn list_favorite_tracks(db_path: String) -> Result<Vec<Track>, String> {
 pub fn list_recently_played_tracks(db_path: String, limit: u32) -> Result<Vec<Track>, String> {
     let conn = get_connection(&db_path)?;
     let sql = format!(
-        "{TRACK_SELECT} WHERE t.unreadable = 0 AND p.last_played IS NOT NULL ORDER BY p.last_played DESC LIMIT ?1"
+        "{TRACK_SELECT} WHERE t.unreadable = 0 AND t.unavailable = 0 AND p.last_played IS NOT NULL ORDER BY p.last_played DESC LIMIT ?1"
     );
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
@@ -1776,7 +2044,7 @@ pub fn list_recently_played_tracks(db_path: String, limit: u32) -> Result<Vec<Tr
 pub fn list_most_played_tracks(db_path: String, limit: u32) -> Result<Vec<Track>, String> {
     let conn = get_connection(&db_path)?;
     let sql = format!(
-        "{TRACK_SELECT} WHERE t.unreadable = 0 AND p.play_count > 0 ORDER BY p.play_count DESC, p.last_played DESC LIMIT ?1"
+        "{TRACK_SELECT} WHERE t.unreadable = 0 AND t.unavailable = 0 AND p.play_count > 0 ORDER BY p.play_count DESC, p.last_played DESC LIMIT ?1"
     );
     let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
     let rows = stmt
@@ -1787,19 +2055,27 @@ pub fn list_most_played_tracks(db_path: String, limit: u32) -> Result<Vec<Track>
 }
 
 fn normalize_dedup_key(input: &str) -> String {
-    let base = normalize_for_search(input);
+    let normalized;
+    let base = if input.is_ascii() {
+        input
+    } else {
+        normalized = normalize_for_search(input);
+        &normalized
+    };
     let mut out = String::with_capacity(base.len());
-    let mut last_space = true;
+    let mut pending_space = false;
     for c in base.chars() {
         if c.is_alphanumeric() {
-            out.push(c);
-            last_space = false;
-        } else if !last_space {
-            out.push(' ');
-            last_space = true;
+            if pending_space {
+                out.push(' ');
+                pending_space = false;
+            }
+            out.push(c.to_ascii_lowercase());
+        } else {
+            pending_space = !out.is_empty();
         }
     }
-    out.trim().to_string()
+    out
 }
 
 fn is_unknown_artist_for_dedup(norm_artist: &str) -> bool {
@@ -1896,18 +2172,24 @@ fn is_better_duplicate_copy(candidate: &Track, existing: &Track) -> bool {
 /// - Deterministically keeps the single best copy without deleting anything from disk.
 pub fn deduplicate_tracks(tracks: Vec<Track>) -> Vec<Track> {
     let mut kept: Vec<Track> = Vec::with_capacity(tracks.len());
-    let mut tagged_buckets: HashMap<(String, String), Vec<usize>> = HashMap::new();
+    let mut tagged_buckets: HashMap<(String, std::rc::Rc<str>), Vec<usize>> = HashMap::new();
+    let mut artists: HashMap<String, Option<std::rc::Rc<str>>> = HashMap::new();
     let mut untagged_buckets: HashMap<(i64, i64), usize> = HashMap::new();
 
     for track in tracks {
         let norm_title = normalize_dedup_key(&track.title);
-        let norm_artist = track
-            .artist
-            .as_deref()
-            .map(normalize_dedup_key)
-            .unwrap_or_default();
+        let norm_artist = track.artist.as_deref().and_then(|artist| {
+            if let Some(cached) = artists.get(artist) {
+                return cached.clone();
+            }
+            let normalized = normalize_dedup_key(artist);
+            let key =
+                (!is_unknown_artist_for_dedup(&normalized)).then(|| std::rc::Rc::from(normalized));
+            artists.insert(artist.to_owned(), key.clone());
+            key
+        });
 
-        if !norm_title.is_empty() && !is_unknown_artist_for_dedup(&norm_artist) {
+        if let Some(norm_artist) = norm_artist.filter(|_| !norm_title.is_empty()) {
             let dur_ms = track.duration_ms.unwrap_or(0);
             let slots = tagged_buckets.entry((norm_title, norm_artist)).or_default();
             let matched_slot = slots.iter().copied().find(|&idx| {
@@ -1953,6 +2235,340 @@ pub fn deduplicate_tracks(tracks: Vec<Track>) -> Vec<Track> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn metadata_rescan_prefers_primary_tags_and_keeps_saved_edits() {
+        use lofty::file::{FileType, TaggedFile};
+        use lofty::properties::FileProperties;
+        use lofty::tag::{Tag, TagType};
+
+        let dir =
+            std::env::temp_dir().join(format!("lirvelo-metadata-rescan-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("library.sqlite").to_string_lossy().into_owned();
+        let media = dir.join("filename fallback.mp3");
+        let conn = get_connection(&db).unwrap();
+
+        let mut primary = Tag::new(TagType::Id3v2);
+        primary.set_title("Authoritative title".into());
+        let mut secondary = Tag::new(TagType::Id3v1);
+        secondary.set_title("Secondary title".into());
+        secondary.set_artist("Secondary artist".into());
+        let tagged = TaggedFile::new(
+            FileType::Mpeg,
+            FileProperties::default(),
+            vec![secondary, primary],
+        );
+        let parsed = build_parsed_track(&media, 1, 100, &dir, None, Some(tagged));
+        assert_eq!(parsed.title, "Authoritative title");
+        assert_eq!(parsed.artist.as_deref(), Some("Secondary artist"));
+
+        let upsert = |track: &ParsedTrack| {
+            let tx = conn.unchecked_transaction().unwrap();
+            upsert_parsed_track(&tx, &mut tx.prepare(UPSERT_TRACK_SQL).unwrap(), track, 1).unwrap();
+            tx.commit().unwrap();
+        };
+        let read = || {
+            conn.query_row(
+                "SELECT id, title, artist, album, year, search_text FROM tracks",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, Option<i64>>(4)?,
+                        row.get::<_, String>(5)?,
+                    ))
+                },
+            )
+            .unwrap()
+        };
+        upsert(&parsed);
+        let mut fallback = build_parsed_track(&media, 2, 100, &dir, None, None);
+        upsert(&fallback);
+        assert_eq!(read().1, "Authoritative title");
+        assert!(read().5.contains("authoritative title secondary artist"));
+        assert!(!read().5.contains("filename fallback"));
+        let id = read().0;
+
+        crate::api::metadata::apply_track_metadata(
+            db,
+            dir.to_string_lossy().into_owned(),
+            id,
+            "Edited title".into(),
+            "Edited artist".into(),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        fallback.file_modified = 3;
+        upsert(&fallback);
+        let mut incoming = parsed;
+        incoming.album = Some("Album in the file".into());
+        incoming.year = Some(2023);
+        upsert(&incoming);
+        let (saved_id, title, artist, album, year, search) = read();
+        assert_eq!(saved_id, id);
+        assert_eq!(title, "Edited title");
+        assert_eq!(artist.as_deref(), Some("Edited artist"));
+        assert_eq!((album, year), (None, None));
+        assert!(search.contains("edited title edited artist"));
+        assert!(!search.contains("authoritative title"));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn schema_v12_preserves_duplicate_tracks_and_same_named_playlists() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON").unwrap();
+        migrate(&conn).unwrap();
+        conn.execute_batch(
+            "DROP TABLE playlist_entries;
+             CREATE TABLE playlist_entries (
+                 playlist_id INTEGER REFERENCES playlists(id) ON DELETE CASCADE,
+                 position INTEGER NOT NULL,
+                 track_id INTEGER REFERENCES tracks(id) ON DELETE CASCADE,
+                 PRIMARY KEY (playlist_id, position)
+             );
+             INSERT INTO tracks(id,path,title,file_modified,added_at)
+                 VALUES(1,'/a.flac','A',0,0),(2,'/b.flac','B',0,0);
+             INSERT INTO playlists VALUES(5,'Mix',0,0),(6,'Mix',0,0);
+             INSERT INTO playlist_entries VALUES(5,9,1),(5,2,1),(5,6,2),(6,4,2);
+             PRAGMA user_version = 11;",
+        )
+        .unwrap();
+
+        migrate(&conn).unwrap();
+        let entries = || {
+            conn.prepare("SELECT entry_id,playlist_id,position,track_id FROM playlist_entries ORDER BY playlist_id,position")
+                .unwrap().query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)))
+                .unwrap().collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        let saved = entries();
+        assert_eq!(
+            saved,
+            [(1, 5, 2, 1), (2, 5, 6, 2), (3, 5, 9, 1), (4, 6, 4, 2)]
+        );
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM playlists WHERE name='Mix'", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+        migrate(&conn).unwrap();
+        assert_eq!(entries(), saved);
+        conn.execute("DELETE FROM playlists WHERE id=6", [])
+            .unwrap();
+        assert_eq!(entries().len(), 3);
+    }
+
+    fn scan_volume(root: &Path, completed: bool) -> ScanVolume {
+        ScanVolume {
+            scope: root.to_string_lossy().into_owned(),
+            completed,
+        }
+    }
+
+    fn scan_item(path: &Path) -> MediaPath {
+        MediaPath {
+            path: path.to_string_lossy().into_owned(),
+            file_modified: 1,
+        }
+    }
+
+    #[test]
+    fn incomplete_scan_and_permission_failure_preserve_links_until_track_reappears() {
+        let root =
+            std::env::temp_dir().join(format!("lirvelo-partial-scan-{}", std::process::id()));
+        let covers = root.join("covers");
+        fs::create_dir_all(&covers).unwrap();
+        let missing = root.join("linked.flac");
+        let seen = root.join("seen.flac");
+        fs::write(&seen, b"audio fixture").unwrap();
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON").unwrap();
+        migrate(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO tracks(id,path,title,file_modified,added_at,search_text) VALUES(41,?1,'Linked',1,9,'linked')",
+            [&scan_item(&missing).path],
+        )
+        .unwrap();
+        conn.execute_batch(
+            "INSERT INTO playlists VALUES(1,'Roadtrip',1,1);
+             INSERT INTO playlist_entries(playlist_id,position,track_id) VALUES(1,0,41);
+             INSERT INTO favorites VALUES(41,4);
+             INSERT INTO lyrics(track_id,source,plain,status,fetched_at,last_attempt_at)
+                 VALUES(41,'manual','custom text','found',10,10);
+             INSERT INTO play_stats VALUES(41,7,16);",
+        )
+        .unwrap();
+        let linked_data = || {
+            conn.query_row(
+                "SELECT t.id,t.unavailable,pe.position,f.added_at,l.plain,p.play_count,p.last_played
+                 FROM tracks t JOIN playlist_entries pe ON pe.track_id=t.id
+                 JOIN favorites f ON f.track_id=t.id JOIN lyrics l ON l.track_id=t.id
+                 JOIN play_stats p ON p.track_id=t.id WHERE t.path=?1",
+                [&scan_item(&missing).path],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?, r.get::<_, String>(4)?, r.get::<_, i64>(5)?,
+                    r.get::<_, i64>(6)?)),
+            ).unwrap()
+        };
+
+        index_file(&conn, &seen, 1, &covers).unwrap();
+        run_incremental_scan(
+            &conn,
+            &covers,
+            vec![scan_item(&seen)],
+            &[scan_volume(&root, false)],
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(linked_data(), (41, 1, 0, 4, "custom text".into(), 7, 16));
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+        assert!(conn
+            .prepare(&search_tracks_sql(None))
+            .unwrap()
+            .query_map(["Linked", "%linked%"], map_track)
+            .unwrap()
+            .next()
+            .is_none());
+
+        // The provider listed the file, but metadata access failed. A later
+        // NotFound result must not override the observed permission error.
+        conn.execute("UPDATE tracks SET unavailable=0 WHERE id=41", [])
+            .unwrap();
+        let probe_calls = std::cell::Cell::new(0);
+        run_scan(
+            &conn,
+            &covers,
+            vec![scan_item(&seen), scan_item(&missing)],
+            &[scan_volume(&root, true)],
+            |_| {},
+            parse_audio_metadata,
+            |path| {
+                if path == missing {
+                    let call = probe_calls.get();
+                    probe_calls.set(call + 1);
+                    return Err(if call == 0 {
+                        ErrorKind::PermissionDenied
+                    } else {
+                        ErrorKind::NotFound
+                    }
+                    .into());
+                }
+                fs::metadata(path)
+            },
+        )
+        .unwrap();
+        assert_eq!(probe_calls.get(), 1);
+        assert_eq!(linked_data(), (41, 1, 0, 4, "custom text".into(), 7, 16));
+
+        fs::write(&missing, b"returning fixture").unwrap();
+        run_incremental_scan(
+            &conn,
+            &covers,
+            vec![scan_item(&seen), scan_item(&missing)],
+            &[scan_volume(&root, true)],
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(linked_data(), (41, 0, 0, 4, "custom text".into(), 7, 16));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn tag_parser_panic_marks_existing_track_unavailable_and_skips_new_track() {
+        let root = std::env::temp_dir().join(format!("lirvelo-panic-scan-{}", std::process::id()));
+        let covers = root.join("covers");
+        fs::create_dir_all(&covers).unwrap();
+        let existing = root.join("existing.flac");
+        let new = root.join("new.flac");
+        let normal = root.join("normal.flac");
+        for file in [&existing, &new, &normal] {
+            fs::write(file, b"audio fixture").unwrap();
+        }
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO tracks(id,path,title,file_modified,added_at) VALUES(42,?1,'Saved title',0,9)",
+            [&scan_item(&existing).path],
+        ).unwrap();
+        let stats = run_scan(
+            &conn,
+            &covers,
+            vec![scan_item(&existing), scan_item(&new), scan_item(&normal)],
+            &[scan_volume(&root, true)],
+            |_| {},
+            |path, modified, size, covers, cache| {
+                if path != normal {
+                    panic!("simulated tag parser panic");
+                }
+                parse_audio_metadata(path, modified, size, covers, cache)
+            },
+            |path| fs::metadata(path),
+        )
+        .unwrap();
+
+        assert_eq!(stats.indexed, 1);
+        assert_eq!(
+            conn.query_row(
+                "SELECT title, unavailable FROM tracks WHERE id=42",
+                [],
+                |r| { Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)) }
+            )
+            .unwrap(),
+            ("Saved title".into(), 1)
+        );
+        assert!(!conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM tracks WHERE path=?1)",
+                [&scan_item(&new).path],
+                |r| r.get::<_, bool>(0)
+            )
+            .unwrap());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn schema_v10_adds_availability_and_repairs_early_v11() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        conn.execute("INSERT INTO tracks(id,path,title,file_modified,added_at) VALUES(17,'/track.flac','Track',1,1)", []).unwrap();
+        for old_version in [10, 11] {
+            conn.execute_batch("ALTER TABLE tracks DROP COLUMN unavailable;")
+                .unwrap();
+            conn.pragma_update(None, "user_version", old_version)
+                .unwrap();
+            migrate(&conn).unwrap();
+            assert_eq!(
+                conn.pragma_query_value(None, "user_version", |r| r.get::<_, i32>(0))
+                    .unwrap(),
+                SCHEMA_VERSION
+            );
+            assert_eq!(
+                conn.query_row("SELECT id,unavailable FROM tracks", [], |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+                })
+                .unwrap(),
+                (17, 0)
+            );
+        }
+        conn.execute("UPDATE tracks SET unavailable=1", []).unwrap();
+        migrate(&conn).unwrap();
+        assert_eq!(
+            conn.query_row("SELECT unavailable FROM tracks", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
 
     #[test]
     fn opus_q78_matches_replaygain_reference() {
@@ -2294,7 +2910,7 @@ mod tests {
         let c = Connection::open_in_memory().unwrap();
         migrate(&c).unwrap();
         c.execute(
-            "INSERT INTO tracks(path,title,file_modified,added_at,unreadable) VALUES('track.flac','Track',42,1,0)",
+            "INSERT INTO tracks(path,title,file_modified,added_at,unreadable) VALUES('/storage/emulated/0/track.flac','Track',42,1,0)",
             [],
         )
         .unwrap();
@@ -2305,7 +2921,15 @@ mod tests {
             [],
         )
         .unwrap();
-        remove_missing_tracks(&c, &[]).unwrap();
+        remove_missing_tracks_with_mount_check(
+            &c,
+            &HashSet::new(),
+            &HashSet::new(),
+            &[scan_volume(Path::new("/storage/emulated/0"), true)],
+            |_| true,
+            |_| Err(ErrorKind::NotFound.into()),
+        )
+        .unwrap();
         let counts: (i64, i64, i64) = c
             .query_row(
                 "SELECT (SELECT count(*) FROM tracks),(SELECT count(*) FROM favorites),(SELECT count(*) FROM play_stats)",
@@ -2433,12 +3057,14 @@ mod tests {
             },
         ];
 
-        let stats1 = run_incremental_scan(&conn, &covers, items1.clone(), |_| {}).unwrap();
+        let volumes = [scan_volume(&root, true)];
+        let stats1 =
+            run_incremental_scan(&conn, &covers, items1.clone(), &volumes, |_| {}).unwrap();
         assert_eq!(stats1.indexed, 2);
         assert_eq!(stats1.skipped, 0);
 
         // Second scan with identical mtime & size must skip both without parsing.
-        let stats2 = run_incremental_scan(&conn, &covers, items1, |_| {}).unwrap();
+        let stats2 = run_incremental_scan(&conn, &covers, items1, &volumes, |_| {}).unwrap();
         assert_eq!(stats2.indexed, 0);
         assert_eq!(stats2.skipped, 2);
 
@@ -2449,7 +3075,7 @@ mod tests {
             path: f1.to_string_lossy().to_string(),
             file_modified: 1000, // same mtime, different size
         }];
-        let stats3 = run_incremental_scan(&conn, &covers, items3, |_| {}).unwrap();
+        let stats3 = run_incremental_scan(&conn, &covers, items3, &volumes, |_| {}).unwrap();
         assert_eq!(stats3.indexed, 1);
         assert_eq!(stats3.skipped, 0);
 
@@ -2563,6 +3189,7 @@ mod tests {
                 path: wav_path.to_string_lossy().to_string(),
                 file_modified: 5555,
             }],
+            &[],
             |_| {},
         )
         .unwrap();
@@ -2665,7 +3292,7 @@ mod tests {
         }];
 
         // Pass 1: discovers sidecar cover.png and caches resized JPEG.
-        let stats1 = run_incremental_scan(&conn, &covers, input.clone(), |_| {}).unwrap();
+        let stats1 = run_incremental_scan(&conn, &covers, input.clone(), &[], |_| {}).unwrap();
         assert_eq!(stats1.indexed, 1);
         let cp1: Option<String> = conn
             .query_row("SELECT cover_path FROM tracks LIMIT 1", [], |r| r.get(0))
@@ -2674,14 +3301,14 @@ mod tests {
         assert!(Path::new(&cp1).is_file());
 
         // Pass 2: unchanged file & intact cover -> skipped.
-        let stats2 = run_incremental_scan(&conn, &covers, input.clone(), |_| {}).unwrap();
+        let stats2 = run_incremental_scan(&conn, &covers, input.clone(), &[], |_| {}).unwrap();
         assert_eq!(stats2.skipped, 1);
         assert_eq!(stats2.indexed, 0);
 
         // Pass 3: delete cached cover file -> incremental scan detects missing cover and regenerates it!
         std::fs::remove_file(&cp1).unwrap();
         assert!(!Path::new(&cp1).exists());
-        let stats3 = run_incremental_scan(&conn, &covers, input, |_| {}).unwrap();
+        let stats3 = run_incremental_scan(&conn, &covers, input, &[], |_| {}).unwrap();
         assert_eq!(stats3.indexed, 1);
         assert_eq!(stats3.skipped, 0);
         assert!(Path::new(&cp1).is_file());
@@ -2710,7 +3337,7 @@ mod tests {
         migrate(&conn).unwrap();
 
         let mut events: Vec<ScanProgress> = Vec::new();
-        let stats = run_incremental_scan(&conn, &covers, items, |ev| {
+        let stats = run_incremental_scan(&conn, &covers, items, &[], |ev| {
             events.push(ev);
         })
         .unwrap();
@@ -2995,6 +3622,16 @@ mod tests {
                 fetched_at INTEGER NOT NULL,
                 last_attempt_at INTEGER NOT NULL
             );
+            CREATE TABLE playlists (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+                created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+            );
+            CREATE TABLE playlist_entries (
+                playlist_id INTEGER REFERENCES playlists(id) ON DELETE CASCADE,
+                position INTEGER NOT NULL,
+                track_id INTEGER REFERENCES tracks(id) ON DELETE CASCADE,
+                PRIMARY KEY (playlist_id, position)
+            );
             INSERT INTO tracks(id,path,title,file_modified,file_size,added_at) VALUES (1,'/a.flac','A',1,424242,1);
             INSERT INTO lyrics(track_id,source,status,fetched_at,last_attempt_at) VALUES (1,'cascade','not_found',100,555);
             PRAGMA user_version = 9;",
@@ -3049,6 +3686,7 @@ mod tests {
     #[test]
     fn remove_missing_tracks_preserves_unmounted_sd_volume_and_prunes_mounted_missing() {
         let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON").unwrap();
         migrate(&conn).unwrap();
 
         conn.execute(
@@ -3071,9 +3709,21 @@ mod tests {
         )
         .unwrap();
 
-        let seen = vec!["/storage/emulated/0/Music/keep.flac".to_string()];
-        remove_missing_tracks_with_mount_check(&conn, &seen, |root| root == "/storage/ABCD-EF01")
-            .unwrap();
+        let seen = HashSet::from(["/storage/emulated/0/Music/keep.flac".to_string()]);
+        let volumes = [
+            scan_volume(Path::new("/storage/emulated/0"), true),
+            scan_volume(Path::new("/storage/1234-5678"), true),
+            scan_volume(Path::new("/storage/ABCD-EF01"), true),
+        ];
+        remove_missing_tracks_with_mount_check(
+            &conn,
+            &seen,
+            &HashSet::new(),
+            &volumes,
+            |root| root != Path::new("/storage/1234-5678"),
+            |_| Err(ErrorKind::NotFound.into()),
+        )
+        .unwrap();
 
         let remaining_ids: Vec<i64> = {
             let mut stmt = conn
@@ -3085,6 +3735,12 @@ mod tests {
                 .collect()
         };
         assert_eq!(remaining_ids, vec![1, 3]);
+        assert_eq!(
+            conn.query_row("SELECT unavailable FROM tracks WHERE id = 3", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            1,
+        );
 
         let playlist_track_ids: Vec<i64> = {
             let mut stmt = conn
@@ -3104,7 +3760,7 @@ mod tests {
         migrate(&conn).unwrap();
 
         let insert_or_update = |path: &str, title: &str, cover: Option<&str>| {
-            conn.execute(
+            conn.query_row(
                 UPSERT_TRACK_SQL,
                 params![
                     path,
@@ -3131,7 +3787,9 @@ mod tests {
                     Option::<f64>::None,
                     Option::<f64>::None,
                     Option::<f64>::None,
+                    true,
                 ],
+                |_| Ok(()),
             )
             .unwrap();
         };

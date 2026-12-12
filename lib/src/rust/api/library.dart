@@ -7,9 +7,9 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `cache_cover_dedup`, `escape_like_pattern`, `find_sidecar_cover_bytes`, `get_connection`, `get_migrated`, `get_pool`, `has_duplicate_copy_marker`, `index_file`, `is_audio`, `is_better_duplicate_copy`, `is_lossless_track`, `is_unknown_artist_for_dedup`, `list_group`, `map_track`, `migrate`, `normalize_dedup_key`, `now`, `open_connection`, `parse_audio_metadata`, `parse_opus_r128`, `parse_replaygain`, `parse_year_str`, `preload_cover_cache`, `removable_storage_volume_root`, `remove_missing_tracks_with_mount_check`, `remove_missing_tracks`, `run_incremental_scan`, `validate_safe_file_path`
+// These functions are ignored because they are not marked as `pub`: `add_track_availability`, `build_parsed_track`, `cache_cover_dedup`, `clean_tag_text`, `ensure_track_metadata_overrides`, `escape_like_pattern`, `find_sidecar_cover_bytes`, `get_connection`, `get_migrated`, `get_pool`, `has_duplicate_copy_marker`, `index_file`, `is_audio`, `is_better_duplicate_copy`, `is_lossless_track`, `is_unknown_artist_for_dedup`, `list_group`, `map_track`, `migrate_library_sort`, `migrate_playlist_entry_ids`, `migrate`, `normalize_dedup_key`, `now`, `open_connection`, `parse_audio_metadata`, `parse_opus_r128`, `parse_replaygain`, `parse_year_str`, `preload_cover_cache`, `removable_storage_volume_root`, `remove_missing_tracks_with_mount_check`, `run_incremental_scan`, `run_scan`, `search_tracks_sql`, `track_search_fields`, `upsert_parsed_track`, `validate_safe_file_path`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `IncrementalScanStats`, `ParsedTrack`, `PooledConn`, `ScanProgress`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `deref_mut`, `deref`, `drop`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `deref_mut`, `deref`, `drop`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 // These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `default`
 
 Future<String> normalizeForSearch({required String text}) =>
@@ -52,10 +52,12 @@ Stream<String> scanPaths({
   required String dbPath,
   required String cacheDir,
   required List<MediaPath> paths,
+  required List<ScanVolume> volumes,
 }) => RustLib.instance.api.crateApiLibraryScanPaths(
   dbPath: dbPath,
   cacheDir: cacheDir,
   paths: paths,
+  volumes: volumes,
 );
 
 Future<bool> shouldCountPlay({
@@ -192,6 +194,24 @@ class SavedPlaybackState {
           queueTrackIds == other.queueTrackIds &&
           currentIndex == other.currentIndex &&
           positionMs == other.positionMs;
+}
+
+class ScanVolume {
+  final String scope;
+  final bool completed;
+
+  const ScanVolume({required this.scope, required this.completed});
+
+  @override
+  int get hashCode => scope.hashCode ^ completed.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ScanVolume &&
+          runtimeType == other.runtimeType &&
+          scope == other.scope &&
+          completed == other.completed;
 }
 
 class Track {

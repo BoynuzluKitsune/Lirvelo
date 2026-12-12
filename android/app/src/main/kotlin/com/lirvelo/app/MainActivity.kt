@@ -4,7 +4,8 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.database.Cursor
+import android.os.Environment
+import android.os.storage.StorageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -123,20 +124,21 @@ class MainActivity : AudioServiceActivity() {
                     }
                 }
                 "queryAudio" -> {
-                    if (ContextCompat.checkSelfPermission(this, audioPermission) != PackageManager.PERMISSION_GRANTED) {
-                        result.error("permission_denied", "READ_MEDIA_AUDIO is not granted", null)
-                    } else {
-                        Thread {
-                            try {
-                                val files = queryAudioFiles()
-                                runOnUiThread { result.success(files) }
-                            } catch (e: SecurityException) {
-                                runOnUiThread { result.error("permission_revoked", e.message, null) }
-                            } catch (e: Exception) {
-                                runOnUiThread { result.error("query_failed", e.message, null) }
-                            }
-                        }.start()
-                    }
+                    val scanTiming = call.argument<Boolean>("scanTiming") == true
+                    Thread {
+                        try {
+                            val start = if (scanTiming) System.nanoTime() else 0L
+                            val snapshot = queryAudioFiles()
+                            val timedSnapshot = if (scanTiming) {
+                                val elapsedUs = (System.nanoTime() - start) / 1000
+                                android.util.Log.i("Lirvelo", "scan_timing media_store_enumeration_us=$elapsedUs")
+                                snapshot + ("nativeQueryUs" to elapsedUs)
+                            } else snapshot
+                            runOnUiThread { result.success(timedSnapshot) }
+                        } catch (e: Exception) {
+                            runOnUiThread { result.error("query_failed", e.message, null) }
+                        }
+                    }.start()
                 }
                 else -> result.notImplemented()
             }
@@ -503,54 +505,93 @@ class MainActivity : AudioServiceActivity() {
         "mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "aiff", "wv"
     )
 
-    private fun queryAudioFiles(): List<Map<String, Any>> {
+    @Suppress("DEPRECATION")
+    private fun queryAudioFiles(): Map<String, Any> {
         val seenPaths = LinkedHashSet<String>()
         val files = mutableListOf<Map<String, Any>>()
-
-        val volumeUris = LinkedHashSet<Uri>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            try {
-                for (volumeName in MediaStore.getExternalVolumeNames(this)) {
-                    volumeUris += MediaStore.Audio.Media.getContentUri(volumeName)
-                }
-            } catch (_: Exception) {
-                // Fall back to EXTERNAL_CONTENT_URI below if volume enumeration fails.
-            }
+        val completedVolumes = linkedMapOf<String, Boolean>()
+        val primaryScope = Environment.getExternalStorageDirectory().absolutePath
+        val hasPermission = {
+            ContextCompat.checkSelfPermission(this, audioPermission) == PackageManager.PERMISSION_GRANTED
         }
-        volumeUris += MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
 
-        @Suppress("DEPRECATION")
         val dataCol = MediaStore.Audio.Media.DATA
         val projection = arrayOf(dataCol, MediaStore.Audio.Media.DATE_MODIFIED)
         val selection = "COALESCE(${MediaStore.Audio.Media.IS_RINGTONE}, 0) = 0 AND COALESCE(${MediaStore.Audio.Media.IS_ALARM}, 0) = 0 AND COALESCE(${MediaStore.Audio.Media.IS_NOTIFICATION}, 0) = 0"
 
-        for (uri in volumeUris) {
-            val cursor: Cursor? = try {
-                contentResolver.query(uri, projection, selection, null, "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC")
-            } catch (_: Exception) {
-                try {
-                    contentResolver.query(uri, projection, null, null, null)
-                } catch (_: Exception) {
-                    null
-                }
-            }
+        fun isMounted(scope: String): Boolean = try {
+            val state = Environment.getExternalStorageState(File(scope))
+            state == Environment.MEDIA_MOUNTED || state == Environment.MEDIA_MOUNTED_READ_ONLY
+        } catch (_: Exception) {
+            false
+        }
 
-            cursor?.use {
-                val pathColumn = it.getColumnIndex(dataCol)
-                val modifiedColumn = it.getColumnIndex(MediaStore.Audio.Media.DATE_MODIFIED)
-                if (pathColumn >= 0) {
+        fun queryVolume(uri: Uri, filter: String?, scope: String? = null): Boolean {
+            if (!hasPermission()) return false
+            return try {
+                val cursor = contentResolver.query(
+                    uri, projection, filter, null,
+                    filter?.let { "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC" },
+                ) ?: return false
+                cursor.use {
+                    val pathColumn = it.getColumnIndexOrThrow(dataCol)
+                    val modifiedColumn = it.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_MODIFIED)
+                    val expectedRows = it.count
+                    var readRows = 0
+                    var complete = true
                     while (it.moveToNext()) {
-                        val path = it.getString(pathColumn)?.takeIf(String::isNotBlank) ?: continue
-                        val mod = if (modifiedColumn >= 0) it.getLong(modifiedColumn) else 0L
-                        if (seenPaths.add(path)) {
-                            files += mapOf("path" to path, "fileModified" to mod)
+                        readRows++
+                        val path = it.getString(pathColumn)?.takeIf(String::isNotBlank)
+                        if (path == null) {
+                            complete = false
+                        } else {
+                            if (scope != null && !path.startsWith("$scope/")) complete = false
+                            if (seenPaths.add(path)) {
+                                files += mapOf("path" to path, "fileModified" to it.getLong(modifiedColumn))
+                            }
                         }
                     }
+                    complete && readRows == expectedRows && hasPermission()
                 }
+            } catch (_: Exception) {
+                false
             }
         }
 
-        if (files.isEmpty()) {
+        val perVolumeUris = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                val storage = getSystemService(StorageManager::class.java)
+                MediaStore.getExternalVolumeNames(this).associateWith { name ->
+                    if (name == MediaStore.VOLUME_EXTERNAL_PRIMARY) {
+                        primaryScope
+                    } else {
+                        storage?.storageVolumes?.firstNotNullOfOrNull { volume ->
+                            volume.uuid?.takeIf { it.equals(name, ignoreCase = true) }
+                        }?.let { "/storage/$it" }
+                    }
+                }
+            } catch (_: Exception) {
+                emptyMap()
+            }
+        } else {
+            emptyMap()
+        }
+        completedVolumes[primaryScope] = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            for ((name, scope) in perVolumeUris) {
+                val mounted = scope != null && isMounted(scope)
+                val completed = queryVolume(MediaStore.Audio.Media.getContentUri(name), selection, scope)
+                if (scope != null) completedVolumes[scope] = mounted && completed && isMounted(scope)
+            }
+        }
+        if (perVolumeUris.isEmpty() || completedVolumes.values.any { !it } || perVolumeUris.values.any { it == null }) {
+            // Aggregate/fallback results can add files but cannot certify a physical volume.
+            val external = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            if (!queryVolume(external, selection)) queryVolume(external, null)
+        }
+
+        if (files.isEmpty() && hasPermission()) {
+            completedVolumes.replaceAll { _, _ -> false }
             val fallbackDirs = listOf(
                 android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MUSIC),
                 android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS),
@@ -564,7 +605,14 @@ class MainActivity : AudioServiceActivity() {
             }
         }
 
-        return files
+        val permissionGranted = hasPermission()
+        return mapOf(
+            "files" to files,
+            "volumes" to completedVolumes.map { (scope, completed) ->
+                mapOf("scope" to scope, "completed" to (completed && permissionGranted))
+            },
+            "permissionGranted" to permissionGranted,
+        )
     }
 
     private fun collectAudioFilesRecursively(

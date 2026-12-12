@@ -1,4 +1,6 @@
-use crate::api::library::{get_connection, map_track, normalize_for_search, Track, TRACK_SELECT};
+use crate::api::library::{
+    get_connection, map_track, normalize_for_search, track_search_fields, Track, TRACK_SELECT,
+};
 use crate::online_http::ConsentRequest;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -587,31 +589,38 @@ pub fn apply_track_metadata(
         }
     }
 
-    let norm_title = normalize_for_search(&title);
-    let norm_art = normalize_for_search(&artist);
-    let norm_alb = album
-        .as_deref()
-        .map(normalize_for_search)
-        .unwrap_or_default();
-    let search_text = format!("{norm_title} {norm_art} {norm_alb}");
-
-    if let Some(cp) = new_cover_path {
-        conn.execute(
-            "UPDATE tracks SET title=?1, artist=?2, album=?3, year=?4, cover_path=?5, search_text=?6, norm_artist=?7, norm_album=?8 WHERE id=?9",
-            params![title, artist, album, year, cp, search_text, norm_art, norm_alb, track_id],
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let album_artist: Option<String> = tx
+        .query_row(
+            "SELECT album_artist FROM tracks WHERE id = ?1",
+            [track_id],
+            |row| row.get(0),
         )
         .map_err(|e| e.to_string())?;
-    } else {
-        conn.execute(
-            "UPDATE tracks SET title=?1, artist=?2, album=?3, year=?4, search_text=?5, norm_artist=?6, norm_album=?7 WHERE id=?8",
-            params![title, artist, album, year, search_text, norm_art, norm_alb, track_id],
-        )
-        .map_err(|e| e.to_string())?;
-    }
+    let (search_text, norm_art, norm_alb) = track_search_fields(
+        &title,
+        Some(&artist),
+        album.as_deref(),
+        album_artist.as_deref(),
+    );
+    tx.execute(
+        "UPDATE tracks SET title=?1, artist=?2, album=?3, year=?4,
+         cover_path=COALESCE(?5,cover_path), search_text=?6, norm_artist=?7, norm_album=?8 WHERE id=?9",
+        params![title, artist, album, year, new_cover_path, search_text, norm_art, norm_alb, track_id],
+    ).map_err(|e| e.to_string())?;
+    tx.execute(
+        "INSERT INTO track_metadata_overrides(track_id,cover_edited) VALUES(?1,?2)
+         ON CONFLICT(track_id) DO UPDATE SET cover_edited=cover_edited OR excluded.cover_edited",
+        params![track_id, new_cover_path.is_some()],
+    )
+    .map_err(|e| e.to_string())?;
 
     let sql = format!("{TRACK_SELECT} WHERE t.id = ?1");
-    conn.query_row(&sql, [track_id], map_track)
-        .map_err(|e| e.to_string())
+    let updated = tx
+        .query_row(&sql, [track_id], map_track)
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(updated)
 }
 
 fn urlencode(s: &str) -> String {

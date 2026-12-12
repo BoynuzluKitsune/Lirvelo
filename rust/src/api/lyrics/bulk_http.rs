@@ -13,7 +13,6 @@ thread_local! {
 const MAX_RETRIES: u32 = 3;
 const MAX_WAIT: Duration = Duration::from_secs(10);
 
-#[derive(Default)]
 pub(super) struct BulkHttp {
     cooldowns: Mutex<[Option<Instant>; 6]>,
 }
@@ -37,10 +36,12 @@ pub(super) fn take_transient() -> bool {
 }
 
 pub(super) trait ProviderSend {
+    #[flutter_rust_bridge::frb(ignore)]
     fn send_for(self, provider: ProviderId) -> Result<Response, String>;
 }
 
 impl ProviderSend for RequestBuilder {
+    #[flutter_rust_bridge::frb(ignore)]
     fn send_for(self, provider: ProviderId) -> Result<Response, String> {
         let http = HTTP.get();
         let Some(http) = http else {
@@ -80,6 +81,12 @@ impl ProviderSend for RequestBuilder {
 }
 
 impl BulkHttp {
+    pub(super) fn new() -> Self {
+        Self {
+            cooldowns: Mutex::new([None; 6]),
+        }
+    }
+
     pub(super) fn request<R>(
         &self,
         provider: ProviderId,
@@ -219,7 +226,7 @@ fn retry_after_decodes_delta_seconds_and_http_date() {
 #[test]
 fn shared_cooldown_blocks_only_the_throttled_provider() {
     for header in ["3600", "Fri, 31 Dec 9999 23:59:59 GMT"] {
-        let http = BulkHttp::default();
+        let http = BulkHttp::new();
         let requests = Cell::new(0);
         let first = http.request(
             ProviderId::Lrclib,
@@ -262,7 +269,7 @@ fn missing_retry_after_is_bounded_and_wait_can_be_cancelled() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
 
-    let http = BulkHttp::default();
+    let http = BulkHttp::new();
     let requests = Cell::new(0);
     let started = Instant::now();
     assert!(http
@@ -280,7 +287,7 @@ fn missing_retry_after_is_bounded_and_wait_can_be_cancelled() {
     assert_eq!(requests.get(), 4);
     assert!(started.elapsed() >= Duration::from_millis(1750));
 
-    let http = BulkHttp::default();
+    let http = BulkHttp::new();
     let permit = AtomicBool::new(true);
     let (tx, rx) = mpsc::channel();
     std::thread::scope(|scope| {
