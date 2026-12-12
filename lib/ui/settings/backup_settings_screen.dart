@@ -10,9 +10,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:lirvelo/core/app_logger.dart';
 import 'package:lirvelo/core/app_paths.dart';
+import 'package:lirvelo/core/backup_files.dart';
 import 'package:lirvelo/core/backup_validator.dart';
 import 'package:lirvelo/l10n/app_strings.dart';
-import 'package:lirvelo/library/library_controller.dart' show libraryProvider;
 import 'package:lirvelo/library/library_filter_controller.dart';
 import 'package:lirvelo/playback/lyrics_controller.dart';
 import 'package:lirvelo/playback/replay_gain_controller.dart';
@@ -21,6 +21,7 @@ import 'package:lirvelo/src/rust/api/backup.dart' as rust_backup;
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:lirvelo/theme/theme_controller.dart';
 import 'package:lirvelo/ui/onboarding/onboarding_screen.dart';
+import 'package:lirvelo/library/library_refresh.dart';
 import 'package:lirvelo/ui/settings/settings_widgets.dart';
 
 class BackupSettingsScreen extends ConsumerStatefulWidget {
@@ -119,10 +120,7 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
     }
   }
 
-  List<File> _collectBackupJsonFiles(
-    List<Directory> dirs,
-    List<String> nameFragments,
-  ) {
+  List<File> _collectBackupJsonFiles(List<Directory> dirs) {
     final seen = <String>{};
     final matched = <File>[];
     for (final dir in dirs) {
@@ -130,11 +128,8 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
       try {
         if (!dir.existsSync()) continue;
         for (final entity in dir.listSync(followLinks: false)) {
-          if (entity is File) {
-            final name = p.basename(entity.path);
-            if (name.endsWith('.json') && nameFragments.any(name.contains)) {
-              matched.add(entity);
-            }
+          if (entity is File && companionSettingsFile(entity) != null) {
+            matched.add(entity);
           }
         }
       } catch (e) {
@@ -153,7 +148,9 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
   }
 
   Future<void> _exportBackup(AppStrings strings) async {
+    final settings = ref.read(appSettingsProvider).toJson();
     try {
+      BackupValidator.encodeSettingsBackup(settings);
       final dbPath = await AppPaths.databasePath();
       final targetDir = await AppPaths.backupsDir();
       final ts = DateTime.now().millisecondsSinceEpoch;
@@ -164,9 +161,9 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
         outputFilePath: file.path,
       );
 
-      final settingsFile = File(p.join(targetDir, 'lirvelo_settings_$ts.json'));
-      await settingsFile.writeAsString(
-        jsonEncode(ref.read(appSettingsProvider).toJson()),
+      await writeSettingsBackupAtomically(
+        companionSettingsFile(file)!,
+        settings,
       );
 
       if (mounted) {
@@ -179,14 +176,30 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
     } catch (e, st) {
       appLog('BackupSettingsScreen', '_exportBackup failed', e, st);
       if (mounted) {
-        LirveloToast.show(
-          ToastMessage(content: Text(strings.errorMessageLabel(e))),
-        );
+        final message = switch (e) {
+          'BACKUP_LIBRARY_SIZE_LIMIT' => strings.backupLibrarySizeLimit(
+            BackupValidator.maxLibraryBackupBytes ~/ (1024 * 1024),
+          ),
+          'BACKUP_LIBRARY_COUNT_LIMIT' => strings.backupLibraryCountLimit(
+            BackupValidator.maxPlaylists,
+            BackupValidator.maxTracksPerPlaylist,
+            BackupValidator.maxCollectionEntries,
+          ),
+          FormatException(message: BackupValidator.settingsSizeLimit) =>
+            strings.backupSettingsSizeLimit(
+              BackupValidator.maxSettingsBackupBytes ~/ 1024,
+            ),
+          _ => strings.errorMessageLabel(e),
+        };
+        LirveloToast.show(ToastMessage(content: Text(message)));
       }
     }
   }
 
   Future<void> _importBackup(AppStrings strings) async {
+    final refresh = ref.read(libraryRefreshProvider.notifier);
+    final settings = ref.read(appSettingsProvider.notifier);
+    final expectedSettings = ref.read(appSettingsProvider).toJson();
     try {
       final dbPath = await AppPaths.databasePath();
       final primaryBackupDir = Directory(await AppPaths.backupsDir());
@@ -198,10 +211,7 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
         Directory('/sdcard/Download'),
       ];
 
-      final jsonFiles = _collectBackupJsonFiles(searchDirs, const [
-        'lirvelo_backup',
-        'sonea_backup',
-      ]);
+      final jsonFiles = _collectBackupJsonFiles(searchDirs);
 
       if (jsonFiles.isEmpty) {
         if (mounted) {
@@ -212,42 +222,115 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
 
       await BackupValidator.validateLibraryBackupFile(jsonFiles.first);
 
-      await rust_backup.importBackupJson(
-        dbPath: dbPath,
-        inputFilePath: jsonFiles.first.path,
-      );
-
-      ref.invalidate(libraryProvider);
-
-      final settingsFiles = _collectBackupJsonFiles(searchDirs, const [
-        'lirvelo_settings',
-        'sonea_settings',
-      ]);
-      if (settingsFiles.isNotEmpty) {
-        try {
-          final sanitized =
-              await BackupValidator.validateAndSanitizeSettingsFile(
-                settingsFiles.first,
-              );
-          if (sanitized.isNotEmpty) {
-            await ref.read(appSettingsProvider.notifier).applyJson(sanitized);
-          }
-        } catch (e, st) {
-          appLog(
-            'BackupSettingsScreen',
-            'Companion settings restore skipped',
-            e,
-            st,
+      Future<String> restore({required bool replace}) =>
+          rust_backup.importBackupJson(
+            dbPath: dbPath,
+            inputFilePath: jsonFiles.first.path,
+            allowPlaylistReplacement: replace,
           );
+      String reportJson;
+      try {
+        reportJson = await restore(replace: false);
+      } catch (error) {
+        if (error is! String ||
+            !error.startsWith('BACKUP_PLAYLIST_REPLACEMENT_REQUIRED: ')) {
+          rethrow;
         }
+        if (!mounted) return;
+        final confirmed = await showMotionDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: Text(strings.backupPlaylistReplacementTitle),
+            content: Text(strings.backupPlaylistReplacementBody),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: Text(strings.cancel),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: Text(strings.backupReplacePlaylists),
+              ),
+            ],
+          ),
+        );
+        if (confirmed != true || !mounted) return;
+        reportJson = await restore(replace: true);
       }
 
+      final report = jsonDecode(reportJson) as Map<String, dynamic>;
+      final unmatched = report['unmatched_track_references'] as int;
+      String settingsStatus;
+      try {
+        final companion = companionSettingsFile(jsonFiles.first);
+        if (companion == null || !await companion.exists()) {
+          settingsStatus = strings.backupSettingsMissing;
+        } else {
+          final result = await BackupValidator.inspectSettingsBackup(
+            companion,
+            expectedSettings,
+          );
+          if (result.settings.isNotEmpty) {
+            await settings.applyJson(result.settings);
+          }
+          settingsStatus = strings.backupSettingsReport(
+            result.settings.length,
+            result.missing,
+            result.skipped,
+          );
+        }
+      } catch (e, st) {
+        appLog(
+          'BackupSettingsScreen',
+          'Companion settings restore incomplete',
+          e,
+          st,
+        );
+        settingsStatus = strings.backupSettingsIncomplete;
+      }
+
+      refresh.backupRestored();
       if (mounted) {
-        LirveloToast.show(ToastMessage(content: Text(strings.restoreSuccess)));
+        await showMotionDialog<void>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: Text(strings.restoreSuccess),
+            content: Text(
+              [
+                strings.backupUnmatchedTracks(unmatched),
+                settingsStatus,
+              ].join('\n'),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: Text(strings.close),
+              ),
+            ],
+          ),
+        );
       }
     } catch (e, st) {
       appLog('BackupSettingsScreen', '_importBackup failed', e, st);
       if (mounted) {
+        const conflictMarker = 'LEGACY_PLAYLIST_NAME_CONFLICT: ';
+        if (e is String && e.startsWith(conflictMarker)) {
+          final name = e.substring(conflictMarker.length);
+          await showMotionDialog<void>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              title: Text(strings.legacyBackupPlaylistConflictTitle),
+              content: Text(strings.legacyBackupPlaylistConflict(name)),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: Text(strings.close),
+                ),
+              ],
+            ),
+          );
+          return;
+        }
         LirveloToast.show(
           ToastMessage(content: Text(strings.errorMessageLabel(e))),
         );

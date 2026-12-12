@@ -434,6 +434,70 @@ class AppStrings {
   String get cancelTimer =>
       isTurkish ? 'Zamanlayıcıyı İptal Et' : 'Cancel Timer';
 
+  String get seekbarLabel => isTurkish ? 'Oynatma konumu' : 'Playback position';
+  String seekbarPercentage(int percentage) =>
+      isTurkish ? '%$percentage' : '$percentage%';
+
+  String seekbarPosition(Duration position, Duration total) {
+    String spokenDuration(Duration value) {
+      final minutes = value.inMinutes;
+      final seconds = value.inSeconds.remainder(60);
+      if (isTurkish) {
+        return [
+          if (minutes > 0) '$minutes dakika',
+          '$seconds saniye',
+        ].join(' ');
+      }
+      return [
+        if (minutes > 0) minutes == 1 ? '1 minute' : '$minutes minutes',
+        seconds == 1 ? '1 second' : '$seconds seconds',
+      ].join(' ');
+    }
+
+    final elapsed = spokenDuration(position);
+    final length = spokenDuration(total);
+    return isTurkish ? '$length içinde $elapsed' : '$elapsed of $length';
+  }
+
+  String get libraryHealthTitle =>
+      isTurkish ? 'Kütüphane Sağlık Taraması' : 'Library Health Scan';
+  String get libraryHealthDescription => isTurkish
+      ? 'Dosyaları ve kütüphane bilgilerini denetler. Hiçbir dosya veya kayıt değiştirilmez.'
+      : 'Checks files and library information without modifying either.';
+  String get healthStart => isTurkish ? 'Taramayı Başlat' : 'Start Scan';
+  String get healthCancelling =>
+      isTurkish ? 'Tarama durduruluyor…' : 'Stopping scan…';
+  String get healthCancelled =>
+      isTurkish ? 'Tarama iptal edildi.' : 'Scan cancelled.';
+  String get healthFailed => isTurkish
+      ? 'Sağlık taraması tamamlanamadı.'
+      : 'The health scan could not be completed.';
+  String healthProgress(bool hashing, int processed, int total) {
+    final phase = hashing
+        ? (isTurkish ? 'Kopyalar denetleniyor' : 'Checking duplicates')
+        : (isTurkish ? 'Parçalar denetleniyor' : 'Checking tracks');
+    return total == 0 ? phase : '$phase ($processed/$total)';
+  }
+
+  String get healthAllHealthy =>
+      isTurkish ? 'Sorun bulunamadı.' : 'All healthy';
+  String get healthUnavailable =>
+      isTurkish ? 'Erişilemeyen parçalar' : 'Unavailable tracks';
+  String get healthUnreadable =>
+      isTurkish ? 'Okunamayan dosyalar' : 'Unreadable files';
+  String get healthDuplicates =>
+      isTurkish ? 'Birebir kopya dosyalar' : 'Exact duplicate files';
+  String get healthMissingMetadata =>
+      isTurkish ? 'Eksik parça bilgileri' : 'Missing metadata';
+  String healthDuplicateGroup(int number, int count) => isTurkish
+      ? 'Kopya grubu $number ($count dosya)'
+      : 'Duplicate group $number ($count files)';
+  String get healthArtwork => isTurkish ? 'Kapak resmi' : 'Artwork';
+  String get healthTrackTitle => isTurkish ? 'Parça adı' : 'Title';
+  String get healthArtist => isTurkish ? 'Sanatçı' : 'Artist';
+  String get healthAlbum => isTurkish ? 'Albüm' : 'Album';
+  String get healthReplayGain => 'ReplayGain';
+
   // Backup & Restore
   String get exportBackup =>
       isTurkish ? 'Yedeği Dışa Aktar (JSON)' : 'Export Backup (JSON)';
@@ -443,6 +507,41 @@ class AppStrings {
       isTurkish ? 'Yedek oluşturuldu' : 'Backup created';
   String get restoreSuccess =>
       isTurkish ? 'Yedek geri yüklendi' : 'Backup restored';
+  String backupLibrarySizeLimit(int mib) => isTurkish
+      ? 'Kitaplık yedeği $mib MiB sınırını aşıyor.'
+      : 'The library backup exceeds the $mib MiB limit.';
+  String backupLibraryCountLimit(int playlists, int entries, int collection) =>
+      isTurkish
+      ? 'Yedek sınırları aşıldı. En fazla $playlists çalma listesi, liste başına $entries parça ve favoriler ile dinleme kayıtlarının her biri için $collection kayıt desteklenir.'
+      : 'Backup limits exceeded. The backup supports up to $playlists playlists, $entries entries per playlist, and $collection records each for favorites and play stats.';
+  String backupSettingsSizeLimit(int kib) => isTurkish
+      ? 'Ayar yedeği $kib KiB sınırını aşıyor.'
+      : 'The settings backup exceeds the $kib KiB limit.';
+  String backupUnmatchedTracks(int count) => isTurkish
+      ? 'Eşleşmeyen parça başvurusu sayısı $count.'
+      : 'Unmatched track references ($count).';
+  String get backupSettingsMissing => isTurkish
+      ? 'Yedeğe ait ayar dosyası bulunamadı.'
+      : 'The companion settings file is missing.';
+  String get backupSettingsIncomplete => isTurkish
+      ? 'Ayarların tümü geri yüklenemedi.'
+      : 'Some or all settings could not be restored.';
+  String backupSettingsReport(int applied, int missing, int skipped) =>
+      isTurkish
+      ? '$applied ayar uygulandı, $missing ayar yedekte yok, $skipped ayar atlandı.'
+      : 'Settings applied ($applied), missing from backup ($missing), skipped ($skipped).';
+  String get legacyBackupPlaylistConflictTitle =>
+      isTurkish ? 'Çalma listesi adı çakışıyor' : 'Playlist name conflict';
+  String legacyBackupPlaylistConflict(String name) => isTurkish
+      ? 'Eski yedekte “$name” adlı çalma listesi ayırt edilemiyor. Yedek geri yüklenmedi. Çakışan çalma listelerini yeniden adlandırın veya yeni biçimde bir yedek kullanın.'
+      : 'The legacy backup cannot distinguish playlists named “$name”. The backup was not restored. Rename the conflicting playlists or use a backup in the new format.';
+  String get backupPlaylistReplacementTitle =>
+      isTurkish ? 'Çalma listeleri değiştirilsin mi?' : 'Replace playlists?';
+  String get backupPlaylistReplacementBody => isTurkish
+      ? 'Yedek, eşleşen çalma listelerinin içeriğini değiştirecek. Yedekte olmayan veya eşleşmeyen parçalar bu listelerden kaldırılacak.'
+      : 'The backup will replace the contents of matching playlists. Tracks absent from the backup or unavailable for matching will be removed from those playlists.';
+  String get backupReplacePlaylists =>
+      isTurkish ? 'Listeleri Değiştir' : 'Replace Playlists';
 
   // ReplayGain & Crossfade
   String get replayGainTitle => isTurkish
@@ -707,11 +806,6 @@ class AppStrings {
       ? 'Oynatma deneyimini ve senkronize şarkı sözlerini ayarla.'
       : 'Fine-tune playback behavior and time-synced lyrics.';
   String get seekbarLineShort => isTurkish ? 'İnce Çizgi' : 'Line';
-  String get gaplessPlaybackTitle =>
-      isTurkish ? 'Kesintisiz Çalma' : 'Gapless Playback';
-  String get gaplessPlaybackSubtitle => isTurkish
-      ? 'Parçalar arasındaki sessiz boşlukları kaldır'
-      : 'Remove silence between consecutive tracks';
   String get autoFetchLyricsTitle =>
       isTurkish ? 'Sözleri Otomatik İndir' : 'Auto-Fetch Synced Lyrics';
   String get autoFetchLyricsSubtitle => isTurkish
@@ -741,7 +835,6 @@ class AppStrings {
       isTurkish ? 'Şarkı Sözleri ve Romaji' : 'Lyrics & Romaji';
   String get statusEnabled => isTurkish ? 'Açık' : 'On';
   String get statusDisabled => isTurkish ? 'Kapalı' : 'Off';
-  String get gaplessBadge => isTurkish ? 'Kesintisiz' : 'Gapless';
 
   String themeModeLabel(String modeName) {
     switch (modeName) {
@@ -769,8 +862,8 @@ class AppStrings {
       ? 'Varsayılan Ayarlara Dönülsün mü?'
       : 'Reset to Recommended Defaults?';
   String get resetDefaultsDialogBody => isTurkish
-      ? 'Tema, görünüm, kısa ses filtresi (30 sn), ses dengeleme, kesintisiz çalma ve söz tercihleri sıfırlanır. Çalma listeleriniz ve indirilen sözler korunur.'
-      : 'Theme, layout, short-audio filter (30s), ReplayGain, gapless playback, and lyrics preferences reset to defaults. Playlists and cached lyrics are preserved.';
+      ? 'Tema, görünüm, kısa ses filtresi (30 sn), ses dengeleme ve söz tercihleri sıfırlanır. Çalma listeleriniz ve indirilen sözler korunur.'
+      : 'Theme, layout, short-audio filter (30s), ReplayGain, and lyrics preferences reset to defaults. Playlists and cached lyrics are preserved.';
   String get resetDefaultsConfirm => isTurkish ? 'Sıfırla' : 'Reset';
   String get resetDefaultsSuccess => isTurkish
       ? 'Önerilen varsayılan ayarlar yüklendi.'

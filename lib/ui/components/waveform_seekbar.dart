@@ -5,7 +5,9 @@ import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:lirvelo/core/app_lifecycle_provider.dart';
+import 'package:lirvelo/l10n/app_strings.dart';
 import 'package:lirvelo/playback/playback_controller.dart';
+import 'package:lirvelo/settings/app_settings_controller.dart';
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 
 class IsolatedSeekBar extends ConsumerStatefulWidget {
@@ -103,11 +105,18 @@ class _IsolatedSeekBarState extends ConsumerState<IsolatedSeekBar> {
         else
           WaveformSeekbar(
             progress: progress,
+            duration: Duration(milliseconds: durMs > 0 ? maxMs.toInt() : 0),
+            seekStep: Duration(
+              seconds: ref.watch(
+                appSettingsProvider.select((s) => s.skipSeconds),
+              ),
+            ),
+            strings: ref.watch(stringsProvider),
             style: tokens.progressBarStyle,
             isPlaying: isPlaying,
             tokens: tokens,
             onSeek: (ratio) {
-              controller.seek(Duration(milliseconds: (maxMs * ratio).toInt()));
+              controller.seek(Duration(milliseconds: (maxMs * ratio).round()));
             },
           ),
         Padding(
@@ -149,6 +158,9 @@ class WaveformSeekbar extends StatefulWidget {
     required this.isPlaying,
     required this.tokens,
     required this.onSeek,
+    this.duration,
+    this.seekStep = const Duration(seconds: 10),
+    this.strings = const AppStrings(AppLanguage.en),
   });
 
   final double progress;
@@ -156,6 +168,9 @@ class WaveformSeekbar extends StatefulWidget {
   final bool isPlaying;
   final LirveloThemeTokens tokens;
   final ValueChanged<double> onSeek;
+  final Duration? duration;
+  final Duration seekStep;
+  final AppStrings strings;
 
   @override
   State<WaveformSeekbar> createState() => _WaveformSeekbarState();
@@ -175,6 +190,16 @@ class _WaveformSeekbarState extends State<WaveformSeekbar> {
     final preview = _preview;
     setState(() => _preview = null);
     if (preview != null && commit) widget.onSeek(preview);
+  }
+
+  String _spokenValue(double ratio) {
+    final duration = widget.duration;
+    return duration != null && duration > Duration.zero
+        ? widget.strings.seekbarPosition(
+            Duration(milliseconds: (duration.inMilliseconds * ratio).round()),
+            duration,
+          )
+        : widget.strings.seekbarPercentage((ratio * 100).round());
   }
 
   @override
@@ -215,19 +240,57 @@ class _WaveformSeekbarState extends State<WaveformSeekbar> {
       ),
     };
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onHorizontalDragStart: (d) => _previewAt(d.localPosition),
-      onHorizontalDragUpdate: (d) => _previewAt(d.localPosition),
-      onHorizontalDragEnd: (_) => _finish(commit: true),
-      onHorizontalDragCancel: () => _finish(commit: false),
-      onTapDown: (d) => _previewAt(d.localPosition),
-      onTapUp: (d) {
-        _previewAt(d.localPosition);
-        _finish(commit: true);
-      },
-      onTapCancel: () => _finish(commit: false),
-      child: SizedBox(height: 36, width: double.infinity, child: painterChild),
+    final durationMs = widget.duration?.inMilliseconds;
+    final step = durationMs == null
+        ? .05
+        : durationMs > 0
+        ? widget.seekStep.inMilliseconds / durationMs
+        : 0.0;
+    final increased = (clampedProgress + step).clamp(0.0, 1.0);
+    final decreased = (clampedProgress - step).clamp(0.0, 1.0);
+    return Semantics(
+      container: true,
+      slider: true,
+      enabled: step > 0,
+      label: widget.strings.seekbarLabel,
+      value: _spokenValue(clampedProgress),
+      increasedValue: increased > clampedProgress
+          ? _spokenValue(increased)
+          : null,
+      decreasedValue: decreased < clampedProgress
+          ? _spokenValue(decreased)
+          : null,
+      onIncrease: increased > clampedProgress
+          ? () => widget.onSeek(increased)
+          : null,
+      onDecrease: decreased < clampedProgress
+          ? () => widget.onSeek(decreased)
+          : null,
+      child: GestureDetector(
+        excludeFromSemantics: true,
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragStart: (d) => _previewAt(d.localPosition),
+        onHorizontalDragUpdate: (d) => _previewAt(d.localPosition),
+        onHorizontalDragEnd: (_) => _finish(commit: true),
+        onHorizontalDragCancel: () => _finish(commit: false),
+        onTapDown: (d) => _previewAt(d.localPosition),
+        onTapUp: (d) {
+          _previewAt(d.localPosition);
+          _finish(commit: true);
+        },
+        onTapCancel: () => _finish(commit: false),
+        child: SizedBox(
+          height: 48,
+          width: double.infinity,
+          child: Center(
+            child: SizedBox(
+              height: 36,
+              width: double.infinity,
+              child: painterChild,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

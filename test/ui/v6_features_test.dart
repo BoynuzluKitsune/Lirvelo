@@ -109,6 +109,57 @@ rust.Track _makeTrack(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets('onboarding palette fits at 360 px and 1.35x text scale', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          libraryProvider.overrideWith(
+            () => _StubLibraryController(
+              const LibraryState(permission: 'granted'),
+            ),
+          ),
+          playbackControllerProvider.overrideWith(_StubPlaybackController.new),
+        ],
+        child: MaterialApp(
+          theme: LirveloThemePalette.wada255.dark.toThemeData(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: const TextScaler.linear(1.35)),
+            child: child!,
+          ),
+          home: const OnboardingScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final picker = find.byKey(const Key('onboarding_wada_picker'));
+    final appearance = find
+        .descendant(
+          of: find.byKey(const Key('onboarding_step_0')),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(picker, 150, scrollable: appearance);
+    final scrollable = find.descendant(
+      of: picker,
+      matching: find.byType(Scrollable),
+    );
+    for (final palette in LirveloThemePalette.all) {
+      final card = find.byKey(Key('onboarding_wada_card_${palette.id}'));
+      await tester.scrollUntilVisible(card, 120, scrollable: scrollable);
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: palette.id);
+    }
+  });
+
   group('Dynamic Corner Style Tokens', () {
     test('Sharp / Soft / Rounded produce proportional distinct radii', () {
       final base = LirveloThemePalette.wada255.tokens;
@@ -257,7 +308,6 @@ void main() {
         expect(initialRg.preAmpGainDb, 0.0);
 
         final initialSettings = container.read(appSettingsProvider);
-        expect(initialSettings.gaplessPlayback, isTrue);
         expect(initialSettings.autoFetchLyrics, isFalse);
         expect(initialSettings.japaneseTransliteration, isTrue);
         expect(container.read(appLanguageProvider), AppLanguage.en);
@@ -331,7 +381,7 @@ void main() {
         );
         expect(
           find.byKey(const Key('onboarding_gapless_switch')),
-          findsOneWidget,
+          findsNothing,
         );
         expect(find.byKey(const Key('onboarding_rg_track')), findsOneWidget);
         expect(

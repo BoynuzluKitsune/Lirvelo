@@ -14,6 +14,7 @@ import 'package:lirvelo/library/playlist_sort_mode.dart';
 import 'package:lirvelo/playback/lyrics_controller.dart';
 import 'package:lirvelo/playback/playback_backend.dart';
 import 'package:lirvelo/playback/playback_controller.dart';
+import 'package:lirvelo/playback/playback_session.dart';
 import 'package:lirvelo/playback/queue_manager.dart';
 import 'package:lirvelo/src/rust/api/library.dart' as rust;
 import 'package:lirvelo/src/rust/api/playlists.dart' as rust_pl;
@@ -21,8 +22,7 @@ import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:lirvelo/ui/components/add_to_playlist_sheet.dart';
 import 'package:lirvelo/ui/navigation/main_navigation_shell.dart';
 import 'package:lirvelo/ui/now_playing/now_playing_screen.dart';
-import 'package:lirvelo/ui/playlists/playlists_tab.dart'
-    show playlistsRefreshProvider;
+import 'package:lirvelo/library/library_refresh.dart';
 
 rust.Track _track(
   int id,
@@ -209,12 +209,10 @@ class _SessionRestorePlaybackController extends PlaybackController {
   ) async => resolvedTracks;
 
   @override
-  Future<void> persistSessionToStore({
-    required String dbPath,
-    required List<int> queueTrackIds,
-    required int currentIndex,
-    required int positionMs,
-  }) async {}
+  Future<PlaybackSession?> readSessionSnapshot() async => null;
+
+  @override
+  Future<void> writeSessionSnapshot(PlaybackSession session) async {}
 }
 
 class _GestureSpyPlaybackController extends PlaybackController {
@@ -474,7 +472,7 @@ void main() {
         await container
             .read(appLanguageProvider.notifier)
             .setLanguage(AppLanguage.tr);
-        final initialRefresh = container.read(playlistsRefreshProvider);
+        final initialRefresh = container.read(libraryRefreshProvider).playlists;
 
         // 1. Duplicate check on single track already in playlist #5
         await tester.pumpWidget(
@@ -574,7 +572,7 @@ void main() {
         expect(createdPlaylistName, 'Gece Akustik');
         expect(createdTrackIds, [1, 2]);
         expect(
-          container.read(playlistsRefreshProvider),
+          container.read(libraryRefreshProvider).playlists,
           greaterThan(initialRefresh),
         );
       },

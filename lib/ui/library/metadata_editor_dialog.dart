@@ -135,7 +135,7 @@ class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
 
   Future<void> _applyMetadata() async {
     final dbPath = await AppPaths.databasePath();
-    final coversDir = await AppPaths.coversDir();
+    final coversDir = await AppPaths.trackCoversDir();
     final coverToApply = _pickedLocalCoverPath ?? _selectedCandidate?.coverUrl;
 
     try {

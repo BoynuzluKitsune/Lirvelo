@@ -447,6 +447,23 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
     required ThemeController themeCtrl,
   }) {
     final activePalette = LirveloThemePalette.findById(tokens.packId);
+    const palettePadding = 10.0;
+    const paletteSelectedBorder = 2.2;
+    const paletteSwatchHeight = 16.0;
+    const paletteLabelSize = 12.5;
+    const paletteLabelLineHeight = 1.2;
+    const paletteLabelLines = 2;
+    final paletteLabelHeight =
+        MediaQuery.textScalerOf(context).scale(paletteLabelSize) *
+        paletteLabelLineHeight *
+        paletteLabelLines;
+    final palettePickerHeight =
+        (2 * (palettePadding + paletteSelectedBorder) +
+                paletteSwatchHeight +
+                8 +
+                paletteLabelHeight)
+            .clamp(86.0, double.infinity)
+            .toDouble();
 
     return SingleChildScrollView(
       key: const Key('onboarding_step_0'),
@@ -719,7 +736,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
           ),
           const SizedBox(height: 8),
           SizedBox(
-            height: 86,
+            height: palettePickerHeight,
             child: ListView.builder(
               key: const Key('onboarding_wada_picker'),
               scrollDirection: Axis.horizontal,
@@ -737,7 +754,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
                     child: Container(
                       width: 132,
                       margin: const EdgeInsets.only(right: 10),
-                      padding: const EdgeInsets.all(10),
+                      padding: const EdgeInsets.all(palettePadding),
                       decoration: BoxDecoration(
                         color: preview.backgroundColor,
                         borderRadius: BorderRadius.circular(tokens.cardRadius),
@@ -745,7 +762,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
                           color: selected
                               ? preview.accentColor
                               : preview.borderColor,
-                          width: selected ? 2.2 : 1,
+                          width: selected ? paletteSelectedBorder : 1,
                         ),
                       ),
                       child: Semantics(
@@ -759,7 +776,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
                                 tokens.radiusSm,
                               ),
                               child: SizedBox(
-                                height: 16,
+                                height: paletteSwatchHeight,
                                 child: Row(
                                   children: [
                                     for (final swatch
@@ -775,13 +792,17 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
                                 Expanded(
                                   child: Text(
                                     strings.themeName(palette.id),
-                                    maxLines: 2,
+                                    maxLines: paletteLabelLines,
                                     overflow: TextOverflow.ellipsis,
-                                    style: preview.displayStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: preview.textColor,
-                                    ),
+                                    style: preview
+                                        .displayStyle(
+                                          fontSize: paletteLabelSize,
+                                          fontWeight: FontWeight.w700,
+                                          color: preview.textColor,
+                                        )
+                                        .copyWith(
+                                          height: paletteLabelLineHeight,
+                                        ),
                                   ),
                                 ),
                                 if (selected) ...[
@@ -1231,36 +1252,12 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
           ),
           const SizedBox(height: 12),
 
-          // Audio Card: Gapless Playback + ReplayGain
+          // ReplayGain
           _buildCard(
             tokens: tokens,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                SwitchListTile(
-                  key: const Key('onboarding_gapless_switch'),
-                  title: Text(
-                    strings.gaplessPlaybackTitle,
-                    style: TextStyle(
-                      color: tokens.textColor,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  subtitle: Text(
-                    strings.gaplessPlaybackSubtitle,
-                    style: TextStyle(color: tokens.subtextColor, fontSize: 12),
-                  ),
-                  value: appSettings.gaplessPlayback,
-                  activeThumbColor: tokens.accentColor,
-                  onChanged: settingsCtrl.setGaplessPlayback,
-                ),
-                Divider(
-                  height: 1,
-                  indent: 14,
-                  endIndent: 14,
-                  color: tokens.borderColor.withValues(alpha: 0.5),
-                ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
                   child: Column(
@@ -1420,8 +1417,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
       ReplayGainMode.track => strings.replayGainTrack,
       ReplayGainMode.album => strings.replayGainAlbum,
     };
-    final audioSummary =
-        '${appSettings.gaplessPlayback ? strings.gaplessBadge : strings.statusDisabled} · RG: $rgLabel';
+    final audioSummary = '${strings.replayGainTitle} · $rgLabel';
     final lyricsSummary =
         '${appSettings.autoFetchLyrics ? strings.statusEnabled : strings.statusDisabled} · Romaji: ${appSettings.japaneseTransliteration ? strings.statusEnabled : strings.statusDisabled}';
 

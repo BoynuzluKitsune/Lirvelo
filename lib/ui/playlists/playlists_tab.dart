@@ -1,3 +1,4 @@
+import 'package:lirvelo/library/library_refresh.dart';
 import 'package:lirvelo/ui/components/motion_switcher.dart';
 import 'package:lirvelo/ui/components/motion_routes.dart';
 import 'package:lirvelo/ui/components/motion_bottom_sheet.dart';
@@ -29,18 +30,6 @@ import 'package:lirvelo/ui/components/track_selection_badge.dart';
 import 'package:lirvelo/ui/navigation/navigation_back_controller.dart';
 import 'package:lirvelo/ui/playlists/playlist_import_sheet.dart';
 
-final playlistsRefreshProvider =
-    NotifierProvider<PlaylistsRefreshNotifier, int>(
-      PlaylistsRefreshNotifier.new,
-    );
-
-class PlaylistsRefreshNotifier extends Notifier<int> {
-  @override
-  int build() => 0;
-
-  void bump() => state++;
-}
-
 class PlaylistSummaryInfo {
   const PlaylistSummaryInfo({
     required this.coverPaths,
@@ -64,7 +53,9 @@ class PlaylistsTab extends ConsumerStatefulWidget {
     this.initialFavoritesCount,
     this.initialDetailTitle,
     this.initialDetailTracks,
+    this.initialDetailEntries,
     this.initialActiveUserPlaylistId,
+    this.initialDbPath,
   });
 
   final List<rust_pl.Playlist>? initialPlaylists;
@@ -72,7 +63,9 @@ class PlaylistsTab extends ConsumerStatefulWidget {
   final int? initialFavoritesCount;
   final String? initialDetailTitle;
   final List<rust_lib.Track>? initialDetailTracks;
+  final List<rust_pl.PlaylistEntry>? initialDetailEntries;
   final int? initialActiveUserPlaylistId;
+  final String? initialDbPath;
 
   @override
   ConsumerState<PlaylistsTab> createState() => _PlaylistsTabState();
@@ -90,17 +83,19 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
   int _favoritesCount = 0;
   bool _isGridView = true;
 
-  List<rust_lib.Track> _customOrderedTracks = [];
+  List<rust_pl.PlaylistEntry> _customOrderedEntries = [];
   PlaylistSortMode _activeSortMode = PlaylistSortMode.custom;
   String _activeTitle = '';
   int? _activeUserPlaylistId;
+  Future<List<rust_lib.Track>> Function(String dbPath)? _activeSmartFetch;
   bool _isLoading = true;
   bool _isLoadingTracks = false;
   bool _isRemovingTrack = false;
   int _reorderInFlightCount = 0;
   int _detailLoadNonce = 0;
+  int _playlistLoadRevision = 0;
   String? _error;
-  final Set<int> _selectedTrackIds = {};
+  final Set<int> _selectedEntryIds = {};
 
   Future<void> _importPlaylist(AppStrings strings) async {
     if (_importingPlaylist) return;
@@ -112,7 +107,8 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
         context,
         strings: strings,
         dbPath: db,
-        onImported: () => ref.read(playlistsRefreshProvider.notifier).bump(),
+        onImported: () =>
+            ref.read(libraryRefreshProvider.notifier).playlistsChanged(),
       );
     } catch (error, stack) {
       appLog('PlaylistsTab', 'Could not open playlist importer', error, stack);
@@ -127,8 +123,8 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
   }
 
   void _clearSelection() {
-    if (_selectedTrackIds.isNotEmpty) {
-      setState(() => _selectedTrackIds.clear());
+    if (_selectedEntryIds.isNotEmpty) {
+      setState(() => _selectedEntryIds.clear());
     }
     ref
         .read(navigationBackProvider.notifier)
@@ -148,7 +144,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
           selectedTracks.map((t) => t.id.toInt()).toList(growable: false),
         ),
       );
-      ref.read(playlistsRefreshProvider.notifier).bump();
+      ref.read(libraryRefreshProvider.notifier).playlistsChanged();
       if (mounted) {
         LirveloToast.show(
           ToastMessage(content: Text(strings.addedTracksToFavorites(added))),
@@ -159,57 +155,64 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     }
   }
 
-  Future<void> _removeSelectedTracksFromActivePlaylist(
-    List<rust_lib.Track> selectedTracks,
+  List<rust_pl.PlaylistEntry> _smartEntries(List<rust_lib.Track> tracks) => [
+    for (var i = 0; i < tracks.length; i++)
+      rust_pl.PlaylistEntry(entryId: -(i + 1), track: tracks[i]),
+  ];
+
+  Future<void> _removeEntriesFromActivePlaylist(
+    List<int> entryIds,
     AppStrings strings,
   ) async {
     final plId = _activeUserPlaylistId;
-    if (plId == null || selectedTracks.isEmpty || _isRemovingTrack) return;
-    setState(() => _isRemovingTrack = true);
-    final ids = selectedTracks.map((t) => t.id.toInt()).toList(growable: false);
-    final idSet = ids.toSet();
+    if (plId == null ||
+        entryIds.isEmpty ||
+        _isRemovingTrack ||
+        _reorderInFlightCount != 0) {
+      return;
+    }
+    final detailNonce = _detailLoadNonce;
+    _isRemovingTrack = true;
+    final idSet = entryIds.toSet();
     try {
       final db = await _ensureDbPath();
-      final removed = await rust_pl.removeTracksFromPlaylist(
+      final removed = await rust_pl.removePlaylistEntries(
         dbPath: db,
         playlistId: plId,
-        trackIds: Int64List.fromList(ids),
+        entryIds: Int64List.fromList(entryIds),
       );
       if (!mounted) return;
-      setState(() {
-        _customOrderedTracks = _customOrderedTracks
-            .where((t) => !idSet.contains(t.id.toInt()))
-            .toList(growable: false);
-        _selectedTrackIds.clear();
-      });
-      ref
-          .read(navigationBackProvider.notifier)
-          .setPlaylistMultiSelectActive(false);
-      ref.read(playlistsRefreshProvider.notifier).bump();
+      if (_detailLoadNonce == detailNonce) {
+        setState(() {
+          _customOrderedEntries = _customOrderedEntries
+              .where((entry) => !idSet.contains(entry.entryId))
+              .toList(growable: false);
+          _selectedEntryIds.removeAll(idSet);
+        });
+        ref
+            .read(navigationBackProvider.notifier)
+            .setPlaylistMultiSelectActive(_selectedEntryIds.isNotEmpty);
+      }
+      ref.read(libraryRefreshProvider.notifier).playlistsChanged();
       LirveloToast.show(
         ToastMessage(content: Text(strings.removedTracksFromPlaylist(removed))),
       );
-      await _loadUserPlaylists(refreshActiveDetail: true);
     } catch (e, st) {
-      appLog(
-        'PlaylistsTab',
-        '_removeSelectedTracksFromActivePlaylist failed',
-        e,
-        st,
-      );
+      appLog('PlaylistsTab', 'removePlaylistEntries failed', e, st);
       if (mounted) {
         LirveloToast.show(
           ToastMessage(content: Text(strings.errorMessageLabel(e))),
         );
       }
     } finally {
-      if (mounted) setState(() => _isRemovingTrack = false);
+      _isRemovingTrack = false;
     }
   }
 
   @override
   void initState() {
     super.initState();
+    _dbPath = widget.initialDbPath;
     if (widget.initialPlaylists != null) {
       _userPlaylists = widget.initialPlaylists!;
       _summaries = widget.initialSummaries ?? const {};
@@ -221,7 +224,9 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     if (widget.initialDetailTitle != null) {
       _activeTitle = widget.initialDetailTitle!;
       _activeUserPlaylistId = widget.initialActiveUserPlaylistId;
-      _customOrderedTracks = widget.initialDetailTracks ?? const [];
+      _customOrderedEntries =
+          widget.initialDetailEntries ??
+          _smartEntries(widget.initialDetailTracks ?? const []);
       _isLoading = false;
       _isLoadingTracks = false;
     }
@@ -274,9 +279,13 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
   }
 
   Future<void> _loadUserPlaylists({bool refreshActiveDetail = false}) async {
+    final revision = ++_playlistLoadRevision;
     try {
       final db = await _ensureDbPath();
-      final list = await rust_pl.listPlaylists(dbPath: db);
+      final summaries = await rust_pl.listPlaylistSummaries(
+        dbPath: db,
+        selectedTrackIds: Int64List.fromList(const []),
+      );
 
       List<rust_lib.Track> favs = const [];
       try {
@@ -285,55 +294,42 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
         appLog('PlaylistsTab', 'favorites load failed', e);
       }
 
-      final entries = await Future.wait(
-        list.map((pl) async {
-          try {
-            final tracks = await rust_pl.getPlaylistTracks(
-              dbPath: db,
-              playlistId: pl.id,
-            );
-            final covers = extractUniqueCovers(
-              tracks.map((t) => t.coverPath),
-              maxCount: 4,
-            );
-            int totalMs = 0;
-            for (final t in tracks) {
-              totalMs += t.durationMs?.toInt() ?? 0;
-            }
-            return MapEntry(
-              pl.id.toInt(),
-              PlaylistSummaryInfo(coverPaths: covers, totalDurationMs: totalMs),
-            );
-          } catch (e) {
-            appLog('PlaylistsTab', 'summary load failed for #${pl.id}', e);
-            return MapEntry(
-              pl.id.toInt(),
-              const PlaylistSummaryInfo(coverPaths: [], totalDurationMs: 0),
-            );
-          }
-        }),
-      );
-
-      List<rust_lib.Track>? updatedActiveTracks;
+      List<rust_pl.PlaylistEntry>? updatedActiveEntries;
+      final detailNonce = _detailLoadNonce;
+      final smartFetch = _activeSmartFetch;
       if (refreshActiveDetail &&
           _activeUserPlaylistId != null &&
           _reorderInFlightCount == 0) {
         try {
-          updatedActiveTracks = await rust_pl.getPlaylistTracks(
+          updatedActiveEntries = await rust_pl.getPlaylistEntries(
             dbPath: db,
             playlistId: _activeUserPlaylistId!,
           );
         } catch (_) {}
+      } else if (refreshActiveDetail && smartFetch != null) {
+        try {
+          updatedActiveEntries = _smartEntries(await smartFetch(db));
+        } catch (_) {}
       }
 
-      if (mounted) {
+      if (mounted && revision == _playlistLoadRevision) {
         setState(() {
-          _userPlaylists = list;
-          _summaries = Map.fromEntries(entries);
+          _userPlaylists = summaries
+              .map((summary) => summary.playlist)
+              .toList(growable: false);
+          _summaries = {
+            for (final summary in summaries)
+              summary.playlist.id.toInt(): PlaylistSummaryInfo(
+                coverPaths: summary.coverPaths,
+                totalDurationMs: summary.totalDurationMs.toInt(),
+              ),
+          };
           _favoriteTracks = favs;
           _favoritesCount = favs.length;
-          if (updatedActiveTracks != null && _reorderInFlightCount == 0) {
-            _customOrderedTracks = updatedActiveTracks;
+          if (updatedActiveEntries != null &&
+              detailNonce == _detailLoadNonce &&
+              _reorderInFlightCount == 0) {
+            _customOrderedEntries = updatedActiveEntries;
           }
           _isLoading = false;
           _error = null;
@@ -341,7 +337,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
       }
     } catch (e, st) {
       appLog('PlaylistsTab', '_loadUserPlaylists failed', e, st);
-      if (mounted) {
+      if (mounted && revision == _playlistLoadRevision) {
         setState(() {
           _isLoading = false;
           _error = e.toString();
@@ -378,6 +374,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     setState(() {
       _activeTitle = title;
       _activeUserPlaylistId = null;
+      _activeSmartFetch = fetch;
       _activeSortMode = PlaylistSortMode.custom;
       _isLoadingTracks = true;
       _error = null;
@@ -388,7 +385,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
       final tracks = await fetch(db);
       if (mounted && nonce == _detailLoadNonce) {
         setState(() {
-          _customOrderedTracks = tracks;
+          _customOrderedEntries = _smartEntries(tracks);
           _isLoadingTracks = false;
         });
       }
@@ -411,6 +408,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     setState(() {
       _activeTitle = pl.name;
       _activeUserPlaylistId = pl.id.toInt();
+      _activeSmartFetch = null;
       _activeSortMode = savedSort;
       _isLoadingTracks = true;
       _error = null;
@@ -418,13 +416,13 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     ref.read(navigationBackProvider.notifier).setPlaylistDetailOpen(true);
     try {
       final db = await _ensureDbPath();
-      final tracks = await rust_pl.getPlaylistTracks(
+      final entries = await rust_pl.getPlaylistEntries(
         dbPath: db,
         playlistId: pl.id,
       );
       if (mounted && nonce == _detailLoadNonce) {
         setState(() {
-          _customOrderedTracks = tracks;
+          _customOrderedEntries = entries;
           _isLoadingTracks = false;
         });
       }
@@ -514,40 +512,51 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     );
   }
 
-  Future<void> _reorderTrackInActivePlaylist(int oldIndex, int newIndex) async {
+  Future<void> _reorderEntryInActivePlaylist(
+    int movedId,
+    int destinationId,
+  ) async {
     final plId = _activeUserPlaylistId;
-    if (plId == null || _activeSortMode != PlaylistSortMode.custom) return;
-    if (oldIndex == newIndex ||
-        oldIndex < 0 ||
-        newIndex < 0 ||
-        oldIndex >= _customOrderedTracks.length ||
-        newIndex >= _customOrderedTracks.length) {
+    if (plId == null ||
+        _activeSortMode != PlaylistSortMode.custom ||
+        _reorderInFlightCount != 0 ||
+        _isRemovingTrack) {
+      return;
+    }
+    final detailNonce = _detailLoadNonce;
+    final oldIndex = _customOrderedEntries.indexWhere(
+      (entry) => entry.entryId == movedId,
+    );
+    final newIndex = _customOrderedEntries.indexWhere(
+      (entry) => entry.entryId == destinationId,
+    );
+    if (oldIndex == newIndex || oldIndex < 0 || newIndex < 0) {
       return;
     }
 
-    final previous = List<rust_lib.Track>.from(_customOrderedTracks);
-    final updated = List<rust_lib.Track>.from(_customOrderedTracks);
+    final previous = List<rust_pl.PlaylistEntry>.from(_customOrderedEntries);
+    final updated = List<rust_pl.PlaylistEntry>.from(_customOrderedEntries);
     final moved = updated.removeAt(oldIndex);
     updated.insert(newIndex, moved);
-    setState(() => _customOrderedTracks = updated);
+    setState(() => _customOrderedEntries = updated);
     unawaited(HapticFeedback.selectionClick());
 
     _reorderInFlightCount++;
     try {
       final db = await _ensureDbPath();
       final orderedIds = updated
-          .map((t) => t.id.toInt())
+          .map((entry) => entry.entryId)
           .toList(growable: false);
-      await rust_pl.reorderPlaylistTracks(
+      await rust_pl.reorderPlaylistEntries(
         dbPath: db,
         playlistId: plId,
-        orderedTrackIds: Int64List.fromList(orderedIds),
+        orderedEntryIds: Int64List.fromList(orderedIds),
       );
-      ref.read(playlistsRefreshProvider.notifier).bump();
+      ref.read(libraryRefreshProvider.notifier).playlistsChanged();
     } catch (e, st) {
-      appLog('PlaylistsTab', 'reorderPlaylistTracks failed', e, st);
-      if (mounted) {
-        setState(() => _customOrderedTracks = previous);
+      appLog('PlaylistsTab', 'reorderPlaylistEntries failed', e, st);
+      if (mounted && detailNonce == _detailLoadNonce) {
+        setState(() => _customOrderedEntries = previous);
         LirveloToast.show(
           ToastMessage(
             content: Text(ref.read(stringsProvider).errorMessageLabel(e)),
@@ -556,39 +565,6 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
       }
     } finally {
       _reorderInFlightCount = (_reorderInFlightCount - 1).clamp(0, 999);
-    }
-  }
-
-  Future<void> _removeTrackFromActivePlaylist(rust_lib.Track track) async {
-    final plId = _activeUserPlaylistId;
-    if (plId == null || _isRemovingTrack) return;
-    _isRemovingTrack = true;
-    try {
-      final db = await _ensureDbPath();
-      await rust_pl.removePlaylistTrackById(
-        dbPath: db,
-        playlistId: plId,
-        trackId: track.id,
-      );
-      if (mounted && _activeUserPlaylistId == plId) {
-        setState(() {
-          _customOrderedTracks = _customOrderedTracks
-              .where((t) => t.id != track.id)
-              .toList(growable: false);
-        });
-      }
-      ref.read(playlistsRefreshProvider.notifier).bump();
-    } catch (e, st) {
-      appLog('PlaylistsTab', 'removePlaylistTrackById failed', e, st);
-      if (mounted) {
-        LirveloToast.show(
-          ToastMessage(
-            content: Text(ref.read(stringsProvider).errorMessageLabel(e)),
-          ),
-        );
-      }
-    } finally {
-      _isRemovingTrack = false;
     }
   }
 
@@ -602,7 +578,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
         dbPath: db,
         trackIds: Int64List.fromList([track.id.toInt()]),
       );
-      ref.read(playlistsRefreshProvider.notifier).bump();
+      ref.read(libraryRefreshProvider.notifier).playlistsChanged();
       if (mounted) {
         LirveloToast.show(
           ToastMessage(content: Text(strings.addedTracksToFavorites(added))),
@@ -643,7 +619,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
       if (mounted && _activeUserPlaylistId == pl.id.toInt()) {
         setState(() => _activeTitle = newName.trim());
       }
-      ref.read(playlistsRefreshProvider.notifier).bump();
+      ref.read(libraryRefreshProvider.notifier).playlistsChanged();
       await _loadUserPlaylists(refreshActiveDetail: true);
       if (mounted) {
         LirveloToast.show(ToastMessage(content: Text(strings.playlistRenamed)));
@@ -718,7 +694,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
       if (mounted && _activeUserPlaylistId == pl.id.toInt()) {
         _closePlaylistDetail();
       }
-      ref.read(playlistsRefreshProvider.notifier).bump();
+      ref.read(libraryRefreshProvider.notifier).playlistsChanged();
       await _loadUserPlaylists();
     } catch (e, st) {
       appLog('PlaylistsTab', 'deletePlaylist failed', e, st);
@@ -743,7 +719,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     try {
       final db = await _ensureDbPath();
       await rust_pl.createPlaylist(dbPath: db, name: name);
-      ref.read(playlistsRefreshProvider.notifier).bump();
+      ref.read(libraryRefreshProvider.notifier).playlistsChanged();
       await _loadUserPlaylists();
     } catch (e, st) {
       appLog('PlaylistsTab', 'createPlaylist failed', e, st);
@@ -761,8 +737,9 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     setState(() {
       _activeTitle = '';
       _activeUserPlaylistId = null;
-      _customOrderedTracks = [];
-      _selectedTrackIds.clear();
+      _activeSmartFetch = null;
+      _customOrderedEntries = [];
+      _selectedEntryIds.clear();
       _activeSortMode = PlaylistSortMode.custom;
       _isLoadingTracks = false;
       _error = null;
@@ -779,7 +756,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
           .read(playlistCoversProvider.notifier)
           .pickAndSetCover(playlistId);
       if (saved != null && mounted) {
-        ref.read(playlistsRefreshProvider.notifier).bump();
+        ref.read(libraryRefreshProvider.notifier).playlistsChanged();
         LirveloToast.show(
           ToastMessage(content: Text(strings.playlistCoverUpdated)),
         );
@@ -800,7 +777,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
           .read(playlistCoversProvider.notifier)
           .clearCustomCover(playlistId);
       if (mounted) {
-        ref.read(playlistsRefreshProvider.notifier).bump();
+        ref.read(libraryRefreshProvider.notifier).playlistsChanged();
         LirveloToast.show(
           ToastMessage(content: Text(strings.playlistCoverReset)),
         );
@@ -975,7 +952,10 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(playlistsRefreshProvider, (_, _) {
+    ref.listen(libraryRefreshProvider.select((event) => event.playlists), (
+      _,
+      _,
+    ) {
       unawaited(_loadUserPlaylists(refreshActiveDetail: true));
     });
     ref.listen(navigationBackProvider.select((s) => s.backActionNonce), (_, _) {
@@ -1644,57 +1624,63 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     PlaylistCoversState playlistCovers,
     int? currentTrackId,
   ) {
-    final displayedTracks = sortPlaylistTracks(
-      _customOrderedTracks,
+    final displayedEntries = sortPlaylistItems(
+      _customOrderedEntries,
       _activeSortMode,
+      (entry) => entry.track,
     );
+    final displayedTracks = displayedEntries
+        .map((entry) => entry.track)
+        .toList(growable: false);
     final canDragReorder =
         _activeUserPlaylistId != null &&
         _activeSortMode == PlaylistSortMode.custom &&
         displayedTracks.length > 1;
 
     final activeCovers = extractUniqueCovers(
-      _customOrderedTracks.map((t) => t.coverPath),
+      _customOrderedEntries.map((entry) => entry.track.coverPath),
       maxCount: 4,
     );
     int activeTotalMs = 0;
-    for (final t in _customOrderedTracks) {
-      activeTotalMs += t.durationMs?.toInt() ?? 0;
+    for (final entry in _customOrderedEntries) {
+      activeTotalMs += entry.track.durationMs?.toInt() ?? 0;
     }
 
-    final isMultiSelecting = _selectedTrackIds.isNotEmpty;
+    final isMultiSelecting = _selectedEntryIds.isNotEmpty;
     final headerAndToolbar = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (isMultiSelecting)
           MultiSelectActionBar(
-            selectedCount: _selectedTrackIds.length,
+            selectedCount: _selectedEntryIds.length,
             totalCount: displayedTracks.length,
             onClear: _clearSelection,
             onToggleSelectAll: () {
               setState(() {
-                if (_selectedTrackIds.length >= displayedTracks.length) {
-                  _selectedTrackIds.clear();
+                if (_selectedEntryIds.length >= displayedTracks.length) {
+                  _selectedEntryIds.clear();
                 } else {
-                  _selectedTrackIds.addAll(
-                    displayedTracks.map((t) => t.id.toInt()),
+                  _selectedEntryIds.addAll(
+                    displayedEntries.map((entry) => entry.entryId),
                   );
                 }
               });
               ref
                   .read(navigationBackProvider.notifier)
-                  .setPlaylistMultiSelectActive(_selectedTrackIds.isNotEmpty);
+                  .setPlaylistMultiSelectActive(_selectedEntryIds.isNotEmpty);
             },
             onAddToFavorites: () {
-              final selected = displayedTracks
-                  .where((t) => _selectedTrackIds.contains(t.id.toInt()))
+              final selected = displayedEntries
+                  .where((entry) => _selectedEntryIds.contains(entry.entryId))
+                  .map((entry) => entry.track)
                   .toList();
               unawaited(_addSelectedTracksToFavorites(selected, strings));
               _clearSelection();
             },
             onAddToQueue: () {
-              final selected = displayedTracks
-                  .where((t) => _selectedTrackIds.contains(t.id.toInt()))
+              final selected = displayedEntries
+                  .where((entry) => _selectedEntryIds.contains(entry.entryId))
+                  .map((entry) => entry.track)
                   .toList();
               unawaited(
                 ref
@@ -1709,20 +1695,18 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
               _clearSelection();
             },
             onAddToPlaylist: () {
-              final selected = displayedTracks
-                  .where((t) => _selectedTrackIds.contains(t.id.toInt()))
+              final selected = displayedEntries
+                  .where((entry) => _selectedEntryIds.contains(entry.entryId))
+                  .map((entry) => entry.track)
                   .toList();
               _clearSelection();
               unawaited(showAddToPlaylistSheet(context, tracks: selected));
             },
             onRemoveFromPlaylist: _activeUserPlaylistId != null
                 ? () {
-                    final selected = displayedTracks
-                        .where((t) => _selectedTrackIds.contains(t.id.toInt()))
-                        .toList();
                     unawaited(
-                      _removeSelectedTracksFromActivePlaylist(
-                        selected,
+                      _removeEntriesFromActivePlaylist(
+                        _selectedEntryIds.toList(),
                         strings,
                       ),
                     );
@@ -1783,12 +1767,17 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
         itemCount: displayedTracks.length,
         onReorderStart: (_) => HapticFeedback.selectionClick(),
         onReorderItem: (oldIndex, newIndex) {
-          unawaited(_reorderTrackInActivePlaylist(oldIndex, newIndex));
+          unawaited(
+            _reorderEntryInActivePlaylist(
+              displayedEntries[oldIndex].entryId,
+              displayedEntries[newIndex].entryId,
+            ),
+          );
         },
         itemBuilder: (context, index) {
           final track = displayedTracks[index];
           return _buildTrackRow(
-            key: ValueKey('pl_track_${track.id}'),
+            entryId: displayedEntries[index].entryId,
             track: track,
             index: index,
             displayedTracks: displayedTracks,
@@ -1812,6 +1801,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
               (context, index) {
                 final track = displayedTracks[index];
                 return _buildTrackRow(
+                  entryId: displayedEntries[index].entryId,
                   track: track,
                   index: index,
                   displayedTracks: displayedTracks,
@@ -2104,7 +2094,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
   }
 
   Widget _buildTrackRow({
-    Key? key,
+    required int entryId,
     required rust_lib.Track track,
     required int index,
     required List<rust_lib.Track> displayedTracks,
@@ -2114,224 +2104,239 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     required AppStrings strings,
   }) {
     final dur = _formatTrackDuration(track.durationMs?.toInt());
-    final trackId = track.id.toInt();
-    final isMultiSelecting = _selectedTrackIds.isNotEmpty;
-    final isSelected = _selectedTrackIds.contains(trackId);
+    final isMultiSelecting = _selectedEntryIds.isNotEmpty;
+    final isSelected = _selectedEntryIds.contains(entryId);
+    final rowRadius = BorderRadius.circular(tokens.radiusMd);
     return RepaintBoundary(
-      key: key,
-      child: InkWell(
-        onTap: () {
-          if (isMultiSelecting) {
-            setState(() {
-              if (isSelected) {
-                _selectedTrackIds.remove(trackId);
+      key: ValueKey('pl_entry_$entryId'),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: rowRadius,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            borderRadius: rowRadius,
+            onTap: () {
+              if (isMultiSelecting) {
+                setState(() {
+                  if (isSelected) {
+                    _selectedEntryIds.remove(entryId);
+                  } else {
+                    _selectedEntryIds.add(entryId);
+                  }
+                });
+                ref
+                    .read(navigationBackProvider.notifier)
+                    .setPlaylistMultiSelectActive(_selectedEntryIds.isNotEmpty);
               } else {
-                _selectedTrackIds.add(trackId);
+                ref
+                    .read(playbackControllerProvider.notifier)
+                    .playTrackList(displayedTracks, index);
               }
-            });
-            ref
-                .read(navigationBackProvider.notifier)
-                .setPlaylistMultiSelectActive(_selectedTrackIds.isNotEmpty);
-          } else {
-            ref
-                .read(playbackControllerProvider.notifier)
-                .playTrackList(displayedTracks, index);
-          }
-        },
-        onLongPress: () {
-          HapticFeedback.selectionClick();
-          setState(() {
-            _selectedTrackIds.add(trackId);
-          });
-          ref
-              .read(navigationBackProvider.notifier)
-              .setPlaylistMultiSelectActive(true);
-        },
-        child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 16),
-          decoration: BoxDecoration(
-            color: isSelected
-                ? tokens.accentColor.withValues(alpha: 0.16)
-                : Colors.transparent,
-            border: Border(
-              bottom: BorderSide(
-                color: tokens.borderColor.withValues(alpha: 0.35),
-                width: 0.6,
-              ),
-            ),
-          ),
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Row(
-            children: [
-              if (isMultiSelecting)
-                TrackSelectionBadge(isSelected: isSelected, tokens: tokens),
-              ArtworkThumbnail(
-                coverPath: track.coverPath,
-                size: 46,
-                tokens: tokens,
-                cacheWidth: 160,
-                borderWidth: 0.75,
-                borderColor: isCurrent ? tokens.accentColor : null,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      track.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: isCurrent
-                            ? tokens.accentColor
-                            : tokens.textColor,
-                        fontSize: 14,
-                        fontWeight: isCurrent
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      track.artist?.isNotEmpty == true
-                          ? track.artist!
-                          : strings.unknownArtist,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: tokens.subtextColor,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (dur.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(left: 8),
-                  child: Text(
-                    dur,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w500,
-                      fontFeatures: kTabularFigures,
-                      color: tokens.subtextColor,
-                    ),
-                  ),
-                ),
-              SizedBox(
-                width: 32,
-                height: 36,
-                child: PopupMenuButton<String>(
-                  padding: EdgeInsets.zero,
-                  icon: Icon(
-                    Icons.more_vert_rounded,
-                    size: 18,
-                    color: tokens.subtextColor,
-                  ),
-                  onSelected: (action) {
-                    if (action == 'play_next') {
-                      ref
-                          .read(playbackControllerProvider.notifier)
-                          .playNext(track);
-                      LirveloToast.show(
-                        ToastMessage(content: Text(strings.playNextAdded)),
-                      );
-                    } else if (action == 'add_queue') {
-                      ref
-                          .read(playbackControllerProvider.notifier)
-                          .addToQueue(track);
-                      LirveloToast.show(
-                        ToastMessage(content: Text(strings.addedToQueue)),
-                      );
-                    } else if (action == 'add_to_playlist') {
-                      unawaited(
-                        showAddToPlaylistSheet(context, tracks: [track]),
-                      );
-                    } else if (action == 'add_favorites') {
-                      unawaited(_addSingleToFavorites(track, strings));
-                    } else if (action == 'remove') {
-                      unawaited(_removeTrackFromActivePlaylist(track));
-                    }
-                  },
-                  itemBuilder: (_) => [
-                    PopupMenuItem(
-                      value: 'play_next',
-                      child: Row(
-                        children: [
-                          const Icon(Icons.playlist_play_rounded, size: 18),
-                          const SizedBox(width: 8),
-                          Text(strings.playNext),
-                        ],
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: 'add_queue',
-                      child: Row(
-                        children: [
-                          const Icon(Icons.queue_rounded, size: 18),
-                          const SizedBox(width: 8),
-                          Text(strings.addToQueue),
-                        ],
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: 'add_to_playlist',
-                      child: Row(
-                        children: [
-                          const Icon(Icons.playlist_add_rounded, size: 18),
-                          const SizedBox(width: 8),
-                          Text(strings.addToPlaylist),
-                        ],
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: 'add_favorites',
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.favorite_rounded,
-                            size: 18,
-                            color: tokens.secondaryAccentColor,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(strings.addToFavorites),
-                        ],
-                      ),
-                    ),
-                    if (_activeUserPlaylistId != null)
-                      PopupMenuItem(
-                        value: 'remove',
-                        child: Row(
-                          children: [
-                            const Icon(
-                              Icons.remove_circle_outline_rounded,
-                              size: 18,
-                              color: Colors.redAccent,
-                            ),
-                            const SizedBox(width: 8),
-                            Text(strings.removeFromPlaylist),
-                          ],
+            },
+            onLongPress: () {
+              HapticFeedback.selectionClick();
+              setState(() {
+                _selectedEntryIds.add(entryId);
+              });
+              ref
+                  .read(navigationBackProvider.notifier)
+                  .setPlaylistMultiSelectActive(true);
+            },
+            child: Ink(
+              decoration: BoxDecoration(
+                color: isSelected
+                    ? tokens.accentColor.withValues(alpha: 0.16)
+                    : Colors.transparent,
+                borderRadius: isSelected ? rowRadius : null,
+                border: isSelected
+                    ? null
+                    : Border(
+                        bottom: BorderSide(
+                          color: tokens.borderColor.withValues(alpha: 0.35),
+                          width: 0.6,
                         ),
                       ),
-                  ],
-                ),
               ),
-              if (showDragHandle && !isMultiSelecting)
-                ReorderableDragStartListener(
-                  index: index,
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 2, right: 2),
-                    child: Icon(
-                      Icons.drag_handle_rounded,
-                      size: 20,
-                      color: tokens.subtextColor,
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Row(
+                children: [
+                  if (isMultiSelecting)
+                    TrackSelectionBadge(isSelected: isSelected, tokens: tokens),
+                  ArtworkThumbnail(
+                    coverPath: track.coverPath,
+                    size: 46,
+                    tokens: tokens,
+                    cacheWidth: 160,
+                    borderWidth: 0.75,
+                    borderColor: isCurrent ? tokens.accentColor : null,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          track.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: isCurrent
+                                ? tokens.accentColor
+                                : tokens.textColor,
+                            fontSize: 14,
+                            fontWeight: isCurrent
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          track.artist?.isNotEmpty == true
+                              ? track.artist!
+                              : strings.unknownArtist,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: tokens.subtextColor,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ),
-            ],
+                  if (dur.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: Text(
+                        dur,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                          fontFeatures: kTabularFigures,
+                          color: tokens.subtextColor,
+                        ),
+                      ),
+                    ),
+                  SizedBox(
+                    width: 32,
+                    height: 36,
+                    child: PopupMenuButton<String>(
+                      padding: EdgeInsets.zero,
+                      icon: Icon(
+                        Icons.more_vert_rounded,
+                        size: 18,
+                        color: tokens.subtextColor,
+                      ),
+                      onSelected: (action) {
+                        if (action == 'play_next') {
+                          ref
+                              .read(playbackControllerProvider.notifier)
+                              .playNext(track);
+                          LirveloToast.show(
+                            ToastMessage(content: Text(strings.playNextAdded)),
+                          );
+                        } else if (action == 'add_queue') {
+                          ref
+                              .read(playbackControllerProvider.notifier)
+                              .addToQueue(track);
+                          LirveloToast.show(
+                            ToastMessage(content: Text(strings.addedToQueue)),
+                          );
+                        } else if (action == 'add_to_playlist') {
+                          unawaited(
+                            showAddToPlaylistSheet(context, tracks: [track]),
+                          );
+                        } else if (action == 'add_favorites') {
+                          unawaited(_addSingleToFavorites(track, strings));
+                        } else if (action == 'remove') {
+                          unawaited(
+                            _removeEntriesFromActivePlaylist([
+                              entryId,
+                            ], strings),
+                          );
+                        }
+                      },
+                      itemBuilder: (_) => [
+                        PopupMenuItem(
+                          value: 'play_next',
+                          child: Row(
+                            children: [
+                              const Icon(Icons.playlist_play_rounded, size: 18),
+                              const SizedBox(width: 8),
+                              Text(strings.playNext),
+                            ],
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'add_queue',
+                          child: Row(
+                            children: [
+                              const Icon(Icons.queue_rounded, size: 18),
+                              const SizedBox(width: 8),
+                              Text(strings.addToQueue),
+                            ],
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'add_to_playlist',
+                          child: Row(
+                            children: [
+                              const Icon(Icons.playlist_add_rounded, size: 18),
+                              const SizedBox(width: 8),
+                              Text(strings.addToPlaylist),
+                            ],
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'add_favorites',
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.favorite_rounded,
+                                size: 18,
+                                color: tokens.secondaryAccentColor,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(strings.addToFavorites),
+                            ],
+                          ),
+                        ),
+                        if (_activeUserPlaylistId != null)
+                          PopupMenuItem(
+                            value: 'remove',
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.remove_circle_outline_rounded,
+                                  size: 18,
+                                  color: Colors.redAccent,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(strings.removeFromPlaylist),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (showDragHandle && !isMultiSelecting)
+                    ReorderableDragStartListener(
+                      index: index,
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 2, right: 2),
+                        child: Icon(
+                          Icons.drag_handle_rounded,
+                          size: 20,
+                          color: tokens.subtextColor,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
       ),

@@ -32,8 +32,7 @@ import 'package:lirvelo/ui/components/waveform_seekbar.dart';
 import 'package:lirvelo/ui/library/metadata_editor_dialog.dart';
 import 'package:lirvelo/ui/navigation/navigation_back_controller.dart';
 import 'package:lirvelo/ui/now_playing/synced_lyrics_view.dart';
-import 'package:lirvelo/ui/playlists/playlists_tab.dart'
-    show playlistsRefreshProvider;
+import 'package:lirvelo/library/library_refresh.dart';
 
 class NowPlayingScreen extends ConsumerStatefulWidget {
   const NowPlayingScreen({
@@ -226,10 +225,10 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
     if (_verticalDelta < -52) _triggerSwipeUpAction(ref.read(stringsProvider));
   }
 
-  Future<void> _checkFavorite(int trackId) async {
-    if (_lastCheckedTrackId == trackId) return;
+  Future<void> _checkFavorite(int trackId, {bool refresh = false}) async {
+    if (_lastCheckedTrackId == trackId && !refresh) return;
+    if (_lastCheckedTrackId != trackId) _isFavorite = false;
     _lastCheckedTrackId = trackId;
-    _isFavorite = false;
     final changes = _favoriteChanges;
     await _favoriteWrites;
     try {
@@ -260,7 +259,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
         trackId: trackId,
       );
       if (!mounted) return;
-      ref.read(playlistsRefreshProvider.notifier).bump();
+      ref.read(libraryRefreshProvider.notifier).playlistsChanged();
       if (_lastCheckedTrackId == trackId && _isFavorite != isFav) {
         setState(() => _isFavorite = isFav);
         unawaited(HapticFeedback.lightImpact());
@@ -1116,6 +1115,13 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(libraryRefreshProvider.select((event) => event.backup), (_, _) {
+      final id = ref.read(playbackControllerProvider).value?.currentTrack?.id;
+      if (id != null) {
+        _favoriteChanges++;
+        unawaited(_checkFavorite(id.toInt(), refresh: true));
+      }
+    });
     final track = ref.watch(
       playbackControllerProvider.select((s) => s.value?.currentTrack),
     );

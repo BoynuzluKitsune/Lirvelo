@@ -15,8 +15,7 @@ import 'package:lirvelo/src/rust/api/library.dart' as rust_lib;
 import 'package:lirvelo/src/rust/api/playlists.dart' as rust_pl;
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:lirvelo/ui/components/playlist_artwork_collage.dart';
-import 'package:lirvelo/ui/playlists/playlists_tab.dart'
-    show playlistsRefreshProvider;
+import 'package:lirvelo/library/library_refresh.dart';
 
 class AddToPlaylistEntry {
   const AddToPlaylistEntry({
@@ -109,32 +108,22 @@ class _AddToPlaylistSheetState extends ConsumerState<AddToPlaylistSheet> {
   Future<void> _loadPlaylists() async {
     try {
       final dbPath = await AppPaths.databasePath();
-      final playlists = await rust_pl.listPlaylists(dbPath: dbPath);
-      final loaded = await Future.wait(
-        playlists.map((pl) async {
-          try {
-            final plTracks = await rust_pl.getPlaylistTracks(
-              dbPath: dbPath,
-              playlistId: pl.id,
-            );
-            return AddToPlaylistEntry(
-              playlist: pl,
-              coverPaths: extractUniqueCovers(
-                plTracks.map((t) => t.coverPath),
-                maxCount: 4,
-              ),
-              existingTrackIds: plTracks.map((t) => t.id.toInt()).toSet(),
-            );
-          } catch (e) {
-            appLog('AddToPlaylistSheet', 'load tracks failed for #${pl.id}', e);
-            return AddToPlaylistEntry(
-              playlist: pl,
-              coverPaths: const [],
-              existingTrackIds: const {},
-            );
-          }
-        }),
+      final summaries = await rust_pl.listPlaylistSummaries(
+        dbPath: dbPath,
+        selectedTrackIds: Int64List.fromList(
+          widget.tracks.map((track) => track.id.toInt()).toList(),
+        ),
       );
+      final loaded = [
+        for (final summary in summaries)
+          AddToPlaylistEntry(
+            playlist: summary.playlist,
+            coverPaths: summary.coverPaths,
+            existingTrackIds: summary.matchingTrackIds
+                .map((id) => id.toInt())
+                .toSet(),
+          ),
+      ];
       if (mounted) {
         setState(() {
           _entries = loaded;
@@ -178,7 +167,7 @@ class _AddToPlaylistSheetState extends ConsumerState<AddToPlaylistSheet> {
           trackIds: Int64List.fromList(ids),
         );
       }
-      ref.read(playlistsRefreshProvider.notifier).bump();
+      ref.read(libraryRefreshProvider.notifier).playlistsChanged();
       unawaited(HapticFeedback.lightImpact());
       if (!mounted) return;
 
@@ -234,7 +223,7 @@ class _AddToPlaylistSheetState extends ConsumerState<AddToPlaylistSheet> {
           trackIds: Int64List.fromList(ids),
         );
       }
-      ref.read(playlistsRefreshProvider.notifier).bump();
+      ref.read(libraryRefreshProvider.notifier).playlistsChanged();
       unawaited(HapticFeedback.lightImpact());
       if (!mounted) return;
 

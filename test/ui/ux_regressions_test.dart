@@ -335,9 +335,6 @@ void main() {
           .setMode(ReplayGainMode.off);
       await container
           .read(appSettingsProvider.notifier)
-          .setGaplessPlayback(false);
-      await container
-          .read(appSettingsProvider.notifier)
           .setAutoFetchLyrics(true);
       await container
           .read(appSettingsProvider.notifier)
@@ -373,7 +370,6 @@ void main() {
         container.read(replayGainControllerProvider).mode,
         ReplayGainMode.track,
       );
-      expect(container.read(appSettingsProvider).gaplessPlayback, isTrue);
       expect(container.read(appSettingsProvider).autoFetchLyrics, isFalse);
       expect(
         container.read(appSettingsProvider).japaneseTransliteration,

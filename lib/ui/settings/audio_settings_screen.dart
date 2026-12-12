@@ -197,24 +197,6 @@ class AudioSettingsScreen extends ConsumerWidget {
         SettingsGroupCard(
           children: [
             SwitchListTile(
-              title: Text(
-                strings.gaplessPlaybackTitle,
-                style: TextStyle(
-                  color: tokens.textColor,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              subtitle: Text(
-                strings.gaplessPlaybackSubtitle,
-                style: TextStyle(color: tokens.subtextColor, fontSize: 12),
-              ),
-              value: appSettings.gaplessPlayback,
-              activeThumbColor: tokens.accentColor,
-              onChanged: settingsCtrl.setGaplessPlayback,
-            ),
-            const SettingsDivider(),
-            SwitchListTile(
               key: const Key('settings_auto_continue_switch'),
               title: Text(
                 strings.autoContinueTitle,

@@ -157,16 +157,57 @@ class _LirveloAppState extends ConsumerState<LirveloApp>
       theme: themeTokens.toThemeDataFor(Brightness.light),
       darkTheme: themeTokens.toThemeDataFor(Brightness.dark),
       themeMode: themeTokens.themeMode,
-      builder: (context, child) {
-        final media = MediaQuery.of(context);
-        return MediaQuery(
-          data: media.copyWith(textScaler: TextScaler.linear(textScaleFactor)),
-          child: LirveloToast(child: child ?? const SizedBox.shrink()),
-        );
-      },
+      builder: (context, child) => AppTextScaling(
+        multiplier: textScaleFactor,
+        child: LirveloToast(child: child ?? const SizedBox.shrink()),
+      ),
       home: showOnboarding
           ? const OnboardingScreen()
           : const MainNavigationShell(),
     );
   }
+}
+
+class AppTextScaling extends StatelessWidget {
+  const AppTextScaling({
+    super.key,
+    required this.multiplier,
+    required this.child,
+  });
+
+  final double multiplier;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final system = MediaQuery.textScalerOf(context);
+    final combined = _CombinedTextScaler(system, multiplier);
+    return MediaQuery(
+      data: MediaQuery.of(context)
+          .copyWith(textScaler: combined.clamp(maxScaleFactor: 2)),
+      child: child,
+    );
+  }
+}
+
+class _CombinedTextScaler extends TextScaler {
+  const _CombinedTextScaler(this.system, this.multiplier);
+
+  final TextScaler system;
+  final double multiplier;
+
+  @override
+  double scale(double fontSize) => system.scale(fontSize) * multiplier;
+
+  @override
+  double get textScaleFactor => scale(14) / 14;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _CombinedTextScaler &&
+      other.system == system &&
+      other.multiplier == multiplier;
+
+  @override
+  int get hashCode => Object.hash(system, multiplier);
 }

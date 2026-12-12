@@ -299,14 +299,6 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
         onTap: openAudio,
       ),
       _SearchableSettingEntry(
-        title: strings.gaplessPlaybackTitle,
-        category: strings.settingsCategoryAudio,
-        keywords: 'gapless kesintisiz boşluksuz auto continue sıra bitince',
-        icon: Icons.headphones_rounded,
-        iconColor: tokens.accentColor,
-        onTap: openAudio,
-      ),
-      _SearchableSettingEntry(
         title: strings.autoContinueTitle,
         category: strings.settingsCategoryAudio,
         keywords: 'auto continue queue end sıra bitince devam et',
