@@ -1,6 +1,8 @@
 import 'dart:io';
 
+import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:lirvelo/core/online_consent.dart';
+import 'package:lirvelo/library/desktop_library.dart';
 import 'package:lirvelo/ui/components/lirvelo_toast.dart';
 
 import 'dart:async';
@@ -16,11 +18,17 @@ import 'package:lirvelo/src/rust/frb_generated.dart';
 import 'package:lirvelo/theme/dynamic_cover_theme_service.dart';
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:lirvelo/theme/theme_controller.dart';
+import 'package:lirvelo/ui/navigation/desktop_brand.dart';
 import 'package:lirvelo/ui/navigation/main_navigation_shell.dart';
 import 'package:lirvelo/ui/onboarding/onboarding_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (Platform.isWindows) {
+    JustAudioMediaKit.title = 'Lirvelo';
+    JustAudioMediaKit.prefetchPlaylist = true;
+    JustAudioMediaKit.ensureInitialized();
+  }
   HttpOverrides.global = ConsentHttpOverrides();
   configureLirveloOfflineFonts();
 
@@ -45,6 +53,9 @@ Future<void> main() async {
 
   await RustLib.init();
   await loadOnlineConsent();
+  if (Platform.isWindows) {
+    await applyDesktopSetupDefaults();
+  }
   runApp(const ProviderScope(child: LirveloApp()));
 }
 
@@ -64,15 +75,11 @@ class _LirveloAppState extends ConsumerState<LirveloApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    final current = WidgetsBinding.instance.lifecycleState;
-    if (current != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        ref
-            .read(appForegroundProvider.notifier)
-            .setForeground(current == AppLifecycleState.resumed);
-      });
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final current = WidgetsBinding.instance.lifecycleState;
+      if (current != null) didChangeAppLifecycleState(current);
+    });
   }
 
   @override
@@ -101,7 +108,7 @@ class _LirveloAppState extends ConsumerState<LirveloApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     ref
         .read(appForegroundProvider.notifier)
-        .setForeground(state == AppLifecycleState.resumed);
+        .setForeground(uiIsVisible(state, windows: Platform.isWindows));
   }
 
   @override
@@ -162,7 +169,9 @@ class _LirveloAppState extends ConsumerState<LirveloApp>
         child: LirveloToast(child: child ?? const SizedBox.shrink()),
       ),
       home: showOnboarding
-          ? const OnboardingScreen()
+          ? Platform.isWindows
+                ? const DesktopWelcome()
+                : const OnboardingScreen()
           : const MainNavigationShell(),
     );
   }

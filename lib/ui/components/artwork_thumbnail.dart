@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/ui/navigation/desktop_sleeve.dart';
 import 'package:lirvelo/ui/components/lirvelo_logo_mark.dart';
 
 /// Consistent, memory-bounded album artwork widget with dynamic corner radius
@@ -17,6 +18,7 @@ class ArtworkThumbnail extends StatelessWidget {
     this.borderWidth = 1.0,
     this.cacheWidth,
     this.cacheRevision = 0,
+    this.sleeveName,
     this.heroTag,
   });
 
@@ -28,7 +30,13 @@ class ArtworkThumbnail extends StatelessWidget {
   final double borderWidth;
   final int? cacheWidth;
   final int cacheRevision;
+  final String? sleeveName;
   final Object? heroTag;
+
+  static String sleeveFor(String? album, String title) {
+    final name = album?.trim();
+    return name == null || name.isEmpty ? title : name;
+  }
 
   static bool isValidCoverFile(String? path) {
     final trimmed = path?.trim();
@@ -51,15 +59,17 @@ class ArtworkThumbnail extends StatelessWidget {
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final decodeDim = cacheWidth ?? (size * dpr).ceil().clamp(64, 1024);
 
-    final fallback = Container(
-      color: tokens.elevatedSurfaceColor,
-      alignment: Alignment.center,
-      child: LirveloLogoMark(
-        size: (size * 0.52).clamp(20.0, 84.0),
-        upperColor: tokens.textColor.withValues(alpha: 0.7),
-        lowerColor: tokens.accentColor.withValues(alpha: 0.85),
-      ),
-    );
+    final fallback = sleeveName != null
+        ? DesktopSleeve(name: sleeveName!, size: size, radius: 0)
+        : Container(
+            color: tokens.elevatedSurfaceColor,
+            alignment: Alignment.center,
+            child: LirveloLogoMark(
+              size: (size * 0.52).clamp(20.0, 84.0),
+              upperColor: tokens.textColor.withValues(alpha: 0.7),
+              lowerColor: tokens.accentColor.withValues(alpha: 0.85),
+            ),
+          );
 
     final content = RepaintBoundary(
       child: Container(
@@ -125,6 +135,7 @@ class PlayerArtwork extends StatefulWidget {
     required this.tokens,
     required this.cacheWidth,
     this.cacheRevision = 0,
+    this.sleeveName,
     this.radius,
   });
   final String? coverPath;
@@ -132,6 +143,7 @@ class PlayerArtwork extends StatefulWidget {
   final LirveloThemeTokens tokens;
   final int cacheWidth;
   final int cacheRevision;
+  final String? sleeveName;
   final double? radius;
 
   @override
@@ -139,17 +151,25 @@ class PlayerArtwork extends StatefulWidget {
 }
 
 class _PlayerArtworkState extends State<PlayerArtwork> {
-  late (String?, int) _current = (widget.coverPath, widget.cacheRevision);
+  // Commit the fallback design with the image it belongs to after preloading.
+  late (String?, int, String?) _current = (
+    widget.coverPath,
+    widget.cacheRevision,
+    widget.sleeveName,
+  );
   int _generation = 0;
 
   @override
   void didUpdateWidget(PlayerArtwork oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final next = (widget.coverPath, widget.cacheRevision);
-    if (next != (oldWidget.coverPath, oldWidget.cacheRevision)) _load(next);
+    final next = (widget.coverPath, widget.cacheRevision, widget.sleeveName);
+    if (next !=
+        (oldWidget.coverPath, oldWidget.cacheRevision, oldWidget.sleeveName)) {
+      _load(next);
+    }
   }
 
-  Future<void> _load((String?, int) next) async {
+  Future<void> _load((String?, int, String?) next) async {
     final generation = ++_generation;
     final path = next.$1?.trim();
     if (path != null && path.isNotEmpty) {
@@ -175,6 +195,7 @@ class _PlayerArtworkState extends State<PlayerArtwork> {
         ),
         child: ArtworkThumbnail(
           key: ValueKey(_current),
+          sleeveName: _current.$3,
           coverPath: _current.$1,
           size: widget.size,
           tokens: widget.tokens,

@@ -1,0 +1,300 @@
+#include "desktop.h"
+#include <dwmapi.h>
+#include "resource.h"
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
+#include <shellapi.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Media.h>
+#include <SystemMediaTransportControlsInterop.h>
+
+namespace {
+using namespace winrt::Windows::Media;
+using Value = flutter::EncodableValue;
+using Channel = flutter::MethodChannel<Value>;
+constexpr UINT kTray = WM_APP + 71;
+constexpr UINT kButton = WM_APP + 72;
+NOTIFYICONDATAW tray{};
+bool added = false;
+bool closeToTray = false;
+bool trayTurkish = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_TURKISH;
+bool fullscreen = false;
+WINDOWPLACEMENT previous{};
+LONG_PTR previousStyle = 0;
+
+void ApplyWindowTheme(HWND window, bool isDark, int bgR, int bgG, int bgB,
+                      int textR, int textG, int textB) {
+  if (!window) return;
+  const BOOL dark = isDark ? TRUE : FALSE;
+  const COLORREF caption = RGB(bgR, bgG, bgB);
+  const COLORREF text = RGB(textR, textG, textB);
+  // 20 = DWMWA_USE_IMMERSIVE_DARK_MODE, 35 = DWMWA_CAPTION_COLOR, 36 = DWMWA_TEXT_COLOR.
+  DwmSetWindowAttribute(window, 20, &dark, sizeof(dark));
+  DwmSetWindowAttribute(window, 35, &caption, sizeof(caption));
+  DwmSetWindowAttribute(window, 36, &text, sizeof(text));
+}
+
+void ToggleFullscreen(HWND window) {
+  constexpr UINT flags = SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_NOZORDER;
+  if (!fullscreen) {
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    previous.length = sizeof(previous);
+    if (!GetWindowPlacement(window, &previous) ||
+        !GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) return;
+    previousStyle = GetWindowLongPtrW(window, GWL_STYLE);
+    SetWindowLongPtrW(window, GWL_STYLE, previousStyle & ~static_cast<LONG_PTR>(WS_OVERLAPPEDWINDOW));
+    const auto& r = monitor.rcMonitor;
+    SetWindowPos(window, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, flags);
+  } else {
+    SetWindowLongPtrW(window, GWL_STYLE, previousStyle);
+    SetWindowPlacement(window, &previous);
+    SetWindowPos(window, nullptr, 0, 0, 0, 0, flags | SWP_NOMOVE | SWP_NOSIZE);
+  }
+  fullscreen = !fullscreen;
+}
+
+std::unique_ptr<Channel> channel;
+SystemMediaTransportControls controls{nullptr};
+winrt::event_token buttonSubscription{};
+
+void ShowPlayer(HWND window) {
+  ShowWindow(window, IsIconic(window) ? SW_RESTORE : SW_SHOW);
+  SetForegroundWindow(window);
+}
+
+void Dispatch(const char* action) {
+  if (channel) channel->InvokeMethod(action, nullptr);
+}
+
+void HandleDesktopCall(const flutter::MethodCall<Value>& call,
+                       std::unique_ptr<flutter::MethodResult<Value>> result) {
+  if (call.method_name() == "fullscreen") {
+    ToggleFullscreen(tray.hWnd);
+    result->Success();
+    return;
+  }
+  if (call.method_name() == "setCloseToTray" && call.arguments()) {
+    if (const auto* enabled = std::get_if<bool>(call.arguments())) {
+      closeToTray = *enabled;
+    }
+    result->Success();
+    return;
+  }
+  if (call.method_name() == "setLanguage" && call.arguments()) {
+    if (const auto* tr = std::get_if<bool>(call.arguments())) {
+      trayTurkish = *tr;
+    }
+    result->Success();
+    return;
+  }
+  if (call.method_name() == "setTheme" && call.arguments()) {
+    const auto* args = std::get_if<flutter::EncodableList>(call.arguments());
+    if (!args || args->size() != 7) {
+      result->Error("invalid", "Expected 7 theme arguments");
+      return;
+    }
+    const auto* isDark = std::get_if<bool>(&args->at(0));
+    const auto* bgR = std::get_if<int>(&args->at(1));
+    const auto* bgG = std::get_if<int>(&args->at(2));
+    const auto* bgB = std::get_if<int>(&args->at(3));
+    const auto* textR = std::get_if<int>(&args->at(4));
+    const auto* textG = std::get_if<int>(&args->at(5));
+    const auto* textB = std::get_if<int>(&args->at(6));
+    if (isDark && bgR && bgG && bgB && textR && textG && textB) {
+      ApplyWindowTheme(tray.hWnd, *isDark, *bgR, *bgG, *bgB, *textR, *textG, *textB);
+    }
+    result->Success();
+    return;
+  }
+  if (call.method_name() == "revealInExplorer" && call.arguments()) {
+    const auto* path = std::get_if<std::string>(call.arguments());
+    if (path && !path->empty()) {
+      const auto wpath = winrt::to_hstring(*path);
+      if (GetFileAttributesW(wpath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        const std::wstring arg = L"/select,\"" + std::wstring(wpath) + L"\"";
+        ShellExecuteW(nullptr, L"open", L"explorer.exe", arg.c_str(), nullptr, SW_SHOWNORMAL);
+      }
+    }
+    result->Success();
+    return;
+  }
+  if (call.method_name() == "volumeId" && call.arguments()) {
+    const auto* root = std::get_if<std::string>(call.arguments());
+    wchar_t mount[MAX_PATH]{}, guid[MAX_PATH]{};
+    if (root && GetVolumePathNameW(winrt::to_hstring(*root).c_str(), mount, MAX_PATH) &&
+        GetVolumeNameForVolumeMountPointW(mount, guid, MAX_PATH)) {
+      result->Success(Value(winrt::to_string(winrt::hstring(guid))));
+    } else {
+      result->Success();
+    }
+    return;
+  }
+  if (call.method_name() != "update" || !call.arguments()) {
+    result->NotImplemented();
+    return;
+  }
+  const auto* data = std::get_if<flutter::EncodableList>(call.arguments());
+  if (!data || data->size() != 3) {
+    result->Error("invalid", "Expected title, artist and playing");
+    return;
+  }
+  if (controls) {
+    try {
+      const auto& title = std::get<std::string>(data->at(0));
+      controls.IsEnabled(!title.empty());
+      auto updater = controls.DisplayUpdater();
+      updater.Type(MediaPlaybackType::Music);
+      updater.MusicProperties().Title(winrt::to_hstring(title));
+      updater.MusicProperties().Artist(winrt::to_hstring(std::get<std::string>(data->at(1))));
+      updater.Update();
+      controls.PlaybackStatus(std::get<bool>(data->at(2))
+          ? MediaPlaybackStatus::Playing : MediaPlaybackStatus::Paused);
+    } catch (...) {
+      OutputDebugStringW(L"Lirvelo: media controls unavailable.");
+    }
+  }
+  result->Success();
+}
+}  // namespace
+
+void StartDesktop(HWND window, flutter::BinaryMessenger* messenger) {
+  ApplyWindowTheme(window, true, 11, 17, 22, 237, 246, 252);
+  WINDOWPLACEMENT saved{};
+  DWORD size = sizeof(saved);
+  if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Lirvelo", L"Placement",
+                   RRF_RT_REG_BINARY, nullptr, &saved, &size) == ERROR_SUCCESS &&
+      size == sizeof(saved) && saved.length == sizeof(saved) &&
+      MonitorFromRect(&saved.rcNormalPosition, MONITOR_DEFAULTTONULL)) {
+    saved.showCmd = saved.showCmd == SW_SHOWMAXIMIZED ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+    SetWindowPlacement(window, &saved);
+  }
+  channel = std::make_unique<Channel>(messenger, "com.lirvelo.app/desktop",
+                                     &flutter::StandardMethodCodec::GetInstance());
+  channel->SetMethodCallHandler(HandleDesktopCall);
+  tray.cbSize = sizeof(tray);
+  tray.hWnd = window;
+  DragAcceptFiles(window, TRUE);
+  tray.uID = 1;
+  tray.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+  tray.uCallbackMessage = kTray;
+  tray.hIcon = static_cast<HICON>(LoadImageW(
+      GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+      GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+      LR_DEFAULTCOLOR));
+  wcscpy_s(tray.szTip, L"Lirvelo");
+  added = Shell_NotifyIconW(NIM_ADD, &tray) != FALSE;
+  try {
+    auto factory = winrt::get_activation_factory<SystemMediaTransportControls,
+                                                 ISystemMediaTransportControlsInterop>();
+    winrt::check_hresult(factory->GetForWindow(window, winrt::guid_of<SystemMediaTransportControls>(),
+                                              winrt::put_abi(controls)));
+    controls.IsPlayEnabled(true);
+    controls.IsPauseEnabled(true);
+    controls.IsPreviousEnabled(true);
+    controls.IsNextEnabled(true);
+    buttonSubscription = controls.ButtonPressed([window](auto const&, auto const& args) {
+      PostMessageW(window, kButton, static_cast<WPARAM>(args.Button()), 0);
+    });
+  } catch (...) {
+    controls = nullptr;
+  }
+}
+
+void StopDesktop() {
+  WINDOWPLACEMENT saved{};
+  saved.length = sizeof(saved);
+  if (tray.hWnd && GetWindowPlacement(tray.hWnd, &saved)) {
+    if (fullscreen) saved = previous;
+    RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Lirvelo", L"Placement",
+                    REG_BINARY, &saved, sizeof(saved));
+  }
+  if (added) Shell_NotifyIconW(NIM_DELETE, &tray);
+  added = false;
+  if (controls) {
+    controls.ButtonPressed(buttonSubscription);
+    controls = nullptr;
+  }
+  if (channel) channel->SetMethodCallHandler(nullptr);
+  channel.reset();
+}
+
+std::optional<LRESULT> DesktopMessage(HWND window, UINT message, WPARAM w, LPARAM l) {
+  static const UINT taskbar = RegisterWindowMessageW(L"TaskbarCreated");
+  if (message == taskbar && tray.hWnd == window) {
+    added = Shell_NotifyIconW(NIM_ADD, &tray) != FALSE;
+    if (!added) ShowPlayer(window);
+  }
+  if (message == WM_DROPFILES) {
+    auto drop = reinterpret_cast<HDROP>(w);
+    const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+    flutter::EncodableList folders;
+    for (UINT i = 0; i < count; ++i) {
+      const UINT length = DragQueryFileW(drop, i, nullptr, 0);
+      std::wstring path(length + 1, L'\0');
+      if (DragQueryFileW(drop, i, path.data(), length + 1)) {
+        path.resize(length);
+        const auto attributes = GetFileAttributesW(path.c_str());
+        if (attributes != INVALID_FILE_ATTRIBUTES) {
+          if (attributes & FILE_ATTRIBUTE_DIRECTORY) {
+            folders.emplace_back(winrt::to_string(winrt::hstring(path)));
+          } else {
+            const auto slash = path.find_last_of(L"\\/");
+            if (slash != std::wstring::npos && slash > 0) {
+              folders.emplace_back(winrt::to_string(winrt::hstring(path.substr(0, slash))));
+            }
+          }
+        }
+      }
+    }
+    DragFinish(drop);
+    if (channel && !folders.empty()) {
+      channel->InvokeMethod("folders", std::make_unique<Value>(folders));
+    }
+    return 0;
+  }
+  if (message == WM_GETMINMAXINFO) {
+    auto bounds = reinterpret_cast<MINMAXINFO*>(l);
+    const auto dpi = GetDpiForWindow(window);
+    bounds->ptMinTrackSize = {MulDiv(800, dpi, 96), MulDiv(540, dpi, 96)};
+    return 0;
+  }
+  if (message == WM_CLOSE && closeToTray && added) {
+    ShowWindow(window, SW_HIDE);
+    return 0;
+  }
+  if (message == kButton) {
+    switch (static_cast<SystemMediaTransportControlsButton>(w)) {
+      case SystemMediaTransportControlsButton::Play: Dispatch("play"); break;
+      case SystemMediaTransportControlsButton::Pause: Dispatch("pause"); break;
+      case SystemMediaTransportControlsButton::Previous: Dispatch("previous"); break;
+      case SystemMediaTransportControlsButton::Next: Dispatch("next"); break;
+      default: break;
+    }
+    return 0;
+  }
+  if (message != kTray) return std::nullopt;
+  if (l == WM_LBUTTONUP) ShowPlayer(window);
+  if (l == WM_RBUTTONUP) {
+    POINT pt{};
+    GetCursorPos(&pt);
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, 1, trayTurkish ? L"Lirvelo'yu A\u00e7" : L"Open Lirvelo");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, 2, trayTurkish ? L"Oynat / Duraklat" : L"Play / Pause");
+    AppendMenuW(menu, MF_STRING, 5, trayTurkish ? L"\u00d6nceki" : L"Previous");
+    AppendMenuW(menu, MF_STRING, 3, trayTurkish ? L"Sonraki" : L"Next");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, 4, trayTurkish ? L"\u00c7\u0131k\u0131\u015f" : L"Exit");
+    SetForegroundWindow(window);
+    const int action = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                                      pt.x, pt.y, 0, window, nullptr);
+    DestroyMenu(menu);
+    if (action == 1) ShowPlayer(window);
+    if (action == 2) Dispatch("toggle");
+    if (action == 3) Dispatch("next");
+    if (action == 5) Dispatch("previous");
+    if (action == 4) DestroyWindow(window);
+  }
+  return 0;
+}

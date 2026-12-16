@@ -341,6 +341,8 @@ class AppStrings {
 
   // Settings UI
   String get settingsTitle => isTurkish ? 'Ayarlar' : 'Settings';
+  String get desktopNoSettingsMatch =>
+      isTurkish ? 'Bu aramayla eşleşen ayar yok.' : 'No matching settings.';
   String get searchSettings =>
       isTurkish ? 'Ayarlarda ara...' : 'Search settings...';
   String get languageTR => 'Türkçe';
@@ -1186,6 +1188,261 @@ class AppStrings {
   String get replayGainTagLabel => isTurkish ? 'Etiket' : 'Tag';
   String get replayGainNoTag => isTurkish ? 'Etiket yok' : 'No tag';
   String get replayGainEffectiveLabel => isTurkish ? 'Uygulanan' : 'Effective';
+
+  // --- Desktop (Windows) UI Strings ---
+  String get desktopWelcomeTitle =>
+      isTurkish ? 'Müziğin,\nburada.' : 'Your music.\nYour space.';
+  String get desktopWelcomeSubtitle => isTurkish
+      ? 'Müzik klasörlerini ekle; Lirvelo parçalarını, albümlerini ve sözleri bilgisayarında düzenlesin.'
+      : 'Add your music folders so Lirvelo can organize your tracks, albums, and lyrics locally on this computer.';
+  String get desktopAddFolder => isTurkish ? 'Klasör ekle' : 'Add folder';
+  String get desktopChooseMusicFolder =>
+      isTurkish ? 'Müzik klasörü seç' : 'Choose music folder';
+  String get desktopAddMusicLater =>
+      isTurkish ? 'Daha sonra ekle' : 'Add music later';
+  String get desktopStartListening =>
+      isTurkish ? 'Dinlemeye başla' : 'Start listening';
+  String get desktopAddedFolders =>
+      isTurkish ? 'Seçili müzik klasörleri' : 'Selected music folders';
+  String get desktopDropFoldersHint => isTurkish
+      ? 'Klasörleri buraya sürükleyip bırakabilirsin'
+      : 'You can also drag and drop folders here';
+  String get desktopThemeQuickPick =>
+      isTurkish ? 'Görünüm ve tema' : 'Appearance & theme';
+  String get desktopSwitchToOtherLanguage => isTurkish ? 'English' : 'Türkçe';
+  String get desktopScanningLabel => isTurkish ? 'Taranıyor…' : 'Scanning…';
+  String get desktopNavCollection => isTurkish ? 'ARŞİV' : 'COLLECTION';
+  String get desktopNavTracks => isTurkish ? 'Parçalar' : 'Tracks';
+  String get desktopNavAlbums => isTurkish ? 'Albümler' : 'Albums';
+  String get desktopNavArtists => isTurkish ? 'Sanatçılar' : 'Artists';
+  String get desktopNavFolders => isTurkish ? 'Klasörler' : 'Folders';
+  String get desktopNavLibraryTools =>
+      isTurkish ? 'Arşiv sağlığı' : 'Library health';
+  String get desktopSearchHint => isTurkish
+      ? 'Parça, sanatçı veya albüm ara'
+      : 'Search tracks, artists, or albums';
+  String get desktopSearchShortcutHint => 'Ctrl+F';
+  String get desktopRescan => isTurkish ? 'Yeniden tara' : 'Rescan';
+  String get desktopPlayAll => isTurkish ? 'Oynat' : 'Play';
+  String get desktopShuffleAll => isTurkish ? 'Karışık çal' : 'Shuffle';
+  String get desktopBuildLibraryTitle =>
+      isTurkish ? 'Arşivin henüz boş' : 'Build your library';
+  String get desktopBuildLibrarySubtitle => isTurkish
+      ? 'Bir müzik klasörü sürükleyip bırak veya bilgisayarından seç.'
+      : 'Drop a music folder here or choose one on your computer.';
+  String get desktopEmptyFiltered => isTurkish
+      ? 'Filtrelerle eşleşen parça yok'
+      : 'No tracks match your filters';
+  String get desktopEmptySearch =>
+      isTurkish ? 'Sonuç bulunamadı' : 'No results found';
+  String desktopSelectedCount(int count) =>
+      isTurkish ? '$count seçildi' : '$count selected';
+  String get desktopPlaySelected =>
+      isTurkish ? 'Seçilenleri çal' : 'Play selected';
+  String get desktopColTitle => isTurkish ? 'Parça' : 'Title';
+  String get desktopColArtist => isTurkish ? 'Sanatçı' : 'Artist';
+  String get desktopColAlbum => isTurkish ? 'Albüm' : 'Album';
+  String get desktopColFormat => isTurkish ? 'Biçim' : 'Format';
+  String get desktopColDuration => isTurkish ? 'Süre' : 'Time';
+  String get desktopRevealInExplorer =>
+      isTurkish ? 'Dosya Gezgini\'nde göster' : 'Reveal in Explorer';
+  String get desktopNothingPlaying =>
+      isTurkish ? 'Parça seçilmedi' : 'Nothing playing';
+  String get desktopQueueTitle => isTurkish ? 'Çalma sırası' : 'Queue';
+  String get desktopQueueEmpty =>
+      isTurkish ? 'Sıra boş' : 'Your queue is empty';
+  String get desktopClearQueue => isTurkish ? 'Sırayı temizle' : 'Clear queue';
+  String get desktopLyricsTab => isTurkish ? 'Şarkı sözleri' : 'Lyrics';
+  String get desktopNowPlayingTooltip =>
+      isTurkish ? 'Şimdi çalıyor' : 'Now playing';
+  String get desktopVolumeTooltip => isTurkish ? 'Ses' : 'Volume';
+  String get desktopMuteTooltip => isTurkish ? 'Sessiz' : 'Mute';
+  String get desktopManagedFoldersTitle =>
+      isTurkish ? 'Müzik klasörleri' : 'Music folders';
+  String get desktopManagedFoldersSubtitle => isTurkish
+      ? 'Lirvelo bu klasörlerdeki müzik dosyalarını otomatik izler.'
+      : 'Lirvelo watches and scans local music files in these folders.';
+  String get desktopNoFoldersAdded =>
+      isTurkish ? 'Henüz klasör eklenmedi.' : 'No folders added yet.';
+  String get desktopRemoveFolder =>
+      isTurkish ? 'Klasörü kaldır' : 'Remove folder';
+  String get desktopFolderAddedToast =>
+      isTurkish ? 'Müzik klasörü eklendi' : 'Music folder added';
+  String get desktopFolderRemovedToast =>
+      isTurkish ? 'Klasör kaldırıldı' : 'Folder removed';
+  String get desktopSettingsCategoryDesktop =>
+      isTurkish ? 'Masaüstü' : 'Desktop';
+  String get desktopMinimizeToTrayTitle => isTurkish
+      ? 'Pencere kapatıldığında sistem tepsisine küçült'
+      : 'Minimize to system tray on close';
+  String get desktopMinimizeToTraySubtitle => isTurkish
+      ? 'Açıkken X düğmesi uygulamayı kapatmaz, bildirim alanına küçültür.'
+      : 'When enabled, the close button hides Lirvelo in the notification area instead of exiting.';
+  String get desktopShortcutsTitle =>
+      isTurkish ? 'Klavye kısayolları' : 'Keyboard shortcuts';
+  String get desktopShortcutPlayPause =>
+      isTurkish ? 'Oynat / Duraklat' : 'Play / Pause';
+  String get desktopShortcutSearch =>
+      isTurkish ? 'Arşivde ara' : 'Focus search';
+  String get desktopShortcutPrevNext =>
+      isTurkish ? 'Önceki / Sonraki parça' : 'Previous / Next track';
+  String get desktopShortcutSeek =>
+      isTurkish ? 'İleri / Geri sar' : 'Seek forward / backward';
+  String get desktopShortcutVolume =>
+      isTurkish ? 'Ses seviyesi' : 'Adjust volume';
+  String get desktopShortcutMute =>
+      isTurkish ? 'Sesi kapat / aç' : 'Toggle mute';
+  String get desktopShortcutQueue =>
+      isTurkish ? 'Çalma sırası paneli' : 'Toggle queue panel';
+  String get desktopShortcutLyrics =>
+      isTurkish ? 'Şarkı sözleri paneli' : 'Toggle lyrics panel';
+  String get desktopShortcutFullscreen =>
+      isTurkish ? 'Tam ekran' : 'Toggle fullscreen';
+  String get desktopShortcutEscape =>
+      isTurkish ? 'Tam ekran veya paneli kapat' : 'Close overlay / Now Playing';
+  String get desktopFavoritesFilter => isTurkish ? 'Favoriler' : 'Favorites';
+  String get desktopMyPlaylists => isTurkish ? 'Listelerim' : 'My playlists';
+  String get desktopEmptyPlaylistsHint => isTurkish
+      ? 'Yeni bir çalma listesi oluştur veya dosyadan içe aktar.'
+      : 'Create a playlist or import one from your computer.';
+  String get desktopBackToCollection => isTurkish ? 'Geri' : 'Back';
+  String get desktopCloseLabel => isTurkish ? 'Kapat' : 'Close';
+  String get favoriteChangeFailed => isTurkish
+      ? 'Favoriler güncellenemedi. Tekrar deneyin.'
+      : 'Could not update favorites. Try again.';
+  String get desktopFavoriteAdd =>
+      isTurkish ? 'Favorilere ekle' : 'Add to favorites';
+  String get desktopFavoriteRemove =>
+      isTurkish ? 'Favorilerden çıkar' : 'Remove from favorites';
+  String get desktopEditTags => isTurkish ? 'Etiketleri düzenle' : 'Edit tags';
+  String get desktopShuffleAction => isTurkish ? 'Karıştır' : 'Shuffle';
+  String get desktopPreviousAction => isTurkish ? 'Önceki' : 'Previous';
+  String get desktopNextAction => isTurkish ? 'Sonraki' : 'Next';
+  String get desktopRepeatAction => isTurkish ? 'Tekrarla' : 'Repeat';
+  String get desktopSearchLyricsAction =>
+      isTurkish ? 'Şarkı sözü ara' : 'Search lyrics';
+  String get desktopRemoveFromQueue =>
+      isTurkish ? 'Sıradan çıkar' : 'Remove from queue';
+  String get desktopLanguageLabel => isTurkish ? 'Dil' : 'Language';
+  String get desktopGridViewTooltip =>
+      isTurkish ? 'Izgara görünümü' : 'Grid view';
+  String get desktopListViewTooltip =>
+      isTurkish ? 'Liste görünümü' : 'List view';
+  String get desktopSortLabel => isTurkish ? 'Sırala' : 'Sort';
+  String get desktopColumnsLabel => isTurkish ? 'Sütunlar' : 'Columns';
+  String get desktopColBitrate => isTurkish ? 'Bit hızı' : 'Bitrate';
+  String get desktopColYear => isTurkish ? 'Yıl' : 'Year';
+  String get desktopColFolder => isTurkish ? 'Klasör' : 'Folder';
+  String get desktopAddFilterLabel => isTurkish ? 'Filtre ekle' : 'Add filter';
+  String get desktopLosslessFilter =>
+      isTurkish ? 'Kayıpsız (Lossless)' : 'Lossless';
+  String get desktopClearFilters => isTurkish ? 'Temizle' : 'Clear';
+  String desktopFormatFilterLabel(String format) =>
+      isTurkish ? 'Biçim: $format' : 'Format: $format';
+  String desktopFolderFilterLabel(String folder) =>
+      isTurkish ? 'Klasör: $folder' : 'Folder: $folder';
+  String get desktopCreatePlaylistFromFolder =>
+      isTurkish ? 'Klasörden liste oluştur' : 'Create playlist from folder';
+  String get desktopAddAllToFavorites =>
+      isTurkish ? 'Tümünü favorilere ekle' : 'Add all to favorites';
+  String get desktopSelectAll => isTurkish ? 'Tümünü seç' : 'Select all';
+  String get desktopDeselectAll => isTurkish ? 'Seçimi kaldır' : 'Deselect all';
+  String get desktopSaveQueueAsPlaylist =>
+      isTurkish ? 'Sırayı liste olarak kaydet' : 'Save queue as playlist';
+  String get desktopResizeResetTooltip => isTurkish
+      ? 'Boyutlandırmak için sürükle (sıfırlamak için çift tıkla)'
+      : 'Drag to resize (double-click to reset)';
+  String get desktopStepLabel => isTurkish ? 'Adım' : 'Step';
+  String get desktopNextStep => isTurkish ? 'Devam' : 'Continue';
+  String get desktopPrevStep => isTurkish ? 'Geri' : 'Back';
+  String get desktopSkipSetup => isTurkish ? 'Atla' : 'Skip';
+  String get desktopSetupStep1Title =>
+      isTurkish ? 'Görünümünü seç' : 'Choose your look';
+  String get desktopSetupStep2Title =>
+      isTurkish ? 'Müzik klasörlerin' : 'Your music folders';
+  String get desktopSetupStep3Title =>
+      isTurkish ? 'Ses ve şarkı sözleri' : 'Audio & lyrics';
+  String get desktopSetupStep4Title =>
+      isTurkish ? 'Her şey hazır' : 'You’re all set';
+  String get desktopHideDuplicatesTitle =>
+      isTurkish ? 'Yinelenen parçaları gizle' : 'Hide duplicate tracks';
+  String get desktopSettingsCategoryAppearanceShort =>
+      isTurkish ? 'Görünüm' : 'Appearance';
+  String get desktopSettingsCategoryAudioShort => isTurkish ? 'Ses' : 'Audio';
+  String get desktopSettingsCategoryLibraryShort =>
+      isTurkish ? 'Kütüphane' : 'Library';
+  String get desktopSettingsCategoryLyricsShort =>
+      isTurkish ? 'Şarkı Sözleri' : 'Lyrics';
+  String get desktopSettingsCategoryBackupShort =>
+      isTurkish ? 'Yedekleme' : 'Backup';
+  String get desktopResetSetupWizard =>
+      isTurkish ? 'Kurulum sihirbazını yeniden başlat' : 'Restart setup wizard';
+  String get desktopSidebarPlaylists =>
+      isTurkish ? 'ÇALMA LİSTELERİ' : 'PLAYLISTS';
+  String get desktopTabNowPlaying => isTurkish ? 'Şimdi' : 'Now';
+  String get desktopUpNextPreview => isTurkish ? 'Sıradaki' : 'Up next';
+  String get desktopLyricsPreview => isTurkish ? 'Şarkı sözleri' : 'Lyrics';
+  String get desktopSeeAllQueue => isTurkish ? 'Tümünü gör' : 'See all';
+  String get desktopViewLyrics => isTurkish ? 'Sözleri aç' : 'Open lyrics';
+  String get desktopCollapsePanel => isTurkish ? 'Daralt' : 'Collapse';
+  String get desktopPlayingPanel => isTurkish ? 'Şimdi çalan' : 'Now playing';
+  String get desktopOpenPlayingPanel =>
+      isTurkish ? 'Şimdi çalan panelini aç' : 'Show now playing panel';
+  String get desktopHidePlayingPanel =>
+      isTurkish ? 'Şimdi çalan panelini gizle' : 'Hide now playing panel';
+  String get desktopExpandPanel => isTurkish ? 'Genişlet' : 'Expand';
+  String get desktopNoLyricsYet =>
+      isTurkish ? 'Şarkı sözü bulunamadı' : 'No lyrics available';
+  String get desktopPlaybackSection => isTurkish ? 'Oynatma' : 'Playback';
+  String get desktopThemeAndVisualsSection =>
+      isTurkish ? 'Tema ve Görünüm' : 'Theme & Visuals';
+  String get desktopLibraryManagementSection =>
+      isTurkish ? 'Kütüphane Yönetimi' : 'Library Management';
+  String get desktopLyricsPreferencesSection =>
+      isTurkish ? 'Şarkı Sözleri' : 'Lyrics Preferences';
+  String get desktopBackupAndToolsSection =>
+      isTurkish ? 'Yedekleme ve Araçlar' : 'Backup & Tools';
+  String get desktopOpenEqualizer =>
+      isTurkish ? 'Ekolayzırı aç' : 'Open equalizer';
+  String get desktopOpenLibraryHealth =>
+      isTurkish ? 'Arşiv sağlığını aç' : 'Open archive health';
+  String get desktopOpenBackupScreen =>
+      isTurkish ? 'Yedekleme ve geri yükleme' : 'Backup & restore';
+  String get desktopOpenLyricsManager =>
+      isTurkish ? 'Toplu söz indirme ve ayarlar' : 'Bulk lyrics & settings';
+  String get desktopCoverGlowTitle =>
+      isTurkish ? 'Kapak Işıltısı' : 'Dynamic Cover Glow';
+  String get desktopProgressStyleTitle =>
+      isTurkish ? 'İlerleme Çubuğu' : 'Progress Bar';
+  String get desktopProgressThin => isTurkish ? 'İnce' : 'Thin';
+  String get desktopProgressWave => isTurkish ? 'Dalga' : 'Wave';
+  String get desktopProgressSquiggle => isTurkish ? 'Kıvrımlı' : 'Squiggle';
+  String get desktopProgressSegmented => isTurkish ? 'Parçalı' : 'Segmented';
+  String get desktopAnimNormal => isTurkish ? 'Normal' : 'Normal';
+  String get desktopAnimOff => isTurkish ? 'Kapalı' : 'Off';
+  String get desktopSkipIntervalTitle =>
+      isTurkish ? 'Sarma Süresi' : 'Skip Interval';
+  String get desktopJapaneseRomajiTitle =>
+      isTurkish ? 'Japonca Romaji' : 'Japanese Romaji';
+  String get desktopLyricsAlignLeft => isTurkish ? 'Sol' : 'Left';
+  String get desktopLyricsAlignCenter => isTurkish ? 'Orta' : 'Center';
+  String get desktopTabLyricsShort => isTurkish ? 'Sözler' : 'Lyrics';
+  String get desktopTabQueueShort => isTurkish ? 'Sıra' : 'Queue';
+  String get desktopSettingsCategoryAboutShort =>
+      isTurkish ? 'Hakkında' : 'About';
+  String get desktopPreviewLabel =>
+      isTurkish ? 'Canlı Önizleme' : 'Live Preview';
+  String get desktopCreatePlaylistTooltip =>
+      isTurkish ? 'Yeni çalma listesi' : 'New playlist';
+  String get desktopColumnsPresetMinimal => isTurkish ? 'Sade' : 'Minimal';
+  String get desktopColumnsPresetStandard =>
+      isTurkish ? 'Standart' : 'Standard';
+  String get desktopColumnsPresetAudiophile =>
+      isTurkish ? 'Odyofil' : 'Audiophile';
+  String get desktopCustomizeColumns =>
+      isTurkish ? 'Sütunları özelleştir' : 'Customize columns';
+  String get desktopDragToReorder =>
+      isTurkish ? 'Sıralamak için sürükle' : 'Drag to reorder';
 }
 
 final appLanguageProvider = NotifierProvider<AppLanguageNotifier, AppLanguage>(

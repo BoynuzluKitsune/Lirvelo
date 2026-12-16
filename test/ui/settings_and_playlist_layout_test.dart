@@ -171,7 +171,9 @@ void main() {
         expect(find.text('Appearance & Themes'), findsOneWidget);
 
         final searchField = find.byKey(const Key('settings_search_field'));
-        await tester.scrollUntilVisible(searchField, -250);
+        await tester.ensureVisible(searchField);
+        await tester.pumpAndSettle();
+        expect(searchField.hitTestable(), findsOneWidget);
         await tester.enterText(searchField, 'replaygain');
         await tester.pumpAndSettle();
         expect(find.text('SEARCH RESULTS'), findsOneWidget);

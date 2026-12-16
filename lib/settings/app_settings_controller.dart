@@ -41,6 +41,7 @@ class AppSettings {
     this.japaneseTransliteration = true,
     this.disableBuiltInDsp = false,
     this.nowPlayingSwipeUpAction = NowPlayingSwipeUpAction.queue,
+    this.minimizeToTrayOnClose = false,
     this.hasCompletedOnboarding = true,
     this.isLoaded = false,
   });
@@ -64,6 +65,7 @@ class AppSettings {
   final bool japaneseTransliteration;
   final bool disableBuiltInDsp;
   final NowPlayingSwipeUpAction nowPlayingSwipeUpAction;
+  final bool minimizeToTrayOnClose;
   final bool hasCompletedOnboarding;
   final bool isLoaded;
 
@@ -123,6 +125,7 @@ class AppSettings {
     bool? japaneseTransliteration,
     bool? disableBuiltInDsp,
     NowPlayingSwipeUpAction? nowPlayingSwipeUpAction,
+    bool? minimizeToTrayOnClose,
     bool? hasCompletedOnboarding,
     bool? isLoaded,
   }) {
@@ -148,6 +151,8 @@ class AppSettings {
       disableBuiltInDsp: disableBuiltInDsp ?? this.disableBuiltInDsp,
       nowPlayingSwipeUpAction:
           nowPlayingSwipeUpAction ?? this.nowPlayingSwipeUpAction,
+      minimizeToTrayOnClose:
+          minimizeToTrayOnClose ?? this.minimizeToTrayOnClose,
       hasCompletedOnboarding:
           hasCompletedOnboarding ?? this.hasCompletedOnboarding,
       isLoaded: isLoaded ?? this.isLoaded,
@@ -203,6 +208,7 @@ class AppSettingsController extends Notifier<AppSettings> {
   static const _kJapaneseTranslit = 'settings_japanese_translit';
   static const _kDisableBuiltInDsp = 'disable_built_in_dsp';
   static const _kNowPlayingSwipeUpAction = 'now_playing_swipe_up_action';
+  static const _kMinimizeToTray = 'desktop_minimize_to_tray';
   static const _kOnboardingCompleted = 'settings_onboarding_completed';
 
   SharedPreferences? _prefs;
@@ -273,6 +279,7 @@ class AppSettingsController extends Notifier<AppSettings> {
                   ) ??
                   NowPlayingSwipeUpAction.queue.index)
               .clamp(0, NowPlayingSwipeUpAction.values.length - 1)],
+      minimizeToTrayOnClose: prefs.getBool(_kMinimizeToTray) ?? false,
       hasCompletedOnboarding: prefs.getBool(_kOnboardingCompleted) ?? false,
       isLoaded: true,
     );
@@ -288,6 +295,12 @@ class AppSettingsController extends Notifier<AppSettings> {
     state = state.copyWith(hasCompletedOnboarding: false, isLoaded: true);
     final prefs = await _ensurePrefs();
     await prefs.setBool(_kOnboardingCompleted, false);
+  }
+
+  Future<void> setMinimizeToTrayOnClose(bool value) async {
+    state = state.copyWith(minimizeToTrayOnClose: value);
+    final prefs = await _ensurePrefs();
+    await prefs.setBool(_kMinimizeToTray, value);
   }
 
   Future<void> setListDensity(ListDensity density) async {
@@ -561,6 +574,7 @@ class AppSettingsController extends Notifier<AppSettings> {
       prefs.remove(_kJapaneseTranslit),
       prefs.remove(_kDisableBuiltInDsp),
       prefs.remove(_kNowPlayingSwipeUpAction),
+      prefs.remove(_kMinimizeToTray),
     ]);
     if (!_disposed) state = state.copyWith(librarySort: readLibrarySort(prefs));
   }

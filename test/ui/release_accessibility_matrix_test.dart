@@ -10,6 +10,7 @@ import 'package:lirvelo/src/rust/api/library.dart' as rust;
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:lirvelo/ui/components/waveform_seekbar.dart';
 import 'package:lirvelo/ui/library/library_tab.dart';
+import 'package:lirvelo/ui/navigation/main_navigation_shell.dart';
 import 'package:lirvelo/ui/now_playing/now_playing_screen.dart';
 import 'package:lirvelo/ui/settings/library_health_screen.dart';
 import 'package:lirvelo/ui/settings/library_settings_screen.dart';
@@ -17,6 +18,20 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Library extends LibraryController {
+  final queries = <String>[];
+
+  @override
+  Future<void> search(String query, {bool force = false}) async {
+    queries.add(query);
+    state = AsyncData(
+      LibraryState(
+        permission: 'granted',
+        tracks: query.isEmpty ? [_track] : [],
+        query: query,
+      ),
+    );
+  }
+
   @override
   Future<LibraryState> build() async =>
       LibraryState(permission: 'granted', tracks: [_track]);
@@ -64,7 +79,147 @@ void _fits(WidgetTester tester, Finder finder) {
   expect(rect.bottom, lessThanOrEqualTo(780));
 }
 
+Future<void> _openPhone(
+  WidgetTester tester,
+  Size size,
+  Widget screen, {
+  double scale = 1,
+}) async {
+  SharedPreferences.setMockInitialValues({});
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  tester.view.padding = const FakeViewPadding(top: 24, bottom: 24);
+  addTearDown(tester.view.resetPadding);
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        libraryProvider.overrideWith(_Library.new),
+        playbackControllerProvider.overrideWith(_Playback.new),
+        lyricsControllerProvider.overrideWith(_Lyrics.new),
+        stringsProvider.overrideWithValue(_strings),
+      ],
+      child: MaterialApp(
+        theme: LirveloThemePalette.wada255.dark.toThemeData(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(scale)),
+          child: child!,
+        ),
+        home: screen,
+      ),
+    ),
+  );
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 500));
+}
+
 void main() {
+  for (final size in [
+    const Size(320, 480),
+    const Size(568, 320),
+    const Size(640, 360),
+  ]) {
+    testWidgets('player controls remain reachable at $size', (tester) async {
+      await _openPhone(tester, size, const NowPlayingScreen(), scale: 1.6);
+      expect(tester.takeException(), isNull);
+      final play = find.byTooltip(_strings.tooltipPlay);
+      await tester.ensureVisible(play);
+      await tester.pump();
+      expect(play.hitTestable(), findsOneWidget);
+      expect(
+        tester
+            .getSize(find.byKey(const Key('now_playing_cover_swipe_area')))
+            .height,
+        greaterThanOrEqualTo(96),
+      );
+    });
+  }
+
+  testWidgets('library viewport clears playback controls and the keyboard', (
+    tester,
+  ) async {
+    await _openPhone(tester, const Size(360, 740), const MainNavigationShell());
+    await tester.tap(find.byKey(const Key('nav_tab_0')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    final list = find.byKey(const Key('library_tracks_listview'));
+    final mini = find.byKey(const Key('floating_mini_player_bar'));
+    expect(
+      tester.getBottomLeft(list).dy,
+      lessThanOrEqualTo(tester.getTopLeft(mini).dy),
+    );
+    await tester.tap(find.byTooltip(_strings.searchPlaceholder));
+    await tester.pump();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.getBottomLeft(list).dy, lessThanOrEqualTo(420));
+    expect(tester.getSize(list).height, greaterThan(140));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('closing library search cancels the pending query', (
+    tester,
+  ) async {
+    await _openPhone(
+      tester,
+      const Size(568, 320),
+      const Scaffold(body: LibraryTab()),
+    );
+    await tester.tap(find.byTooltip(_strings.searchPlaceholder));
+    await tester.pump();
+    final field = find.byType(TextField);
+    final container = ProviderScope.containerOf(tester.element(field));
+    final library = container.read(libraryProvider.notifier) as _Library;
+    await tester.enterText(field, 'absent');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    expect(find.text(_strings.desktopEmptySearch), findsOneWidget);
+    expect(find.text(_strings.scanMusicAction), findsNothing);
+    await tester.enterText(field, 'stale');
+    await tester.tap(find.byTooltip(_strings.close));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(library.queries, ['absent', '']);
+    expect(find.text(_title), findsOneWidget);
+  });
+
+  testWidgets('rotating the open player preserves the library and dock', (
+    tester,
+  ) async {
+    await _openPhone(tester, const Size(360, 800), const MainNavigationShell());
+    Future<void> settle() async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 650));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+    }
+
+    await tester.tap(find.byKey(const Key('nav_tab_0')));
+    await settle();
+    final mini = find.byKey(const Key('floating_mini_player_bar'));
+    await tester.tap(mini);
+    await settle();
+    tester.view.physicalSize = const Size(568, 320);
+    await settle();
+    await tester.binding.handlePopRoute();
+    await settle();
+    expect(find.text(_title).hitTestable(), findsWidgets);
+    final list = find.byKey(const Key('library_tracks_listview'));
+    expect(tester.getSize(list).height, greaterThan(60));
+    expect(
+      tester.getBottomLeft(list).dy,
+      lessThanOrEqualTo(tester.getTopLeft(mini).dy),
+    );
+    expect(find.byKey(const Key('nav_tab_2')).hitTestable(), findsOneWidget);
+    tester.view.physicalSize = const Size(360, 800);
+    await settle();
+    expect(tester.getSize(list).height, greaterThan(360));
+  });
+
   for (final language in AppLanguage.values) {
     testWidgets('waveform exposes bounded slider actions in ${language.name}', (
       tester,

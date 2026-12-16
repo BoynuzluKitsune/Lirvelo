@@ -3,6 +3,7 @@ name: Lirvelo CI
 on:
   push:
     branches: [main, master]
+    tags: ['v*']
   pull_request:
 
 concurrency:
@@ -65,7 +66,12 @@ jobs:
         run: flutter pub get
 
       - name: Static analysis
-        run: dart analyze lib test
+        run: dart analyze lib test third_party/just_audio_media_kit/lib
+
+      - name: Check in-app version against pubspec
+        run: |
+          version=$(awk '/^version:/ {print $2}' pubspec.yaml)
+          grep -F "kLirveloVersionFull = '$version';" lib/core/app_version.dart
 
       - name: Run Flutter tests
         run: flutter test --no-pub
@@ -112,10 +118,21 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Configure release signing
+        if: startsWith(github.ref, 'refs/tags/v') && vars.WINDOWS_PARITY_APPROVED == 'true'
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
+        run: |
+          test -n "$KEYSTORE" && test -n "$PROPERTIES" || exit 1
+          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/lirvelo.jks"
+          printf '%s\nstoreFile=%s\n' "$PROPERTIES" "$RUNNER_TEMP/lirvelo.jks" > android/key.properties
+          echo 'ORG_GRADLE_PROJECT_requireReleaseSigning=true' >> "$GITHUB_ENV"
+
       - name: Build Android ARM64 release APK
         env:
           CARGO_HTTP_MULTIPLEXING: "false"
-        run: flutter build apk --release --target-platform android-arm64
+        run: flutter build apk --release --target-platform android-arm64 --obfuscate --split-debug-info=build/symbols/android
 
       # The Flutter build provisions the ignored Gradle wrapper and local.properties.
       - name: Run Android unit tests
@@ -134,3 +151,70 @@ jobs:
           # useLegacyPackaging compresses JNI libraries. zipalign applies the page
           # check to stored libraries, while the ELF check above covers both forms.
           "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 4 "$apk"
+
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v') && vars.WINDOWS_PARITY_APPROVED == 'true'
+        with:
+          name: android-debug-symbols
+          path: build/symbols/android/
+          if-no-files-found: error
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v') && vars.WINDOWS_PARITY_APPROVED == 'true'
+        with:
+          name: android
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+
+  windows:
+    name: Windows x64 Release Build
+    runs-on: windows-latest
+    env:
+      CARGO_BUILD_BUILD_DIR: D:\lirvelo-cargo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+      - run: flutter pub get
+      - run: flutter test --no-pub test/desktop_library_test.dart test/desktop_filters_test.dart
+      - run: flutter build windows --release --no-pub
+      - run: flutter test --no-pub tool/windows_library_test.dart
+      - run: python .github/scripts/check_windows_audio.py
+      - run: ./windows/package.ps1
+      - run: ./tool/test_windows_setup.ps1 -Setup (Get-Item build/installer/*-Setup.exe).FullName
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: build/installer/*.exe
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') && vars.WINDOWS_PARITY_APPROVED == 'true'
+    needs: [rust, flutter, android-build, windows]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+      - name: Publish Android APK & Windows EXE from the same tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -nE 's/^version: ([0-9.]+)\+[0-9]+$/\1/p' pubspec.yaml)
+          test -n "$version"
+          test "$GITHUB_REF_NAME" = "v$version"
+          mkdir dist
+          mv packages/android/app-release.apk "dist/Lirvelo-v$version-Android-arm64.apk"
+          mv "packages/windows/Lirvelo-v$version-Windows-x64-Setup.exe" dist/
+          cd dist
+          sha256sum *.apk *.exe > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes *.apk *.exe SHA256SUMS.txt

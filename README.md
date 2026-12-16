@@ -3,9 +3,11 @@
   <img src="assets/icon/logo.svg" width="104" height="104" alt="">
   <h1>Lirvelo</h1>
   <p><strong>Your music. Your space.</strong></p>
-  <p>An open-source, offline-first Android music player for your local collection.</p>
-  <p><strong><a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/latest">Download for Android</a></strong></p>
-  <p><sub>Android 8.0+ · ARM64 · <a href="LICENSE">GPL-3.0</a></sub></p>
+  <p>An open-source, offline-first music player for your local collection on Android and Windows.</p>
+  <p>
+    <strong><a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/latest">Download Android APK &amp; Windows EXE</a></strong>
+  </p>
+  <p><sub>Android 8.0+ (ARM64) · Windows 10/11 (x64 Setup) · <a href="LICENSE">GPL-3.0</a></sub></p>
 </div>
 
 <p align="center">
@@ -47,7 +49,7 @@ flutter pub get
 flutter build apk --release --target-platform android-arm64
 ```
 
-Gradle builds the Rust library and writes the APK to `build/app/outputs/flutter-apk/app-release.apk`. If release signing is unconfigured, the local build uses the debug keystore. See the [contributing guide](CONTRIBUTING.md) for checks and binding generation.
+Gradle builds the Rust library and writes the APK to `build/app/outputs/flutter-apk/app-release.apk`. If release signing is unconfigured, the local build uses the debug keystore. For Windows x64 builds and installer packaging, see [Windows build guide](docs/windows.md). See the [contributing guide](CONTRIBUTING.md) for checks and binding generation.
 
 </details>
 

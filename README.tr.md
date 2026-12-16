@@ -3,9 +3,11 @@
   <img src="assets/icon/logo.svg" width="104" height="104" alt="">
   <h1>Lirvelo</h1>
   <p><strong>Müziğin. Kendi alanın.</strong></p>
-  <p>Yerel müzik arşivin için açık kaynaklı, çevrimdışı öncelikli bir Android müzik çalar.</p>
-  <p><strong><a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/latest">Android için indir</a></strong></p>
-  <p><sub>Android 8.0+ · ARM64 · <a href="LICENSE">GPL-3.0</a></sub></p>
+  <p>Yerel müzik arşivin için Android ve Windows platformlarında açık kaynaklı, çevrimdışı öncelikli müzik çalar.</p>
+  <p>
+    <strong><a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/latest">Android APK ve Windows EXE İndir</a></strong>
+  </p>
+  <p><sub>Android 8.0+ (ARM64) · Windows 10/11 (x64 Kurulum) · <a href="LICENSE">GPL-3.0</a></sub></p>
 </div>
 
 <p align="center">
@@ -47,7 +49,7 @@ flutter pub get
 flutter build apk --release --target-platform android-arm64
 ```
 
-Gradle, Rust kütüphanesini derler ve APK’yı `build/app/outputs/flutter-apk/app-release.apk` yoluna yazar. Sürüm imzalama yapılandırılmadıysa yerel derleme, hata ayıklama anahtarını kullanır. Kontroller ve bağlayıcı kod üretimi için [katkı rehberine](CONTRIBUTING.md) bak.
+Gradle, Rust kütüphanesini derler ve APK’yı `build/app/outputs/flutter-apk/app-release.apk` yoluna yazar. Sürüm imzalama yapılandırılmadıysa yerel derleme, hata ayıklama anahtarını kullanır. Windows x64 derlemesi ve kurulum paketi için [Windows rehberine](docs/windows.md), kontroller ve bağlayıcı kod üretimi için [katkı rehberine](CONTRIBUTING.md) bak.
 
 </details>
 

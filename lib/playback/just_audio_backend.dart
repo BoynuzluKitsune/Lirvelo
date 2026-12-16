@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:lirvelo/playback/lirvelo_audio_handler.dart';
@@ -15,18 +16,21 @@ class JustAudioBackend implements PlaybackBackend {
     required String dbPath,
     required int Function() readSkipSeconds,
   }) async {
-    final handler = await AudioService.init(
-      builder: () => LirveloAudioHandler(readSkipSeconds: readSkipSeconds),
-      config: const AudioServiceConfig(
-        androidNotificationChannelId: 'com.lirvelo.app.playback',
-        androidNotificationChannelName: 'Lirvelo Playback Controls',
-        androidNotificationIcon: 'drawable/ic_stat_lirvelo',
-        androidNotificationOngoing: false,
-        androidStopForegroundOnPause: false,
-        artDownscaleWidth: 256,
-        artDownscaleHeight: 256,
-      ),
-    );
+    final handler = Platform.isWindows
+        ? LirveloAudioHandler(readSkipSeconds: readSkipSeconds)
+        : await AudioService.init(
+            builder: () =>
+                LirveloAudioHandler(readSkipSeconds: readSkipSeconds),
+            config: const AudioServiceConfig(
+              androidNotificationChannelId: 'com.lirvelo.app.playback',
+              androidNotificationChannelName: 'Lirvelo Playback Controls',
+              androidNotificationIcon: 'drawable/ic_stat_lirvelo',
+              androidNotificationOngoing: false,
+              androidStopForegroundOnPause: false,
+              artDownscaleWidth: 256,
+              artDownscaleHeight: 256,
+            ),
+          );
     handler.setDbPath(dbPath);
     return JustAudioBackend._(handler);
   }
@@ -92,6 +96,9 @@ class JustAudioBackend implements PlaybackBackend {
 
   @override
   Future<void> removeFromQueue(int index) => _handler.removeFromQueue(index);
+
+  @override
+  Future<void> clearQueueKeepingCurrent() => _handler.clearQueueKeepingCurrent();
 
   @override
   Future<void> setShuffleMode(bool enabled) =>

@@ -27,13 +27,16 @@ Direct dependencies are listed in [pubspec.yaml](pubspec.yaml). The local `rust_
 | `flutter` and `flutter_test` (Flutter SDK) | BSD-3-Clause |
 | `audio_service` | MIT |
 | `audio_session` | MIT |
+| `file_selector` | BSD-3-Clause |
 | `flutter_lints` (development) | BSD-3-Clause |
 | `flutter_riverpod` | MIT |
 | `flutter_rust_bridge` | MIT |
 | `google_fonts` | BSD-3-Clause |
 | `just_audio` | MIT |
+| `just_audio_media_kit` (vendored in `third_party/just_audio_media_kit`) | MIT |
 | `material_color_utilities` | Apache-2.0 |
 | `material_ui` | BSD-3-Clause |
+| `media_kit` | MIT |
 | `path` | BSD-3-Clause |
 | `path_provider` | BSD-3-Clause |
 | `shared_preferences` | BSD-3-Clause |
@@ -64,3 +67,8 @@ These are the direct crates from [rust/Cargo.toml](rust/Cargo.toml), including t
 | `sha2` | MIT OR Apache-2.0 |
 | `unicode-normalization` | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | `wana_kana` | MIT |
+
+## Windows Runtime
+
+- `libmpv-2.dll`: Built from [`shinchiro/mpv-winbuild-cmake`](https://github.com/shinchiro/mpv-winbuild-cmake) (GPL-2.0+ / LGPL-2.1+, compatible with Lirvelo's GPL-3.0 license).
+- Microsoft Visual C++ Redistributable runtime DLLs (`vcruntime140*.dll`, `msvcp140*.dll`, `concrt140.dll`, `vccorlib140.dll`): Bundled app-local from the Visual Studio MSVC x64 redistributable for clean Windows systems.

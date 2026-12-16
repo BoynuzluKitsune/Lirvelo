@@ -7,8 +7,10 @@ import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:lirvelo/core/app_logger.dart';
 import 'package:lirvelo/playback/audio_interruption_coordinator.dart';
+import 'package:lirvelo/playback/desktop_filters.dart';
 import 'package:lirvelo/playback/playback_backend.dart';
 import 'package:lirvelo/playback/queue_manager.dart';
 import 'package:lirvelo/playback/widget_payload.dart';
@@ -672,6 +674,8 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     final double effective;
     if (_isMuted) {
       effective = 0.0;
+    } else if (Platform.isWindows && _dspBypassed) {
+      effective = _userVolume * duckFactor;
     } else if (_replayGainMultiplier <= 1.0) {
       effective = (_userVolume * _replayGainMultiplier * duckFactor).clamp(
         0.0,
@@ -687,6 +691,10 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
       appLog('LirveloAudioHandler', 'setVolume failed: $e');
     }
 
+    if (Platform.isWindows) {
+      await _applyDesktopFilters();
+      return;
+    }
     final enhancer = _loudnessEnhancer;
     if (enhancer == null) return;
     try {
@@ -1508,6 +1516,36 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     _updateState();
   }
 
+  Future<void> clearQueueKeepingCurrent() async {
+    while (_shuffleInProgress != null) {
+      await _shuffleInProgress;
+    }
+    if (_isDisposed || _queueManager.effectiveQueue.length <= 1) return;
+
+    final cur = _queueManager.currentIndex;
+    final len = _queueManager.effectiveQueue.length;
+    _queueManager.keepOnlyCurrent();
+
+    _beginQueueSync();
+    try {
+      if (cur + 1 < len) {
+        await _player.removeAudioSourceRange(cur + 1, len);
+      }
+      if (cur > 0) {
+        await _player.removeAudioSourceRange(0, cur);
+      }
+    } catch (e, st) {
+      appLog('LirveloAudioHandler', 'clearQueueKeepingCurrent failed: $e\n$st');
+      await _resyncPlayerPreservingPlayback();
+    } finally {
+      _endQueueSync();
+    }
+
+    _syncAudioServiceQueue();
+    _updateAudioServicePlaybackState();
+    _updateState();
+  }
+
   Future<void> _resyncPlayerPreservingPlayback({
     bool forcePlay = false,
     bool waitForShuffle = true,
@@ -1945,7 +1983,47 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     await _applyEffectiveVolume();
   }
 
+  Timer? _desktopFilterDebounce;
+  String? _lastDesktopFilterGraph;
+
+  Future<void> _applyDesktopFilters({bool immediate = false}) async {
+    final graph = desktopFilters(
+      gains: _eqEnabled ? _eqBandGainsDb : const [],
+      multiplier: _interruption.isDucked ? 1 : _replayGainMultiplier,
+      bypass: _dspBypassed,
+    );
+    if (graph == _lastDesktopFilterGraph) return;
+
+    Future<void> apply() async {
+      if (_isDisposed || graph == _lastDesktopFilterGraph) return;
+      _lastDesktopFilterGraph = graph;
+      try {
+        await JustAudioMediaKit.setAudioFilters(graph);
+      } catch (e, st) {
+        appLog('DesktopAudio', 'Filter update failed', e, st);
+      }
+    }
+
+    _desktopFilterDebounce?.cancel();
+    if (immediate) {
+      await apply();
+    } else {
+      _desktopFilterDebounce = Timer(
+        const Duration(milliseconds: 140),
+        () => unawaited(apply()),
+      );
+    }
+  }
+
   Future<EqualizerDeviceInfo?> getEqualizerInfo() async {
+    if (Platform.isWindows && !_isDisposed) {
+      return EqualizerDeviceInfo(
+        bandCount: desktopBands.length,
+        centerFrequenciesHz: desktopBands,
+        minDecibels: -12,
+        maxDecibels: 12,
+      );
+    }
     final eq = _equalizer;
     if (_isDisposed || eq == null) return null;
     try {
@@ -1975,6 +2053,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   Future<void> _applyEqualizerInternal() async {
+    if (Platform.isWindows && !_isDisposed) return _applyDesktopFilters();
     final eq = _equalizer;
     if (_isDisposed || eq == null) return;
     try {
@@ -2033,6 +2112,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> dispose() async {
     if (_isDisposed) return;
     _isDisposed = true;
+    _desktopFilterDebounce?.cancel();
     await _androidAudioSessionIdSubscription?.cancel();
     await _interruptionSubscription?.cancel();
     await _noisySubscription?.cancel();

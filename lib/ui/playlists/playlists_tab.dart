@@ -1,3 +1,4 @@
+import 'package:lirvelo/ui/components/record_print.dart';
 import 'package:lirvelo/library/library_refresh.dart';
 import 'package:lirvelo/ui/components/motion_switcher.dart';
 import 'package:lirvelo/ui/components/motion_routes.dart';
@@ -6,6 +7,8 @@ import 'package:lirvelo/ui/components/lirvelo_toast.dart';
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
@@ -27,6 +30,8 @@ import 'package:lirvelo/ui/components/multi_select_action_bar.dart';
 import 'package:lirvelo/ui/components/playlist_artwork_collage.dart';
 import 'package:lirvelo/ui/components/lirvelo_logo_mark.dart';
 import 'package:lirvelo/ui/components/track_selection_badge.dart';
+import 'package:lirvelo/ui/navigation/desktop_brand.dart';
+import 'package:lirvelo/ui/navigation/desktop_sleeve.dart';
 import 'package:lirvelo/ui/navigation/navigation_back_controller.dart';
 import 'package:lirvelo/ui/playlists/playlist_import_sheet.dart';
 
@@ -39,6 +44,49 @@ class PlaylistSummaryInfo {
   final List<String> coverPaths;
   final int totalDurationMs;
 }
+
+enum DesktopPlaylistTargetType { overview, favorites, userPlaylist }
+
+class DesktopPlaylistNavState {
+  const DesktopPlaylistNavState({
+    this.type = DesktopPlaylistTargetType.overview,
+    this.playlistId,
+    this.playlistName,
+    this.nonce = 0,
+  });
+
+  final DesktopPlaylistTargetType type;
+  final int? playlistId;
+  final String? playlistName;
+  final int nonce;
+}
+
+class DesktopPlaylistNavNotifier extends Notifier<DesktopPlaylistNavState> {
+  @override
+  DesktopPlaylistNavState build() => const DesktopPlaylistNavState();
+
+  void openOverview() => state = DesktopPlaylistNavState(
+    type: DesktopPlaylistTargetType.overview,
+    nonce: state.nonce + 1,
+  );
+
+  void openFavorites() => state = DesktopPlaylistNavState(
+    type: DesktopPlaylistTargetType.favorites,
+    nonce: state.nonce + 1,
+  );
+
+  void openUserPlaylist(int id, String name) => state = DesktopPlaylistNavState(
+    type: DesktopPlaylistTargetType.userPlaylist,
+    playlistId: id,
+    playlistName: name,
+    nonce: state.nonce + 1,
+  );
+}
+
+final desktopPlaylistNavProvider =
+    NotifierProvider<DesktopPlaylistNavNotifier, DesktopPlaylistNavState>(
+      DesktopPlaylistNavNotifier.new,
+    );
 
 String formatPlaylistTotalDuration(int totalMs, {required bool isTurkish}) {
   return AppStrings(isTurkish ? AppLanguage.tr : AppLanguage.en)
@@ -81,6 +129,8 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
   Map<int, PlaylistSummaryInfo> _summaries = {};
   List<rust_lib.Track> _favoriteTracks = [];
   int _favoritesCount = 0;
+  int _recentCount = 0;
+  int _mostPlayedCount = 0;
   bool _isGridView = true;
 
   List<rust_pl.PlaylistEntry> _customOrderedEntries = [];
@@ -94,6 +144,9 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
   int _reorderInFlightCount = 0;
   int _detailLoadNonce = 0;
   int _playlistLoadRevision = 0;
+  int _handledDesktopNavNonce = 0;
+  final ScrollController _overviewScrollController = ScrollController();
+  final ScrollController _detailScrollController = ScrollController();
   String? _error;
   final Set<int> _selectedEntryIds = {};
 
@@ -231,6 +284,59 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
       _isLoadingTracks = false;
     }
     unawaited(_initData());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _applyDesktopNavTarget(
+          ref.read(desktopPlaylistNavProvider),
+          ref.read(stringsProvider),
+        );
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _overviewScrollController.dispose();
+    _detailScrollController.dispose();
+    super.dispose();
+  }
+
+  void _applyDesktopNavTarget(
+    DesktopPlaylistNavState next,
+    AppStrings strings,
+  ) {
+    if (!mounted || next.nonce == 0 || next.nonce == _handledDesktopNavNonce) {
+      return;
+    }
+    _handledDesktopNavNonce = next.nonce;
+    switch (next.type) {
+      case DesktopPlaylistTargetType.overview:
+        _closePlaylistDetail();
+      case DesktopPlaylistTargetType.favorites:
+        unawaited(
+          _openSmartPlaylist(
+            strings.smartFavorites,
+            (db) => rust_lib.listFavoriteTracks(dbPath: db),
+          ),
+        );
+      case DesktopPlaylistTargetType.userPlaylist:
+        final id = next.playlistId;
+        if (id != null) {
+          final match = _userPlaylists
+              .where((p) => p.id.toInt() == id)
+              .firstOrNull;
+          final target =
+              match ??
+              rust_pl.Playlist(
+                id: PlatformInt64Util.from(id),
+                name: next.playlistName ?? '',
+                createdAt: PlatformInt64Util.from(0),
+                updatedAt: PlatformInt64Util.from(0),
+                trackCount: PlatformInt64Util.from(0),
+              );
+          unawaited(_openUserPlaylist(target));
+        }
+    }
   }
 
   Future<String> _ensureDbPath() async {
@@ -288,10 +394,24 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
       );
 
       List<rust_lib.Track> favs = const [];
+      var recentCount = 0;
+      var mostPlayedCount = 0;
       try {
         favs = await rust_lib.listFavoriteTracks(dbPath: db);
       } catch (e) {
         appLog('PlaylistsTab', 'favorites load failed', e);
+      }
+      if (defaultTargetPlatform == TargetPlatform.windows) {
+        try {
+          recentCount = (await rust_lib.listRecentlyPlayedTracks(
+            dbPath: db,
+            limit: 50,
+          )).length;
+          mostPlayedCount = (await rust_lib.listMostPlayedTracks(
+            dbPath: db,
+            limit: 50,
+          )).length;
+        } catch (_) {}
       }
 
       List<rust_pl.PlaylistEntry>? updatedActiveEntries;
@@ -326,6 +446,8 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
           };
           _favoriteTracks = favs;
           _favoritesCount = favs.length;
+          _recentCount = recentCount;
+          _mostPlayedCount = mostPlayedCount;
           if (updatedActiveEntries != null &&
               detailNonce == _detailLoadNonce &&
               _reorderInFlightCount == 0) {
@@ -748,6 +870,12 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
         .read(navigationBackProvider.notifier)
         .setPlaylistMultiSelectActive(false);
     ref.read(navigationBackProvider.notifier).setPlaylistDetailOpen(false);
+    if (defaultTargetPlatform == TargetPlatform.windows &&
+        ref.read(desktopPlaylistNavProvider).type !=
+            DesktopPlaylistTargetType.overview) {
+      ref.read(desktopPlaylistNavProvider.notifier).openOverview();
+      _handledDesktopNavNonce = ref.read(desktopPlaylistNavProvider).nonce;
+    }
   }
 
   Future<void> _changePlaylistCover(int playlistId, AppStrings strings) async {
@@ -967,6 +1095,10 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
       }
     });
 
+    ref.listen(desktopPlaylistNavProvider, (prev, next) {
+      _applyDesktopNavTarget(next, ref.read(stringsProvider));
+    });
+
     final strings = ref.watch(stringsProvider);
     final tokens = LirveloThemeTokens.of(context);
     final playlistCovers = ref.watch(playlistCoversProvider);
@@ -975,27 +1107,38 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
         (s) => s.value?.currentTrack?.id.toInt(),
       ),
     );
+    final isWindows = defaultTargetPlatform == TargetPlatform.windows;
 
     return Scaffold(
-      backgroundColor: tokens.backgroundColor,
+      backgroundColor: isWindows ? Colors.transparent : tokens.backgroundColor,
       body: SafeArea(
         bottom: false,
-        child: MotionSwitcher(
-          duration: LirveloMotionSpec.of(context).controlFade,
-          child: _activeTitle.isEmpty
-              ? KeyedSubtree(
-                  key: const ValueKey('playlists_overview'),
-                  child: _buildOverviewBody(strings, tokens, playlistCovers),
-                )
-              : KeyedSubtree(
-                  key: ValueKey('playlists_detail_$_activeTitle'),
-                  child: _buildDetailBody(
-                    strings,
-                    tokens,
-                    playlistCovers,
-                    currentTrackId,
-                  ),
-                ),
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: double.infinity),
+            child: MotionSwitcher(
+              duration: LirveloMotionSpec.of(context).controlFade,
+              child: _activeTitle.isEmpty
+                  ? KeyedSubtree(
+                      key: const ValueKey('playlists_overview'),
+                      child: _buildOverviewBody(
+                        strings,
+                        tokens,
+                        playlistCovers,
+                      ),
+                    )
+                  : KeyedSubtree(
+                      key: ValueKey('playlists_detail_$_activeTitle'),
+                      child: _buildDetailBody(
+                        strings,
+                        tokens,
+                        playlistCovers,
+                        currentTrackId,
+                      ),
+                    ),
+            ),
+          ),
         ),
       ),
     );
@@ -1007,6 +1150,8 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     PlaylistCoversState playlistCovers,
   ) {
     return CustomScrollView(
+      controller: _overviewScrollController,
+      primary: false,
       slivers: [
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -1082,148 +1227,199 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                   ),
                 const SizedBox(height: 14),
 
-                // Pinned Favorites Card
-                Material(
-                  key: const Key('playlists_favorites_card'),
-                  color: tokens.surfaceColor,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(tokens.radiusMd),
-                    side: BorderSide(
-                      color: tokens.borderColor.withValues(alpha: 0.68),
-                      width: 0.75,
-                    ),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: () => _openSmartPlaylist(
-                      strings.smartFavorites,
-                      (db) => rust_lib.listFavoriteTracks(dbPath: db),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 11,
+                if (defaultTargetPlatform == TargetPlatform.windows) ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _buildDesktopQuickCard(
+                          key: const Key('playlists_favorites_card'),
+                          title: strings.smartFavorites,
+                          subtitle: strings.trackCountLabel(_favoritesCount),
+                          icon: Icons.favorite_rounded,
+                          color: tokens.secondaryAccentColor,
+                          tokens: tokens,
+                          onTap: () => _openSmartPlaylist(
+                            strings.smartFavorites,
+                            (db) => rust_lib.listFavoriteTracks(dbPath: db),
+                          ),
+                        ),
                       ),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 48,
-                            height: 48,
-                            decoration: BoxDecoration(
-                              color: tokens.secondaryAccentColor.withValues(
-                                alpha: 0.14,
-                              ),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            alignment: Alignment.center,
-                            child: Icon(
-                              Icons.favorite_rounded,
-                              color: tokens.secondaryAccentColor,
-                              size: 23,
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _buildDesktopQuickCard(
+                          title: strings.smartRecentlyPlayed,
+                          subtitle: strings.trackCountLabel(_recentCount),
+                          icon: Icons.history_rounded,
+                          color: tokens.accentColor,
+                          tokens: tokens,
+                          onTap: () => _openSmartPlaylist(
+                            strings.smartRecentlyPlayed,
+                            (db) => rust_lib.listRecentlyPlayedTracks(
+                              dbPath: db,
+                              limit: 50,
                             ),
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  strings.smartFavorites,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: tokens.displayStyle(
-                                    fontSize: 15.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: tokens.textColor,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  strings.trackCountLabel(_favoritesCount),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w500,
-                                    fontFeatures: kTabularFigures,
-                                    color: tokens.subtextColor,
-                                  ),
-                                ),
-                              ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _buildDesktopQuickCard(
+                          title: strings.smartMostPlayed,
+                          subtitle: strings.trackCountLabel(_mostPlayedCount),
+                          icon: Icons.bar_chart_rounded,
+                          color: Colors.amber,
+                          tokens: tokens,
+                          onTap: () => _openSmartPlaylist(
+                            strings.smartMostPlayed,
+                            (db) => rust_lib.listMostPlayedTracks(
+                              dbPath: db,
+                              limit: 50,
                             ),
                           ),
-                          if (_favoritesCount > 0) ...[
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              tooltip: strings.shuffleAll,
-                              icon: Icon(
-                                Icons.shuffle_rounded,
-                                size: 19,
-                                color: tokens.subtextColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ] else ...[
+                  // Pinned Favorites Card
+                  Material(
+                    key: const Key('playlists_favorites_card'),
+                    color: tokens.accentColor,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(tokens.cardRadius),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => _openSmartPlaylist(
+                        strings.smartFavorites,
+                        (db) => rust_lib.listFavoriteTracks(dbPath: db),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 11,
+                        ),
+                        child: Row(
+                          children: [
+                            RecordPrint(
+                              size: MediaQuery.sizeOf(context).width < 360
+                                  ? 54
+                                  : 76,
+                              label: tokens.secondaryAccentColor,
+                              child: Icon(
+                                Icons.favorite_rounded,
+                                color:
+                                    ThemeData.estimateBrightnessForColor(
+                                          tokens.secondaryAccentColor,
+                                        ) ==
+                                        Brightness.dark
+                                    ? Colors.white
+                                    : Colors.black,
+                                size: 18,
                               ),
-                              onPressed: () =>
-                                  _playFavoritesDirect(shuffled: true),
                             ),
-                            IconButton(
-                              visualDensity: VisualDensity.compact,
-                              tooltip: strings.playAll,
-                              style: IconButton.styleFrom(
-                                backgroundColor: tokens.accentColor.withValues(
-                                  alpha: 0.14,
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    strings.smartFavorites,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: tokens.displayStyle(
+                                      fontSize: 19,
+                                      fontWeight: FontWeight.w700,
+                                      color: tokens.onAccentColor,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    strings.trackCountLabel(_favoritesCount),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w500,
+                                      fontFeatures: kTabularFigures,
+                                      color: tokens.onAccentColor,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (_favoritesCount > 0) ...[
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                tooltip: strings.shuffleAll,
+                                icon: Icon(
+                                  Icons.shuffle_rounded,
+                                  size: 19,
+                                  color: tokens.onAccentColor,
                                 ),
-                                foregroundColor: tokens.accentColor,
+                                onPressed: () =>
+                                    _playFavoritesDirect(shuffled: true),
                               ),
-                              icon: const Icon(
-                                Icons.play_arrow_rounded,
-                                size: 20,
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                tooltip: strings.playAll,
+                                style: IconButton.styleFrom(
+                                  backgroundColor: tokens.onAccentColor
+                                      .withValues(alpha: 0.14),
+                                  foregroundColor: tokens.onAccentColor,
+                                ),
+                                icon: const Icon(
+                                  Icons.play_arrow_rounded,
+                                  size: 20,
+                                ),
+                                onPressed: () =>
+                                    _playFavoritesDirect(shuffled: false),
                               ),
-                              onPressed: () =>
-                                  _playFavoritesDirect(shuffled: false),
-                            ),
-                          ] else
-                            Icon(
-                              Icons.chevron_right_rounded,
-                              color: tokens.subtextColor,
-                            ),
-                        ],
+                            ] else
+                              Icon(
+                                Icons.chevron_right_rounded,
+                                color: tokens.onAccentColor,
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 10),
+                  const SizedBox(height: 10),
 
-                // Slim Smart Shortcuts Row (Recently Played + Most Played)
-                Row(
-                  children: [
-                    _buildQuickSmartPill(
-                      title: strings.smartRecentlyPlayed,
-                      icon: Icons.history_rounded,
-                      color: tokens.accentColor,
-                      tokens: tokens,
-                      onTap: () => _openSmartPlaylist(
-                        strings.smartRecentlyPlayed,
-                        (db) => rust_lib.listRecentlyPlayedTracks(
-                          dbPath: db,
-                          limit: 50,
+                  // Slim Smart Shortcuts Row (Recently Played + Most Played)
+                  Row(
+                    children: [
+                      _buildQuickSmartPill(
+                        title: strings.smartRecentlyPlayed,
+                        icon: Icons.history_rounded,
+                        color: tokens.accentColor,
+                        tokens: tokens,
+                        onTap: () => _openSmartPlaylist(
+                          strings.smartRecentlyPlayed,
+                          (db) => rust_lib.listRecentlyPlayedTracks(
+                            dbPath: db,
+                            limit: 50,
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    _buildQuickSmartPill(
-                      title: strings.smartMostPlayed,
-                      icon: Icons.bar_chart_rounded,
-                      color: Colors.amber,
-                      tokens: tokens,
-                      onTap: () => _openSmartPlaylist(
-                        strings.smartMostPlayed,
-                        (db) => rust_lib.listMostPlayedTracks(
-                          dbPath: db,
-                          limit: 50,
+                      const SizedBox(width: 10),
+                      _buildQuickSmartPill(
+                        title: strings.smartMostPlayed,
+                        icon: Icons.bar_chart_rounded,
+                        color: Colors.amber,
+                        tokens: tokens,
+                        onTap: () => _openSmartPlaylist(
+                          strings.smartMostPlayed,
+                          (db) => rust_lib.listMostPlayedTracks(
+                            dbPath: db,
+                            limit: 50,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 20),
 
                 Row(
@@ -1266,28 +1462,50 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
             hasScrollBody: false,
             child: Center(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 16, 24, 140),
+                padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(
-                      width: 68,
-                      height: 68,
-                      decoration: BoxDecoration(
-                        color: tokens.surfaceColor,
-                        borderRadius: BorderRadius.circular(tokens.radiusLg),
-                        border: Border.all(
-                          color: tokens.borderColor,
-                          width: 0.75,
+                    if (defaultTargetPlatform == TargetPlatform.android)
+                      SizedBox(
+                        height: 122,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            for (final i in [-1, 1, 0])
+                              Transform.translate(
+                                offset: Offset(i * 46, i == 0 ? -6 : 4),
+                                child: Transform.rotate(
+                                  angle: i * .23,
+                                  child: DesktopSleeve(
+                                    name: ['Atlas', 'Nehir', 'Sonsuz'][i + 1],
+                                    size: 94,
+                                    radius: tokens.radiusSm,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      )
+                    else
+                      Container(
+                        width: 68,
+                        height: 68,
+                        decoration: BoxDecoration(
+                          color: tokens.surfaceColor,
+                          borderRadius: BorderRadius.circular(tokens.radiusLg),
+                          border: Border.all(
+                            color: tokens.borderColor,
+                            width: 0.75,
+                          ),
+                        ),
+                        alignment: Alignment.center,
+                        child: LirveloLogoMark(
+                          size: 40,
+                          upperColor: tokens.textColor.withValues(alpha: 0.75),
+                          lowerColor: tokens.accentColor,
                         ),
                       ),
-                      alignment: Alignment.center,
-                      child: LirveloLogoMark(
-                        size: 40,
-                        upperColor: tokens.textColor.withValues(alpha: 0.75),
-                        lowerColor: tokens.accentColor,
-                      ),
-                    ),
                     const SizedBox(height: 14),
                     Text(
                       strings.noUserPlaylists,
@@ -1315,16 +1533,25 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
           )
         else if (_isGridView)
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 180),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             sliver: SliverLayoutBuilder(
               builder: (context, constraints) {
                 const spacing = 14.0;
-                final tileWidth = ((constraints.crossAxisExtent - spacing) / 2)
-                    .clamp(100.0, 400.0);
+                final isWindows =
+                    defaultTargetPlatform == TargetPlatform.windows;
+                final cols = isWindows
+                    ? ((constraints.crossAxisExtent + spacing) / 215)
+                          .floor()
+                          .clamp(2, 6)
+                    : 2;
+                final tileWidth =
+                    ((constraints.crossAxisExtent - spacing * (cols - 1)) /
+                            cols)
+                        .clamp(100.0, 400.0);
                 return SliverGrid(
                   key: const Key('playlists_grid_view'),
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 2,
+                    crossAxisCount: cols,
                     crossAxisSpacing: spacing,
                     mainAxisSpacing: 16,
                     mainAxisExtent: tileWidth + 62,
@@ -1346,7 +1573,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
           )
         else
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 180),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             sliver: SliverList.separated(
               key: const Key('playlists_list_view'),
               itemCount: _userPlaylists.length,
@@ -1365,6 +1592,92 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
             ),
           ),
       ],
+    );
+  }
+
+  Widget _buildDesktopQuickCard({
+    Key? key,
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required Color color,
+    required LirveloThemeTokens tokens,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      key: key,
+      color: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(tokens.cardRadius),
+        side: BorderSide(color: tokens.borderColor.withValues(alpha: 0.7)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Ink(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              color.withValues(alpha: 0.12),
+              tokens.elevatedSurfaceColor,
+            ],
+          ),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+            child: Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(tokens.controlRadius),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(icon, color: color, size: 20),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: tokens.bodyStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: tokens.textColor,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: tokens.bodyStyle(
+                          fontSize: 11.5,
+                          color: tokens.subtextColor,
+                          fontFeatures: kTabularFigures,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: tokens.subtextColor.withValues(alpha: 0.7),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1726,6 +2039,8 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
 
     if (_isLoadingTracks) {
       return CustomScrollView(
+        controller: _detailScrollController,
+        primary: false,
         slivers: [
           SliverToBoxAdapter(child: headerAndToolbar),
           const SliverFillRemaining(
@@ -1738,6 +2053,8 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
 
     if (displayedTracks.isEmpty) {
       return CustomScrollView(
+        controller: _detailScrollController,
+        primary: false,
         slivers: [
           SliverToBoxAdapter(child: headerAndToolbar),
           SliverFillRemaining(
@@ -1760,9 +2077,11 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     if (canDragReorder) {
       return ReorderableListView.builder(
         key: const Key('playlist_custom_reorder_list'),
+        scrollController: _detailScrollController,
+        primary: false,
         header: headerAndToolbar,
         buildDefaultDragHandles: false,
-        padding: const EdgeInsets.only(bottom: 180),
+        padding: const EdgeInsets.only(bottom: 16),
         itemExtent: 68,
         itemCount: displayedTracks.length,
         onReorderStart: (_) => HapticFeedback.selectionClick(),
@@ -1791,10 +2110,12 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     }
 
     return CustomScrollView(
+      controller: _detailScrollController,
+      primary: false,
       slivers: [
         SliverToBoxAdapter(child: headerAndToolbar),
         SliverPadding(
-          padding: const EdgeInsets.only(bottom: 180),
+          padding: const EdgeInsets.only(bottom: 16),
           sliver: SliverFixedExtentList(
             itemExtent: 68,
             delegate: SliverChildBuilderDelegate(
@@ -1837,6 +2158,173 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     final metaLabel = durLabel.isNotEmpty
         ? '${strings.trackCountLabel(displayedTracks.length)} · $durLabel'
         : strings.trackCountLabel(displayedTracks.length);
+
+    if (defaultTargetPlatform == TargetPlatform.windows) {
+      return Padding(
+        key: const Key('playlist_detail_header'),
+        padding: const EdgeInsets.fromLTRB(22, 14, 22, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: strings.desktopBackToCollection,
+                  icon: Icon(Icons.arrow_back_rounded, color: tokens.textColor),
+                  onPressed: _closePlaylistDetail,
+                ),
+                const Spacer(),
+                if (activePl != null)
+                  PopupMenuButton<String>(
+                    key: const Key('playlist_detail_more_btn'),
+                    icon: Icon(
+                      Icons.more_horiz_rounded,
+                      color: tokens.textColor,
+                    ),
+                    onSelected: (action) => _handleUserPlaylistMenuAction(
+                      action,
+                      activePl,
+                      strings,
+                    ),
+                    itemBuilder: (_) => _buildUserPlaylistMenuItems(
+                      hasCustomCover: customCover != null,
+                      strings: strings,
+                      includeRenameAndExport: true,
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                GestureDetector(
+                  onTap: plId != null
+                      ? () => _showCoverOptionsSheet(plId, strings)
+                      : null,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(tokens.cardRadius),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.3),
+                          blurRadius: 18,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    child: PlaylistArtworkCollage(
+                      key: const Key('playlist_detail_hero_artwork'),
+                      coverPaths: activeCovers,
+                      customCoverPath: customCover,
+                      cacheRevision: coverRev,
+                      size: 148,
+                      tokens: tokens,
+                      radius: tokens.cardRadius,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 20),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        strings.tabPlaylists.toUpperCase(),
+                        style: tokens.bodyStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.2,
+                          color: tokens.accentColor,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        _activeTitle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: tokens.displayStyle(
+                          fontSize: 26,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.5,
+                          color: tokens.textColor,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        metaLabel,
+                        style: tokens.bodyStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w500,
+                          fontFeatures: kTabularFigures,
+                          color: tokens.subtextColor,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          FilledButton.icon(
+                            key: const Key('playlist_detail_play_btn'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: tokens.accentColor,
+                              foregroundColor: tokens.onAccentColor,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 18,
+                                vertical: 11,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(
+                                  tokens.controlRadius,
+                                ),
+                              ),
+                            ),
+                            onPressed: displayedTracks.isEmpty
+                                ? null
+                                : () => ref
+                                      .read(playbackControllerProvider.notifier)
+                                      .playTrackList(displayedTracks, 0),
+                            icon: const Icon(
+                              Icons.play_arrow_rounded,
+                              size: 20,
+                            ),
+                            label: Text(strings.playShort),
+                          ),
+                          const SizedBox(width: 10),
+                          OutlinedButton.icon(
+                            key: const Key('playlist_detail_shuffle_btn'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: tokens.textColor,
+                              side: BorderSide(color: tokens.borderColor),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 11,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(
+                                  tokens.controlRadius,
+                                ),
+                              ),
+                            ),
+                            onPressed: displayedTracks.isEmpty
+                                ? null
+                                : () => ref
+                                      .read(playbackControllerProvider.notifier)
+                                      .playShuffled(displayedTracks),
+                            icon: const Icon(Icons.shuffle_rounded, size: 18),
+                            label: Text(strings.shuffleAll),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
 
     return Column(
       key: const Key('playlist_detail_header'),
@@ -2166,6 +2654,9 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                     TrackSelectionBadge(isSelected: isSelected, tokens: tokens),
                   ArtworkThumbnail(
                     coverPath: track.coverPath,
+                    sleeveName: defaultTargetPlatform == TargetPlatform.windows
+                        ? null
+                        : ArtworkThumbnail.sleeveFor(track.album, track.title),
                     size: 46,
                     tokens: tokens,
                     cacheWidth: 160,
@@ -2193,17 +2684,30 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                           ),
                         ),
                         const SizedBox(height: 2),
-                        Text(
-                          track.artist?.isNotEmpty == true
-                              ? track.artist!
-                              : strings.unknownArtist,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: tokens.subtextColor,
-                            fontSize: 12,
+                        if (defaultTargetPlatform == TargetPlatform.windows &&
+                            track.artist?.isNotEmpty == true)
+                          DesktopMetaLink(
+                            text: track.artist!,
+                            style: TextStyle(
+                              color: tokens.subtextColor,
+                              fontSize: 12,
+                            ),
+                            onTap: () => ref
+                                .read(desktopLibraryJumpProvider.notifier)
+                                .jumpToArtist(track.artist!),
+                          )
+                        else
+                          Text(
+                            track.artist?.isNotEmpty == true
+                                ? track.artist!
+                                : strings.unknownArtist,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: tokens.subtextColor,
+                              fontSize: 12,
+                            ),
                           ),
-                        ),
                       ],
                     ),
                   ),

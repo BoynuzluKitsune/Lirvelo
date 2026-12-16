@@ -1,6 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
+import 'package:lirvelo/library/desktop_library.dart';
+
 import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -104,10 +108,11 @@ class PlaylistCoversController extends Notifier<PlaylistCoversState> {
     final dir = await AppPaths.playlistCoversDir();
     final targetPath = p.join(dir, 'playlist_$playlistId.jpg');
 
-    final savedPath = await _nativeChannel.invokeMethod<String>(
-      'pickPlaylistCoverImage',
-      {'outputPath': targetPath},
-    );
+    final savedPath = defaultTargetPlatform == TargetPlatform.windows
+        ? await pickDesktopCover(targetPath)
+        : await _nativeChannel.invokeMethod<String>('pickPlaylistCoverImage', {
+            'outputPath': targetPath,
+          });
     if (savedPath == null || savedPath.trim().isEmpty) return null;
 
     await setCustomCoverPath(playlistId, savedPath);

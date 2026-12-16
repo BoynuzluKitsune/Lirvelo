@@ -320,6 +320,21 @@ class QueueManager {
     }
   }
 
+  void keepOnlyCurrent() {
+    final cur = currentTrack;
+    if (_originalQueue.length <= 1 || cur == null) return;
+    _invalidateQueueSnapshots();
+    _originalQueue
+      ..clear()
+      ..add(cur);
+    _currentIndex = 0;
+    if (_isShuffleEnabled) {
+      _shuffledIndices = [0];
+    } else {
+      _shuffledIndices = [];
+    }
+  }
+
   void _generateShuffledIndices({required int startingOriginalIndex}) {
     final indices = List<int>.generate(_originalQueue.length, (i) => i);
     indices.remove(startingOriginalIndex);

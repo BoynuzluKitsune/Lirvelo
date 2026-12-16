@@ -1,3 +1,4 @@
+import 'package:lirvelo/ui/components/record_print.dart';
 import 'package:lirvelo/ui/components/motion_tween.dart';
 
 import 'dart:async';
@@ -474,32 +475,13 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
           // Compact Brand Header
           Row(
             children: [
-              Container(
-                width: 52,
-                height: 52,
-                padding: const EdgeInsets.all(3),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(tokens.cardRadius),
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      tokens.accentColor.withValues(alpha: 0.36),
-                      tokens.borderColor.withValues(alpha: 0.45),
-                    ],
-                  ),
-                ),
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: tokens.surfaceColor,
-                    borderRadius: BorderRadius.circular(tokens.cardRadius),
-                  ),
-                  alignment: Alignment.center,
-                  child: LirveloLogoMark(
-                    size: 32,
-                    upperColor: tokens.textColor,
-                    lowerColor: tokens.accentColor,
-                  ),
+              RecordPrint(
+                size: 76,
+                label: tokens.accentColor,
+                child: LirveloLogoMark(
+                  size: 22,
+                  upperColor: tokens.onAccentColor,
+                  lowerColor: tokens.onAccentColor,
                 ),
               ),
               const SizedBox(width: 12),
@@ -510,7 +492,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
                     Text(
                       'Lirvelo',
                       style: tokens.displayStyle(
-                        fontSize: 25,
+                        fontSize: 32,
                         fontWeight: FontWeight.w700,
                         letterSpacing: -0.6,
                         color: tokens.textColor,

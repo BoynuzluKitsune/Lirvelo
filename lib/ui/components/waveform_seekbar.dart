@@ -159,10 +159,12 @@ class WaveformSeekbar extends StatefulWidget {
     required this.tokens,
     required this.onSeek,
     this.duration,
+    this.onPreview,
     this.seekStep = const Duration(seconds: 10),
     this.strings = const AppStrings(AppLanguage.en),
   });
 
+  final ValueChanged<double?>? onPreview;
   final double progress;
   final ProgressBarStyle style;
   final bool isPlaying;
@@ -183,12 +185,14 @@ class _WaveformSeekbarState extends State<WaveformSeekbar> {
     final width = context.size?.width ?? 0;
     if (width > 0) {
       setState(() => _preview = (localPosition.dx / width).clamp(0.0, 1.0));
+      widget.onPreview?.call(_preview);
     }
   }
 
   void _finish({required bool commit}) {
     final preview = _preview;
     setState(() => _preview = null);
+    widget.onPreview?.call(null);
     if (preview != null && commit) widget.onSeek(preview);
   }
 

@@ -54,6 +54,61 @@ rust.Track _track(int id, String title) => rust.Track(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets('album shelf opens the release and preserves back navigation', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          libraryProvider.overrideWith(
+            () => _StubLibraryController(
+              LibraryState(
+                permission: 'granted',
+                tracks: [_track(1, 'Alpha'), _track(2, 'Bravo')],
+              ),
+            ),
+          ),
+          playbackControllerProvider.overrideWith(_StubPlaybackController.new),
+        ],
+        child: MaterialApp(
+          theme: LirveloThemePalette.wada255.dark.toThemeData(),
+          home: const MainNavigationShell(),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('nav_tab_0')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    final sleeve = find.byKey(const ValueKey('shelf_Album 2'));
+    await tester.tap(sleeve);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    final detail = find.byKey(const Key('library_album_detail_view'));
+    expect(
+      find.descendant(of: detail, matching: find.text('Bravo')),
+      findsOneWidget,
+    );
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    expect(detail, findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    expect(sleeve, findsOneWidget);
+  });
+
   testWidgets(
     'A-Z alphabet scroller does not overlap track list and toggles cleanly',
     (tester) async {

@@ -66,10 +66,9 @@ class _MotionSwitcherState extends State<MotionSwitcher>
     alignment: Alignment.center,
     children: [
       for (final entry in _outgoing.entries)
-        FadeTransition(
+        IgnorePointer(
           key: ObjectKey(entry.key),
-          opacity: entry.key,
-          child: entry.value,
+          child: FadeTransition(opacity: entry.key, child: entry.value),
         ),
       FadeTransition(
         key: ObjectKey(_current),

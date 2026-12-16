@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 
@@ -50,6 +51,17 @@ class _LirveloToastState extends State<LirveloToast>
   Timer? _timer;
 
   void _show(ToastMessage message) {
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _applyShow(message);
+      });
+      return;
+    }
+    _applyShow(message);
+  }
+
+  void _applyShow(ToastMessage message) {
     _timer?.cancel();
     _message = message;
     _exitTimer?.cancel();
@@ -63,6 +75,7 @@ class _LirveloToastState extends State<LirveloToast>
     );
     if (motion.fastFade > Duration.zero) {
       _exitTimer = Timer(_lifetime - motion.fastFade, () {
+        if (!mounted) return;
         _opacity.animateBack(
           0,
           duration: motion.fastFade,
@@ -70,7 +83,9 @@ class _LirveloToastState extends State<LirveloToast>
         );
       });
     }
-    _timer = Timer(_lifetime, _portal.hide);
+    _timer = Timer(_lifetime, () {
+      if (mounted) _portal.hide();
+    });
   }
 
   Widget _buildToast(BuildContext context) {

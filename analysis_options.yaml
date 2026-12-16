@@ -6,3 +6,4 @@ analyzer:
     - build/**
     - lib/src/rust/**
     - android/**
+    - windows/**

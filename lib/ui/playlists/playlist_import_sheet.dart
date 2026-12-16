@@ -1,3 +1,6 @@
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:lirvelo/ui/components/motion_bottom_sheet.dart';
 
 import 'dart:io';
@@ -71,7 +74,16 @@ class _PlaylistImportSheetState extends State<_PlaylistImportSheet> {
   }
 
   Future<rust.PlaylistImportPreview?> _readFile() async {
-    final path = await _libraryChannel.invokeMethod<String>('pickPlaylistFile');
+    final path = defaultTargetPlatform == TargetPlatform.windows
+        ? (await openFile(
+            acceptedTypeGroups: const [
+              XTypeGroup(
+                label: 'Playlist',
+                extensions: ['m3u', 'm3u8', 'csv', 'xspf', 'jspf'],
+              ),
+            ],
+          ))?.path
+        : await _libraryChannel.invokeMethod<String>('pickPlaylistFile');
     if (path == null) return null;
     try {
       if (!mounted) return null;
@@ -80,17 +92,19 @@ class _PlaylistImportSheetState extends State<_PlaylistImportSheet> {
         filePath: path,
       );
     } finally {
-      try {
-        final file = File(path);
-        await file.delete();
-        await file.parent.delete();
-      } on FileSystemException catch (error, stack) {
-        appLog(
-          'PlaylistImport',
-          'Could not remove temporary playlist file',
-          error,
-          stack,
-        );
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        try {
+          final file = File(path);
+          await file.delete();
+          await file.parent.delete();
+        } on FileSystemException catch (error, stack) {
+          appLog(
+            'PlaylistImport',
+            'Could not remove temporary playlist file',
+            error,
+            stack,
+          );
+        }
       }
     }
   }

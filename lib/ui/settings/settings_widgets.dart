@@ -1,5 +1,7 @@
 import 'package:lirvelo/ui/components/motion_routes.dart';
 import 'package:lirvelo/ui/components/lirvelo_toast.dart';
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:lirvelo/core/app_logger.dart';
@@ -113,26 +115,30 @@ class SettingsSubScreenScaffold extends StatelessWidget {
     final tokens = LirveloThemeTokens.of(context);
     return Scaffold(
       backgroundColor: tokens.backgroundColor,
-      appBar: AppBar(
-        backgroundColor: tokens.backgroundColor,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        leading: IconButton(
-          icon: Icon(Icons.arrow_back_rounded, color: tokens.textColor),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        title: Text(
-          title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: tokens.displayStyle(
-            fontSize: 20,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -0.3,
-            color: tokens.textColor,
-          ),
-        ),
-      ),
+      appBar:
+          defaultTargetPlatform == TargetPlatform.windows &&
+              !Navigator.of(context).canPop()
+          ? null
+          : AppBar(
+              backgroundColor: tokens.backgroundColor,
+              surfaceTintColor: Colors.transparent,
+              elevation: 0,
+              leading: IconButton(
+                icon: Icon(Icons.arrow_back_rounded, color: tokens.textColor),
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+              title: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: tokens.displayStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.3,
+                  color: tokens.textColor,
+                ),
+              ),
+            ),
       body: SafeArea(
         top: false,
         child: ListView(
@@ -260,10 +266,13 @@ class SettingsHubTile extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
         child: Row(
           children: [
-            SettingsIconBadge(icon: icon, color: iconColor),
+            SizedBox.square(
+              dimension: 38,
+              child: Icon(icon, size: 26, color: iconColor),
+            ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -275,7 +284,7 @@ class SettingsHubTile extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: tokens.textColor,
-                      fontSize: 14.5,
+                      fontSize: 16,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -286,7 +295,7 @@ class SettingsHubTile extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: tokens.subtextColor,
-                      fontSize: 12,
+                      fontSize: 12.5,
                       fontFeatures: kTabularFigures,
                     ),
                   ),

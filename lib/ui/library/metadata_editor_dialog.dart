@@ -3,6 +3,10 @@ import 'package:lirvelo/ui/components/lirvelo_toast.dart';
 
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
+import 'package:lirvelo/library/desktop_library.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -108,10 +112,12 @@ class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
       final dir = await AppPaths.trackCoversDir();
       final ts = DateTime.now().millisecondsSinceEpoch;
       final targetPath = p.join(dir, 'track_${widget.track.id}_$ts.jpg');
-      final savedPath = await _metadataLibraryChannel.invokeMethod<String>(
-        'pickTrackCoverImage',
-        {'outputPath': targetPath},
-      );
+      final savedPath = defaultTargetPlatform == TargetPlatform.windows
+          ? await pickDesktopCover(targetPath)
+          : await _metadataLibraryChannel.invokeMethod<String>(
+              'pickTrackCoverImage',
+              {'outputPath': targetPath},
+            );
       if (savedPath == null || savedPath.trim().isEmpty || !mounted) return;
       try {
         await FileImage(File(savedPath)).evict();

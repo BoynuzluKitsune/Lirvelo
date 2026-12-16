@@ -119,6 +119,7 @@ abstract class PlaybackBackend {
   Future<void> addAllToQueue(List<Track> tracks);
   Future<void> reorderQueue(int oldIndex, int newIndex);
   Future<void> removeFromQueue(int index);
+  Future<void> clearQueueKeepingCurrent() async {}
   Future<void> setShuffleMode(bool enabled);
   Future<void> setRepeatMode(RepeatMode mode);
   Future<void> setVolume(double volume);

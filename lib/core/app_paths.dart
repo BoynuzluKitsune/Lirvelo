@@ -14,6 +14,7 @@ class AppPaths {
     final cached = _supportDir;
     if (cached != null) return cached;
     final dir = await getApplicationSupportDirectory();
+    await dir.create(recursive: true);
     _supportDir = dir.path;
     return dir.path;
   }

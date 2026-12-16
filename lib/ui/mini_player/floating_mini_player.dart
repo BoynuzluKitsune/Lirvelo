@@ -87,26 +87,13 @@ class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
       },
       child: RepaintBoundary(
         child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          margin: const EdgeInsets.fromLTRB(10, 8, 10, 2),
           decoration: BoxDecoration(
             color: Color.alphaBlend(
-              tokens.surfaceColor,
+              tokens.accentColor.withValues(alpha: .12),
               tokens.backgroundColor,
             ),
             borderRadius: BorderRadius.circular(radius),
-            border: Border.all(
-              color: tokens.borderColor.withValues(alpha: 0.72),
-              width: 0.75,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(
-                  alpha: tokens.isLight ? 0.06 : 0.16,
-                ),
-                blurRadius: 6,
-                offset: const Offset(0, 2),
-              ),
-            ],
           ),
           child: ClipRRect(
             key: widget.dockAnchor,
@@ -186,8 +173,8 @@ class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
                       ),
                       const SizedBox(width: 4),
                       SizedBox(
-                        width: 36,
-                        height: 36,
+                        width: 48,
+                        height: 48,
                         child: IconButton(
                           padding: EdgeInsets.zero,
                           iconSize: 22,
@@ -202,15 +189,19 @@ class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
                           tooltip: strings.tooltipPrevious,
                         ),
                       ),
-                      SizedBox(
-                        width: 38,
-                        height: 38,
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: tokens.accentColor,
+                        ),
                         child: isLoading
                             ? Padding(
                                 padding: const EdgeInsets.all(9),
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2,
-                                  color: tokens.accentColor,
+                                  color: tokens.onAccentColor,
                                 ),
                               )
                             : PlaybackMotion(
@@ -219,7 +210,7 @@ class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
                                   iconSize: 26,
                                   icon: PlayPauseIcon(
                                     playing: isPlaying,
-                                    color: tokens.accentColor,
+                                    color: tokens.onAccentColor,
                                   ),
                                   onPressed: () {
                                     HapticFeedback.lightImpact();
@@ -232,8 +223,8 @@ class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
                               ),
                       ),
                       SizedBox(
-                        width: 36,
-                        height: 36,
+                        width: 48,
+                        height: 48,
                         child: IconButton(
                           padding: EdgeInsets.zero,
                           iconSize: 22,

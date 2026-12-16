@@ -779,4 +779,9 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     if (_backend == null) return;
     await _backend!.removeFromQueue(index);
   }
+
+  Future<void> clearQueueKeepingCurrent() async {
+    if (_backend == null) return;
+    await _backend!.clearQueueKeepingCurrent();
+  }
 }

@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 class NavigationBackState {
@@ -103,7 +105,9 @@ class NavigationBackController extends Notifier<NavigationBackState> {
   static const _maxHistory = 12;
 
   @override
-  NavigationBackState build() => const NavigationBackState();
+  NavigationBackState build() => defaultTargetPlatform == TargetPlatform.windows
+      ? const NavigationBackState(currentTab: 0, rootTab: 0)
+      : const NavigationBackState();
 
   void initializeRootTab(int tab) {
     final safe = tab.clamp(0, 2);

@@ -1,10 +1,13 @@
+import 'dart:ui' show AppLifecycleState;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// Tracks whether the Lirvelo UI is actively resumed in the foreground.
-///
-/// Used to pause background UI animations (marquee text, cover glow, progress
-/// repaints) when the app moves to inactive/paused/hidden/detached states so
-/// screen-off or background playback causes zero GPU/frame overhead.
+/// On Windows a visible window can lose focus to a popup or another app.
+/// Only pause its tickers once the window is actually hidden.
+bool uiIsVisible(AppLifecycleState state, {required bool windows}) =>
+    state == AppLifecycleState.resumed ||
+    (windows && state == AppLifecycleState.inactive);
+
 class AppForegroundNotifier extends Notifier<bool> {
   @override
   bool build() => true;

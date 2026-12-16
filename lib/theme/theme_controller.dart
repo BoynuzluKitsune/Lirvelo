@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:lirvelo/theme/dynamic_cover_theme_service.dart';
@@ -15,6 +17,8 @@ class ThemeController extends Notifier<LirveloThemeTokens> {
   static const _kTrackDurationKey = 'theme_track_duration';
   static const _kCompactListKey = 'theme_compact_list';
   static const _kDynamicGlowKey = 'theme_dynamic_glow';
+  int get _defaultTab =>
+      defaultTargetPlatform == TargetPlatform.windows ? 0 : 1;
   static const _kStartupTabKey = 'theme_startup_tab';
   static const _kProgressStyleKey = 'theme_progress_style';
   static const _kAlphabetScrollerKey = 'theme_alphabet_scroller';
@@ -33,7 +37,7 @@ class ThemeController extends Notifier<LirveloThemeTokens> {
     final brightness = _effectiveBrightnessFor(ThemeMode.system);
     return LirveloThemePalette.wada255
         .forBrightness(brightness)
-        .copyWith(themeMode: ThemeMode.system);
+        .copyWith(themeMode: ThemeMode.system, startupTab: _defaultTab);
   }
 
   Future<SharedPreferences> _ensurePrefs() async {
@@ -129,7 +133,7 @@ class ThemeController extends Notifier<LirveloThemeTokens> {
     final customDuration = prefs.getBool(_kTrackDurationKey) ?? true;
     final customCompact = prefs.getBool(_kCompactListKey) ?? false;
     final customGlow = prefs.getBool(_kDynamicGlowKey) ?? true;
-    final customStartupTab = prefs.getInt(_kStartupTabKey) ?? 1;
+    final customStartupTab = prefs.getInt(_kStartupTabKey) ?? _defaultTab;
     final customStyleIdx =
         prefs.getInt(_kProgressStyleKey) ?? ProgressBarStyle.thinLine.index;
     final customScroller = prefs.getBool(_kAlphabetScrollerKey) ?? true;
@@ -369,7 +373,7 @@ class ThemeController extends Notifier<LirveloThemeTokens> {
           showTrackDuration: true,
           compactListMode: false,
           showAlphabetScroller: true,
-          startupTab: 1,
+          startupTab: _defaultTab,
           reduceMotion: false,
           animationSpeed: AnimationSpeed.normal,
           dynamicCoverTheme: false,

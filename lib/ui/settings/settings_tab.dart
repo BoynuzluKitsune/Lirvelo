@@ -1,3 +1,4 @@
+import 'package:lirvelo/ui/components/record_print.dart';
 import 'package:lirvelo/ui/components/motion_bottom_sheet.dart';
 import 'package:lirvelo/ui/components/motion_routes.dart';
 import 'package:lirvelo/core/online_consent.dart';
@@ -413,22 +414,35 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
       body: SafeArea(
         bottom: false,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 180),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
           children: [
-            Text(
-              strings.settingsTitle,
-              style: tokens.displayStyle(
-                fontSize: 26,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.6,
-                color: tokens.textColor,
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    strings.settingsTitle,
+                    style: tokens.displayStyle(
+                      fontSize: 31,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -1,
+                      color: tokens.textColor,
+                    ),
+                  ),
+                ),
+                ClipRect(
+                  child: Align(
+                    heightFactor: .54,
+                    alignment: Alignment.topCenter,
+                    child: RecordPrint(size: 82, label: tokens.accentColor),
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 14),
 
             // Compact Pill Search Bar
             SizedBox(
-              height: 44,
+              height: 50,
               child: TextField(
                 key: const Key('settings_search_field'),
                 controller: _searchController,
@@ -484,7 +498,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                 },
               ),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 12),
 
             if (isSearching) ...[
               SettingsGroupHeader(title: strings.settingsSearchResultsHeader),
@@ -549,7 +563,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
 
               // Group 2: Library & Backup/Setup
               SettingsGroupCard(
@@ -585,9 +599,13 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                         horizontal: 14,
                         vertical: 4,
                       ),
-                      secondary: SettingsIconBadge(
-                        icon: Icons.language_rounded,
-                        color: tokens.accentColor,
+                      secondary: SizedBox.square(
+                        dimension: 38,
+                        child: Icon(
+                          Icons.language_rounded,
+                          size: 26,
+                          color: tokens.accentColor,
+                        ),
                       ),
                       title: Text(
                         strings.onlineConsentTitle,
@@ -621,7 +639,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
 
               // Group 3: About Lirvelo
               SettingsGroupCard(

@@ -80,6 +80,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
   Timer? _alphabetCooldown;
   String? _pendingAlphabetLetter;
   List<rust.Track> _primaryTracks = const [];
+  double _shelfHeight = 0;
   double _primaryItemHeight = 64.0;
   final Set<int> _selectedTrackIds = {};
   int _lastSubTabIndex = 0;
@@ -114,6 +115,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
 
     if (_searchExpanded || _searchController.text.isNotEmpty) {
       _searchExpanded = false;
+      _searchDebounce?.cancel();
       _searchController.clear();
       unawaited(ref.read(libraryProvider.notifier).search(''));
     }
@@ -235,9 +237,10 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
         _primaryItemHeight <= 0) {
       return;
     }
-    final topIdx = (_tracksScrollController.offset / _primaryItemHeight)
-        .floor()
-        .clamp(0, _primaryTracks.length - 1);
+    final topIdx =
+        ((_tracksScrollController.offset - _shelfHeight) / _primaryItemHeight)
+            .floor()
+            .clamp(0, _primaryTracks.length - 1);
     final letter = _normalizeLeadingChar(_primaryTracks[topIdx].title);
     if (letter != _activeScrollLetter.value) {
       _activeScrollLetter.value = _draggedLetter.value ?? letter;
@@ -291,7 +294,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
       }
     });
     HapticFeedback.selectionClick();
-    final offset = (targetIdx * itemHeight).clamp(
+    final offset = (_shelfHeight + targetIdx * itemHeight).clamp(
       0.0,
       _tracksScrollController.position.maxScrollExtent,
     );
@@ -467,6 +470,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
       } else if (action == 'close_library_search') {
         setState(() {
           _searchExpanded = false;
+          _searchDebounce?.cancel();
           _searchController.clear();
         });
         ref.read(libraryProvider.notifier).search('');
@@ -538,7 +542,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
           if (library.permission != 'granted') {
             final permanent = library.permission == 'permanentlyDenied';
             return Center(
-              child: Padding(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.all(28),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -647,7 +651,79 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                 const [];
           }
 
-          return Column(
+          final screen = MediaQuery.sizeOf(context);
+          final inlineTabs =
+              !isMultiSelecting && screen.height < 500 && screen.width >= 540;
+          final tabStrip = Row(
+            children: [
+              Expanded(
+                child: TabBar(
+                  controller: _tabController,
+                  labelPadding: const EdgeInsets.symmetric(horizontal: 6),
+                  labelStyle: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  unselectedLabelStyle: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  dividerColor: Colors.transparent,
+                  indicator: BoxDecoration(
+                    borderRadius: BorderRadius.circular(tokens.controlRadius),
+                    color: tokens.accentColor.withValues(alpha: .15),
+                  ),
+                  indicatorPadding: const EdgeInsets.symmetric(
+                    horizontal: 2,
+                    vertical: 5,
+                  ),
+                  indicatorSize: TabBarIndicatorSize.tab,
+                  indicatorColor: tokens.accentColor,
+                  labelColor: tokens.accentColor,
+                  unselectedLabelColor: tokens.subtextColor,
+                  indicatorWeight: 3,
+                  tabs: [
+                    for (final label in [
+                      strings.subTabTracks,
+                      strings.subTabAlbums,
+                      strings.subTabArtists,
+                      strings.tabFiles,
+                    ])
+                      Tab(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(label, maxLines: 1),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              AnimatedBuilder(
+                animation: _tabController,
+                builder: (context, _) {
+                  final index = _tabController.index;
+                  if (index >= LibrarySortTab.values.length) {
+                    return const SizedBox.shrink();
+                  }
+                  final tab = LibrarySortTab.values[index];
+                  return IconButton(
+                    key: const Key('library_sort_button'),
+                    visualDensity: VisualDensity.compact,
+                    tooltip: strings.sortLabel,
+                    icon: const Icon(Icons.sort_rounded),
+                    onPressed: () => _showLibrarySort(
+                      tab,
+                      librarySort.forTab(tab),
+                      strings,
+                      tokens,
+                    ),
+                  );
+                },
+              ),
+            ],
+          );
+          final header = Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
               // Top Header OR Contextual Selection Bar
               if (isMultiSelecting)
@@ -723,57 +799,67 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                 )
               else
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                  padding: inlineTabs
+                      ? const EdgeInsets.symmetric(horizontal: 8, vertical: 4)
+                      : const EdgeInsets.fromLTRB(16, 12, 16, 6),
                   child: Row(
                     children: [
-                      LirveloLogoMark(
-                        key: const Key('library_header_logo'),
-                        size: 36,
-                        tight: true,
-                        upperColor: tokens.textColor,
-                        lowerColor: tokens.accentColor,
+                      Tooltip(
+                        message: strings.trackCountLabel(filteredTracks.length),
+                        child: LirveloLogoMark(
+                          key: const Key('library_header_logo'),
+                          size: inlineTabs ? 28 : 36,
+                          tight: true,
+                          upperColor: tokens.textColor,
+                          lowerColor: tokens.accentColor,
+                        ),
                       ),
                       const SizedBox(width: 10),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              strings.libraryTitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: tokens.displayStyle(
-                                fontSize: 23,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: -0.5,
-                                color: tokens.textColor,
-                              ),
-                            ),
-                            Text(
-                              library.scanning
-                                  ? strings.scanningLiveCounter(
-                                      library.processed,
-                                      library.total,
-                                    )
-                                  : strings.trackCountLabel(
-                                      filteredTracks.length,
+                        child: inlineTabs
+                            ? tabStrip
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    strings.libraryTitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: tokens.displayStyle(
+                                      fontSize:
+                                          MediaQuery.sizeOf(context).width < 380
+                                          ? 22
+                                          : 27,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: -0.5,
+                                      color: tokens.textColor,
                                     ),
-                              key: const Key('library_header_subtitle'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: library.scanning
-                                    ? FontWeight.w600
-                                    : FontWeight.w500,
-                                fontFeatures: kTabularFigures,
-                                color: library.scanning
-                                    ? tokens.accentColor
-                                    : tokens.subtextColor,
+                                  ),
+                                  Text(
+                                    library.scanning
+                                        ? strings.scanningLiveCounter(
+                                            library.processed,
+                                            library.total,
+                                          )
+                                        : strings.trackCountLabel(
+                                            filteredTracks.length,
+                                          ),
+                                    key: const Key('library_header_subtitle'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: library.scanning
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                      fontFeatures: kTabularFigures,
+                                      color: library.scanning
+                                          ? tokens.accentColor
+                                          : tokens.subtextColor,
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                          ],
-                        ),
                       ),
                       if (filteredTracks.isNotEmpty) ...[
                         _headerActionButton(
@@ -796,11 +882,14 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                             ? tokens.accentColor
                             : tokens.textColor,
                         tokens: tokens,
-                        tooltip: strings.searchPlaceholder,
+                        tooltip: _searchExpanded
+                            ? strings.close
+                            : strings.searchPlaceholder,
                         onPressed: () {
                           setState(() {
                             _searchExpanded = !_searchExpanded;
                             if (!_searchExpanded) {
+                              _searchDebounce?.cancel();
                               _searchController.clear();
                               libraryNotifier.search('');
                             }
@@ -832,8 +921,9 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                     vertical: 4,
                   ),
                   child: SizedBox(
-                    height: 44,
+                    height: 48,
                     child: TextField(
+                      autofocus: true,
                       controller: _searchController,
                       style: TextStyle(color: tokens.textColor, fontSize: 14),
                       decoration: InputDecoration(
@@ -1036,118 +1126,73 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                   ),
                 ),
 
-              Row(
-                children: [
-                  Expanded(
-                    child: TabBar(
-                      controller: _tabController,
-                      labelPadding: const EdgeInsets.symmetric(horizontal: 6),
-                      labelStyle: const TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                      unselectedLabelStyle: const TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w500,
-                      ),
-                      dividerColor: Colors.transparent,
-                      indicatorSize: TabBarIndicatorSize.tab,
-                      indicatorColor: tokens.accentColor,
-                      labelColor: tokens.accentColor,
-                      unselectedLabelColor: tokens.subtextColor,
-                      indicatorWeight: 3,
-                      tabs: [
-                        for (final label in [
-                          strings.subTabTracks,
-                          strings.subTabAlbums,
-                          strings.subTabArtists,
-                          strings.tabFiles,
-                        ])
-                          Tab(
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(label, maxLines: 1),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  AnimatedBuilder(
-                    animation: _tabController,
-                    builder: (context, _) {
-                      final index = _tabController.index;
-                      if (index >= LibrarySortTab.values.length) {
-                        return const SizedBox.shrink();
-                      }
-                      final tab = LibrarySortTab.values[index];
-                      return IconButton(
-                        key: const Key('library_sort_button'),
-                        visualDensity: VisualDensity.compact,
-                        tooltip: strings.sortLabel,
-                        icon: const Icon(Icons.sort_rounded),
-                        onPressed: () => _showLibrarySort(
-                          tab,
-                          librarySort.forTab(tab),
-                          strings,
-                          tokens,
-                        ),
-                      );
-                    },
-                  ),
-                ],
+              if (!inlineTabs) tabStrip,
+            ],
+          );
+          final tabs = TabBarView(
+            controller: _tabController,
+            children: [
+              _buildTracksList(
+                filteredTracks,
+                tokens,
+                strings,
+                ref,
+                isScanning: library.scanning,
+                processedCount: library.processed,
+                totalCount: library.total,
+                onRescan: libraryNotifier.scan,
+                alphabetic: librarySort.tracks == LibrarySortMode.nameAsc,
               ),
-
-              // Tab Views via TabBarView
-              Expanded(
-                child: TabBarView(
-                  controller: _tabController,
-                  children: [
-                    _buildTracksList(
-                      filteredTracks,
-                      tokens,
-                      strings,
-                      ref,
-                      isScanning: library.scanning,
-                      processedCount: library.processed,
-                      totalCount: library.total,
-                      onRescan: libraryNotifier.scan,
-                      alphabetic: librarySort.tracks == LibrarySortMode.nameAsc,
-                    ),
-                    // Builder: lazily builds detail pages so jumps land on them.
-                    Builder(
-                      builder: (_) => _buildAlbumsGrid(
-                        filteredTracks,
-                        tokens,
-                        strings,
-                        library.albums,
-                        librarySort.albums,
-                        recount: filteredTracks.length != library.tracks.length,
-                      ),
-                    ),
-                    Builder(
-                      builder: (_) => _buildArtistsList(
-                        filteredTracks,
-                        tokens,
-                        strings,
-                        library.artists,
-                        librarySort.artists,
-                        recount: filteredTracks.length != library.tracks.length,
-                      ),
-                    ),
-                    Builder(
-                      builder: (_) => currentFolder != null
-                          ? _buildFolderDetailView(
-                              currentFolder,
-                              tokens,
-                              strings,
-                              ref,
-                            )
-                          : _buildFoldersList(folders, tokens, strings, ref),
-                    ),
-                  ],
+              // Builder: lazily builds detail pages so jumps land on them.
+              Builder(
+                builder: (_) => _buildAlbumsGrid(
+                  filteredTracks,
+                  tokens,
+                  strings,
+                  library.albums,
+                  librarySort.albums,
+                  recount: filteredTracks.length != library.tracks.length,
                 ),
               ),
+              Builder(
+                builder: (_) => _buildArtistsList(
+                  filteredTracks,
+                  tokens,
+                  strings,
+                  library.artists,
+                  librarySort.artists,
+                  recount: filteredTracks.length != library.tracks.length,
+                ),
+              ),
+              Builder(
+                builder: (_) => currentFolder != null
+                    ? _buildFolderDetailView(
+                        currentFolder,
+                        tokens,
+                        strings,
+                        ref,
+                      )
+                    : _buildFoldersList(folders, tokens, strings, ref),
+              ),
             ],
+          );
+          return LayoutBuilder(
+            builder: (_, box) {
+              // Keep the results reachable with the IME open or a scan banner visible.
+              return Column(
+                children: [
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight:
+                          box.maxHeight -
+                          (box.maxHeight * .4).clamp(0.0, 100.0),
+                    ),
+                    child: SingleChildScrollView(primary: false, child: header),
+                  ),
+                  Expanded(child: tabs),
+                ],
+              );
+            },
           );
         },
       ),
@@ -1212,7 +1257,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
     }
 
     return ListView.builder(
-      padding: const EdgeInsets.only(top: 8, bottom: 180),
+      padding: const EdgeInsets.only(top: 8, bottom: 16),
       itemExtent: 72,
       addAutomaticKeepAlives: false,
       itemCount: folders.length,
@@ -1549,24 +1594,86 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
     required String tooltip,
     required VoidCallback onPressed,
   }) {
-    return Container(
-      width: 38,
-      height: 38,
-      decoration: BoxDecoration(
-        color: tokens.surfaceColor,
-        borderRadius: BorderRadius.circular(tokens.radiusSm),
-        border: Border.all(
-          color: tokens.borderColor.withValues(alpha: 0.72),
-          width: 0.75,
-        ),
+    final primary = icon == Icons.shuffle_rounded;
+    return IconButton(
+      style: IconButton.styleFrom(
+        minimumSize: const Size.square(48),
+        backgroundColor: primary ? tokens.accentColor : null,
+        foregroundColor: primary ? tokens.onAccentColor : color,
       ),
-      child: IconButton(
-        padding: EdgeInsets.zero,
-        iconSize: 20,
-        icon: Icon(icon, color: color),
-        tooltip: tooltip,
-        onPressed: onPressed,
-      ),
+      iconSize: 23,
+      icon: Icon(icon),
+      tooltip: tooltip,
+      onPressed: onPressed,
+    );
+  }
+
+  Widget _albumShelf(
+    List<MapEntry<String, List<rust.Track>>> albums,
+    LirveloThemeTokens tokens,
+    double side,
+  ) {
+    return ListView.separated(
+      key: const PageStorageKey('library_album_shelf'),
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+      itemCount: albums.length,
+      separatorBuilder: (_, _) => const SizedBox(width: 12),
+      itemBuilder: (_, index) {
+        final entry = albums[index];
+        final cover = entry.value.firstWhere(
+          (track) => track.coverPath?.isNotEmpty == true,
+          orElse: () => entry.value.first,
+        );
+        return Tooltip(
+          excludeFromSemantics: true,
+          message: entry.key,
+          child: InkWell(
+            key: ValueKey('shelf_${entry.key}'),
+            borderRadius: BorderRadius.circular(tokens.radiusMd),
+            onTap: _selectedTrackIds.isNotEmpty
+                ? null
+                : () {
+                    setState(() => _selectedAlbumName = entry.key);
+                    ref
+                        .read(navigationBackProvider.notifier)
+                        .setLibraryUiState(albumDetailOpen: true);
+                    _tabController.animateTo(1);
+                    unawaited(ref.read(libraryProvider.notifier).setTab(1));
+                  },
+            child: SizedBox(
+              width: side,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ArtworkThumbnail(
+                    sleeveName: entry.key,
+                    coverPath: cover.coverPath,
+                    cacheRevision: cover.fileModified.toInt(),
+                    size: side,
+                    radius: tokens.radiusMd,
+                    tokens: tokens,
+                  ),
+                  const SizedBox(height: 6),
+                  Expanded(
+                    child: Text(
+                      entry.key,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 1.3,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.textColor,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -1583,8 +1690,12 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
     bool alphabetic = true,
   }) {
     if (tracks.isEmpty) {
+      final searching =
+          attachPrimaryScroller &&
+          _searchExpanded &&
+          _searchController.text.trim().isNotEmpty;
       return Center(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(horizontal: 28),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1612,6 +1723,8 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
               Text(
                 isScanning
                     ? strings.scanningLiveCounter(processedCount, totalCount)
+                    : searching
+                    ? strings.desktopEmptySearch
                     : strings.noMusicFound,
                 textAlign: TextAlign.center,
                 style: TextStyle(
@@ -1621,7 +1734,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                   color: isScanning ? tokens.textColor : tokens.subtextColor,
                 ),
               ),
-              if (!isScanning && onRescan != null) ...[
+              if (!isScanning && !searching && onRescan != null) ...[
                 const SizedBox(height: 16),
                 FilledButton.icon(
                   style: FilledButton.styleFrom(
@@ -1648,14 +1761,33 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
     final artworkSize = appSettings.trackArtworkSize;
     final coverRadius = tokens.radiusSm;
     final isMultiSelecting = _selectedTrackIds.isNotEmpty;
+    final size = MediaQuery.sizeOf(context);
+    final albums =
+        attachPrimaryScroller &&
+            !_searchExpanded &&
+            !isScanning &&
+            size.height >= 640 &&
+            size.width >= 340
+        ? _albumsFor(tracks, strings).entries
+              .where((e) => e.key != strings.unknownAlbum)
+              .take(24)
+              .toList()
+        : const <MapEntry<String, List<rust.Track>>>[];
+    final shelf = albums.length >= 2;
+    final sleeveSide = (size.width * .27).clamp(92.0, 136.0);
     final showScroller =
         attachPrimaryScroller &&
         alphabetic &&
         !isMultiSelecting &&
+        size.height >= 500 &&
+        !_searchExpanded &&
         tokens.showAlphabetScroller;
     if (attachPrimaryScroller) {
       _indexAlphabet(tracks);
       _primaryItemHeight = itemHeight;
+      _shelfHeight = shelf
+          ? sleeveSide + 28 + (scaler.scale(12) * 1.3).ceil()
+          : 0;
       if (_activeScrollLetter.value == null && tracks.isNotEmpty) {
         final first = _normalizeLeadingChar(tracks.first.title);
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1684,353 +1816,380 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
         Row(
           children: [
             Expanded(
-              child: ListView.builder(
+              child: CustomScrollView(
                 key: attachPrimaryScroller
                     ? const Key('library_tracks_listview')
                     : null,
                 controller: attachPrimaryScroller
                     ? _tracksScrollController
                     : null,
-                padding: const EdgeInsets.only(bottom: 180),
-                itemExtent: itemHeight,
-                addAutomaticKeepAlives: false,
-                itemCount: tracks.length,
-                itemBuilder: (itemContext, index) {
-                  final track = tracks[index];
-                  final trackId = track.id.toInt();
-                  final isSelected = _selectedTrackIds.contains(trackId);
-                  final isCurrentPlaying = trackId == currentPlayingId;
-                  final coverPath = track.coverPath;
-                  final format = track.format;
+                slivers: [
+                  if (shelf)
+                    SliverToBoxAdapter(
+                      child: SizedBox(
+                        height: _shelfHeight,
+                        child: _albumShelf(albums, tokens, sleeveSide),
+                      ),
+                    ),
+                  SliverFixedExtentList.builder(
+                    itemExtent: itemHeight,
+                    addAutomaticKeepAlives: false,
+                    itemCount: tracks.length,
+                    itemBuilder: (itemContext, index) {
+                      final track = tracks[index];
+                      final trackId = track.id.toInt();
+                      final isSelected = _selectedTrackIds.contains(trackId);
+                      final isCurrentPlaying = trackId == currentPlayingId;
+                      final coverPath = track.coverPath;
+                      final format = track.format;
 
-                  final rowRadius = BorderRadius.circular(tokens.radiusMd);
-                  return RepaintBoundary(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Material(
-                        color: Colors.transparent,
-                        borderRadius: rowRadius,
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          borderRadius: rowRadius,
-                          onTap: () {
-                            if (isMultiSelecting) {
-                              setState(() {
-                                if (isSelected) {
-                                  _selectedTrackIds.remove(trackId);
-                                } else {
-                                  _selectedTrackIds.add(trackId);
-                                }
-                              });
-                              ref
-                                  .read(navigationBackProvider.notifier)
-                                  .setLibraryUiState(
-                                    multiSelectActive:
-                                        _selectedTrackIds.isNotEmpty,
-                                  );
-                            } else {
-                              ref
-                                  .read(playbackControllerProvider.notifier)
-                                  .playTrackList(tracks, index);
-                            }
-                          },
-                          onLongPress: () {
-                            HapticFeedback.selectionClick();
-                            setState(() {
-                              _selectedTrackIds.add(trackId);
-                            });
-                            ref
-                                .read(navigationBackProvider.notifier)
-                                .setLibraryUiState(multiSelectActive: true);
-                          },
-                          child: Ink(
-                            height: itemHeight,
-                            padding: EdgeInsets.fromLTRB(
-                              8,
-                              4,
-                              showScroller ? 0 : 4,
-                              4,
-                            ),
-                            decoration: BoxDecoration(
+                      final rowRadius = BorderRadius.circular(tokens.radiusMd);
+                      return RepaintBoundary(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Material(
+                            color: Colors.transparent,
+                            borderRadius: rowRadius,
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
                               borderRadius: rowRadius,
-                              color: isSelected
-                                  ? tokens.accentColor.withValues(alpha: 0.18)
-                                  : (isCurrentPlaying
-                                        ? tokens.accentColor.withValues(
-                                            alpha: 0.10,
-                                          )
-                                        : Colors.transparent),
-                            ),
-                            child: Row(
-                              children: [
-                                if (isMultiSelecting)
-                                  TrackSelectionBadge(
-                                    isSelected: isSelected,
-                                    tokens: tokens,
-                                  ),
-                                ArtworkThumbnail(
-                                  coverPath: coverPath,
-                                  size: artworkSize,
-                                  tokens: tokens,
-                                  radius: coverRadius,
-                                  cacheWidth: 160,
-                                  borderColor: isCurrentPlaying
-                                      ? tokens.accentColor
-                                      : tokens.borderColor.withValues(
-                                          alpha: 0.5,
-                                        ),
+                              onTap: () {
+                                if (isMultiSelecting) {
+                                  setState(() {
+                                    if (isSelected) {
+                                      _selectedTrackIds.remove(trackId);
+                                    } else {
+                                      _selectedTrackIds.add(trackId);
+                                    }
+                                  });
+                                  ref
+                                      .read(navigationBackProvider.notifier)
+                                      .setLibraryUiState(
+                                        multiSelectActive:
+                                            _selectedTrackIds.isNotEmpty,
+                                      );
+                                } else {
+                                  ref
+                                      .read(playbackControllerProvider.notifier)
+                                      .playTrackList(tracks, index);
+                                }
+                              },
+                              onLongPress: () {
+                                HapticFeedback.selectionClick();
+                                setState(() {
+                                  _selectedTrackIds.add(trackId);
+                                });
+                                ref
+                                    .read(navigationBackProvider.notifier)
+                                    .setLibraryUiState(multiSelectActive: true);
+                              },
+                              child: Ink(
+                                height: itemHeight,
+                                padding: EdgeInsets.fromLTRB(
+                                  8,
+                                  4,
+                                  showScroller ? 0 : 4,
+                                  4,
                                 ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Text(
+                                decoration: BoxDecoration(
+                                  borderRadius: rowRadius,
+                                  color: isSelected
+                                      ? tokens.accentColor.withValues(
+                                          alpha: 0.18,
+                                        )
+                                      : (isCurrentPlaying
+                                            ? tokens.accentColor.withValues(
+                                                alpha: 0.10,
+                                              )
+                                            : Colors.transparent),
+                                ),
+                                child: Row(
+                                  children: [
+                                    if (isMultiSelecting)
+                                      TrackSelectionBadge(
+                                        isSelected: isSelected,
+                                        tokens: tokens,
+                                      ),
+                                    ArtworkThumbnail(
+                                      coverPath: coverPath,
+                                      cacheRevision: track.fileModified.toInt(),
+                                      sleeveName: ArtworkThumbnail.sleeveFor(
+                                        track.album,
                                         track.title,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 14.5,
-                                          letterSpacing: -0.2,
-                                          fontWeight: isCurrentPlaying
-                                              ? FontWeight.bold
-                                              : FontWeight.w600,
-                                          color:
-                                              (isSelected || isCurrentPlaying)
-                                              ? tokens.accentColor
-                                              : tokens.textColor,
-                                        ),
                                       ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        [track.artist, track.album]
-                                            .whereType<String>()
-                                            .where((s) => s.isNotEmpty)
-                                            .join(' • '),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 12.5,
-                                          color: tokens.subtextColor,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                if (tokens.showFormatBadges)
-                                  SizedBox(
-                                    width: (scaler.scale(10) * 4.6 + 10).clamp(
-                                      54.0,
-                                      72.0,
+                                      size: artworkSize,
+                                      tokens: tokens,
+                                      radius: coverRadius,
+                                      cacheWidth: 160,
+                                      borderColor: isCurrentPlaying
+                                          ? tokens.accentColor
+                                          : tokens.borderColor.withValues(
+                                              alpha: 0.5,
+                                            ),
                                     ),
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(left: 4),
-                                      child: Align(
-                                        alignment: Alignment.centerLeft,
-                                        child: format == null || format.isEmpty
-                                            ? null
-                                            : Container(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                      horizontal: 5,
-                                                      vertical: 1,
-                                                    ),
-                                                decoration: BoxDecoration(
-                                                  color: tokens.accentColor
-                                                      .withValues(alpha: 0.08),
-                                                  borderRadius:
-                                                      BorderRadius.circular(
-                                                        tokens.radiusSm,
-                                                      ),
-                                                  border: Border.all(
-                                                    color: tokens.accentColor
-                                                        .withValues(
-                                                          alpha: 0.24,
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          Text(
+                                            track.title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 14.5,
+                                              letterSpacing: -0.2,
+                                              fontWeight: isCurrentPlaying
+                                                  ? FontWeight.bold
+                                                  : FontWeight.w600,
+                                              color:
+                                                  (isSelected ||
+                                                      isCurrentPlaying)
+                                                  ? tokens.accentColor
+                                                  : tokens.textColor,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            [track.artist, track.album]
+                                                .whereType<String>()
+                                                .where((s) => s.isNotEmpty)
+                                                .join(' • '),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              color: tokens.subtextColor,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (tokens.showFormatBadges)
+                                      SizedBox(
+                                        width: (scaler.scale(10) * 4.6 + 10)
+                                            .clamp(54.0, 72.0),
+                                        child: Padding(
+                                          padding: const EdgeInsets.only(
+                                            left: 4,
+                                          ),
+                                          child: Align(
+                                            alignment: Alignment.centerLeft,
+                                            child:
+                                                format == null || format.isEmpty
+                                                ? null
+                                                : Container(
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                          horizontal: 5,
+                                                          vertical: 1,
                                                         ),
-                                                    width: 0.75,
+                                                    decoration: BoxDecoration(
+                                                      color: tokens.accentColor
+                                                          .withValues(
+                                                            alpha: 0.08,
+                                                          ),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            tokens.radiusSm,
+                                                          ),
+                                                      border: Border.all(
+                                                        color: tokens
+                                                            .accentColor
+                                                            .withValues(
+                                                              alpha: 0.24,
+                                                            ),
+                                                        width: 0.75,
+                                                      ),
+                                                    ),
+                                                    child: Text(
+                                                      format,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: 10,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                        color:
+                                                            tokens.accentColor,
+                                                      ),
+                                                    ),
+                                                  ),
+                                          ),
+                                        ),
+                                      ),
+                                    if (tokens.showTrackDuration)
+                                      SizedBox(
+                                        width: (scaler.scale(12) * 3.8 + 6)
+                                            .clamp(52.0, 76.0),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 2,
+                                          ),
+                                          child: Text(
+                                            formatDuration(track.durationMs),
+                                            textAlign: TextAlign.end,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontFeatures: kTabularFigures,
+                                              color: tokens.subtextColor,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    if (!isMultiSelecting)
+                                      SizedBox(
+                                        width: 32,
+                                        height: 36,
+                                        child: PopupMenuButton<String>(
+                                          padding: EdgeInsets.zero,
+                                          icon: Icon(
+                                            Icons.more_vert,
+                                            color: tokens.subtextColor,
+                                            size: 19,
+                                          ),
+                                          onSelected: (val) {
+                                            if (!mounted) return;
+                                            if (val == 'play_next') {
+                                              ref
+                                                  .read(
+                                                    playbackControllerProvider
+                                                        .notifier,
+                                                  )
+                                                  .playNext(track);
+                                              LirveloToast.show(
+                                                ToastMessage(
+                                                  content: Text(
+                                                    strings.playNextAdded,
                                                   ),
                                                 ),
-                                                child: Text(
-                                                  format,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                    fontSize: 10,
-                                                    fontWeight: FontWeight.w600,
-                                                    color: tokens.accentColor,
+                                              );
+                                            } else if (val == 'add_queue') {
+                                              ref
+                                                  .read(
+                                                    playbackControllerProvider
+                                                        .notifier,
+                                                  )
+                                                  .addToQueue(track);
+                                              LirveloToast.show(
+                                                ToastMessage(
+                                                  content: Text(
+                                                    strings.addedToQueue,
                                                   ),
                                                 ),
-                                              ),
-                                      ),
-                                    ),
-                                  ),
-                                if (tokens.showTrackDuration)
-                                  SizedBox(
-                                    width: (scaler.scale(12) * 3.8 + 6).clamp(
-                                      52.0,
-                                      76.0,
-                                    ),
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 2,
-                                      ),
-                                      child: Text(
-                                        formatDuration(track.durationMs),
-                                        textAlign: TextAlign.end,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontFeatures: kTabularFigures,
-                                          color: tokens.subtextColor,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                if (!isMultiSelecting)
-                                  SizedBox(
-                                    width: 32,
-                                    height: 36,
-                                    child: PopupMenuButton<String>(
-                                      padding: EdgeInsets.zero,
-                                      icon: Icon(
-                                        Icons.more_vert,
-                                        color: tokens.subtextColor,
-                                        size: 19,
-                                      ),
-                                      onSelected: (val) {
-                                        if (!mounted) return;
-                                        if (val == 'play_next') {
-                                          ref
-                                              .read(
-                                                playbackControllerProvider
-                                                    .notifier,
-                                              )
-                                              .playNext(track);
-                                          LirveloToast.show(
-                                            ToastMessage(
-                                              content: Text(
-                                                strings.playNextAdded,
-                                              ),
-                                            ),
-                                          );
-                                        } else if (val == 'add_queue') {
-                                          ref
-                                              .read(
-                                                playbackControllerProvider
-                                                    .notifier,
-                                              )
-                                              .addToQueue(track);
-                                          LirveloToast.show(
-                                            ToastMessage(
-                                              content: Text(
-                                                strings.addedToQueue,
-                                              ),
-                                            ),
-                                          );
-                                        } else if (val == 'add_to_playlist') {
-                                          unawaited(
-                                            showAddToPlaylistSheet(
-                                              context,
-                                              tracks: [track],
-                                            ),
-                                          );
-                                        } else if (val == 'add_favorites') {
-                                          _addTracksToFavorites([
-                                            track,
-                                          ], strings);
-                                        } else if (val == 'edit_metadata') {
-                                          showMotionDialog<void>(
-                                            context: context,
-                                            builder: (_) =>
-                                                MetadataEditorDialog(
-                                                  track: track,
+                                              );
+                                            } else if (val ==
+                                                'add_to_playlist') {
+                                              unawaited(
+                                                showAddToPlaylistSheet(
+                                                  context,
+                                                  tracks: [track],
                                                 ),
-                                          );
-                                        }
-                                      },
-                                      itemBuilder: (_) => [
-                                        PopupMenuItem(
-                                          value: 'play_next',
-                                          child: Row(
-                                            children: [
-                                              const Icon(
-                                                Icons.playlist_play_rounded,
-                                                size: 18,
+                                              );
+                                            } else if (val == 'add_favorites') {
+                                              _addTracksToFavorites([
+                                                track,
+                                              ], strings);
+                                            } else if (val == 'edit_metadata') {
+                                              showMotionDialog<void>(
+                                                context: context,
+                                                builder: (_) =>
+                                                    MetadataEditorDialog(
+                                                      track: track,
+                                                    ),
+                                              );
+                                            }
+                                          },
+                                          itemBuilder: (_) => [
+                                            PopupMenuItem(
+                                              value: 'play_next',
+                                              child: Row(
+                                                children: [
+                                                  const Icon(
+                                                    Icons.playlist_play_rounded,
+                                                    size: 18,
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Text(strings.playNext),
+                                                ],
                                               ),
-                                              const SizedBox(width: 8),
-                                              Text(strings.playNext),
-                                            ],
-                                          ),
-                                        ),
-                                        PopupMenuItem(
-                                          value: 'add_queue',
-                                          child: Row(
-                                            children: [
-                                              const Icon(
-                                                Icons.queue_rounded,
-                                                size: 18,
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'add_queue',
+                                              child: Row(
+                                                children: [
+                                                  const Icon(
+                                                    Icons.queue_rounded,
+                                                    size: 18,
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Text(strings.addToQueue),
+                                                ],
                                               ),
-                                              const SizedBox(width: 8),
-                                              Text(strings.addToQueue),
-                                            ],
-                                          ),
-                                        ),
-                                        PopupMenuItem(
-                                          value: 'add_to_playlist',
-                                          child: Row(
-                                            children: [
-                                              const Icon(
-                                                Icons.playlist_add_rounded,
-                                                size: 18,
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'add_to_playlist',
+                                              child: Row(
+                                                children: [
+                                                  const Icon(
+                                                    Icons.playlist_add_rounded,
+                                                    size: 18,
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Text(strings.addToPlaylist),
+                                                ],
                                               ),
-                                              const SizedBox(width: 8),
-                                              Text(strings.addToPlaylist),
-                                            ],
-                                          ),
-                                        ),
-                                        PopupMenuItem(
-                                          value: 'add_favorites',
-                                          child: Row(
-                                            children: [
-                                              Icon(
-                                                Icons.favorite_rounded,
-                                                size: 18,
-                                                color:
-                                                    tokens.secondaryAccentColor,
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'add_favorites',
+                                              child: Row(
+                                                children: [
+                                                  Icon(
+                                                    Icons.favorite_rounded,
+                                                    size: 18,
+                                                    color: tokens
+                                                        .secondaryAccentColor,
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Text(strings.addToFavorites),
+                                                ],
                                               ),
-                                              const SizedBox(width: 8),
-                                              Text(strings.addToFavorites),
-                                            ],
-                                          ),
-                                        ),
-                                        PopupMenuItem(
-                                          value: 'edit_metadata',
-                                          child: Row(
-                                            children: [
-                                              const Icon(
-                                                Icons.edit_note,
-                                                size: 18,
+                                            ),
+                                            PopupMenuItem(
+                                              value: 'edit_metadata',
+                                              child: Row(
+                                                children: [
+                                                  const Icon(
+                                                    Icons.edit_note,
+                                                    size: 18,
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Text(
+                                                    strings.editMetadataTitle,
+                                                  ),
+                                                ],
                                               ),
-                                              const SizedBox(width: 8),
-                                              Text(strings.editMetadataTitle),
-                                            ],
-                                          ),
+                                            ),
+                                          ],
                                         ),
-                                      ],
-                                    ),
-                                  ),
-                              ],
+                                      ),
+                                  ],
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ),
-                  );
-                },
+                      );
+                    },
+                  ),
+                  const SliverToBoxAdapter(child: SizedBox(height: 16)),
+                ],
               ),
             ),
 
@@ -2047,7 +2206,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
 
   Widget _buildAlphabetStrip(LirveloThemeTokens tokens, double itemHeight) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(0, 6, 6, 168),
+      padding: const EdgeInsets.fromLTRB(0, 6, 6, 8),
       child: SizedBox(
         key: const Key('alphabet_scroller_strip'),
         width: 30,
@@ -2080,12 +2239,9 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
               onVerticalDragUpdate: (d) => processTouch(d.localPosition),
               onVerticalDragEnd: (_) => clearDrag(),
               onVerticalDragCancel: clearDrag,
-              onTapDown: (d) {
-                processTouch(d.localPosition);
-                Future.delayed(const Duration(milliseconds: 500), () {
-                  if (mounted) clearDrag();
-                });
-              },
+              onTapDown: (d) => processTouch(d.localPosition),
+              onTapUp: (_) => clearDrag(),
+              onTapCancel: clearDrag,
               child: RepaintBoundary(
                 child: AnimatedBuilder(
                   animation: Listenable.merge([
@@ -2168,11 +2324,8 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                   final letter = _draggedLetter.value;
                   if (letter == null) return const SizedBox.shrink();
                   const bubbleSize = 56.0;
-                  final maxTop =
-                      (stackConstraints.maxHeight - bubbleSize - 172.0).clamp(
-                        8.0,
-                        double.infinity,
-                      );
+                  final maxTop = (stackConstraints.maxHeight - bubbleSize - 8.0)
+                      .clamp(8.0, double.infinity);
                   final targetTop =
                       ((_dragLocalY.value ?? (stackConstraints.maxHeight / 2)) -
                               bubbleSize / 2 +
@@ -2283,6 +2436,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
           subtitle: subtitle,
           leadingArtwork: ArtworkThumbnail(
             coverPath: coverPath,
+            sleeveName: _selectedAlbumName,
             size: 56,
             tokens: tokens,
             radius: tokens.radiusSm,
@@ -2321,7 +2475,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
             ? 4
             : (constraints.maxWidth >= 520 ? 3 : 2);
         return GridView.builder(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 180),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: cols,
             mainAxisSpacing: 14,
@@ -2384,6 +2538,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                             return Center(
                               child: ArtworkThumbnail(
                                 coverPath: coverPath,
+                                sleeveName: entry.key,
                                 size: side,
                                 tokens: tokens,
                                 radius: tokens.radiusMd,
@@ -2531,7 +2686,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
     );
 
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 180),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
       itemExtent: 76,
       addAutomaticKeepAlives: false,
       itemCount: artistEntries.length,

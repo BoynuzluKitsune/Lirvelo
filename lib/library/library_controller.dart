@@ -1,3 +1,4 @@
+import 'package:lirvelo/library/desktop_library.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:lirvelo/settings/app_settings_controller.dart';
 
@@ -129,7 +130,6 @@ class LibraryController extends AsyncNotifier<LibraryState> {
   String? _cacheDir;
   bool _scanInFlight = false;
 
-  @visibleForTesting
   bool get isScanInFlight => _scanInFlight;
 
   @protected
@@ -142,6 +142,9 @@ class LibraryController extends AsyncNotifier<LibraryState> {
 
   @protected
   Future<String> fetchPermissionStatus() async {
+    if (defaultTargetPlatform == TargetPlatform.windows) {
+      return (await desktopRoots()).isEmpty ? 'denied' : 'granted';
+    }
     try {
       return await _nativeLibraryChannel.invokeMethod<String>(
             'permissionStatus',
@@ -154,6 +157,10 @@ class LibraryController extends AsyncNotifier<LibraryState> {
 
   @protected
   Future<String> invokeRequestAudioPermission() async {
+    if (defaultTargetPlatform == TargetPlatform.windows) {
+      await chooseDesktopRoot();
+      return fetchPermissionStatus();
+    }
     return await _nativeLibraryChannel.invokeMethod<String>(
           'requestAudioPermission',
         ) ??
@@ -162,6 +169,9 @@ class LibraryController extends AsyncNotifier<LibraryState> {
 
   @protected
   Future<Map<Object?, Object?>> invokeQueryAudio() async {
+    if (defaultTargetPlatform == TargetPlatform.windows) {
+      return scanDesktopRoots();
+    }
     return await _nativeLibraryChannel.invokeMapMethod<Object?, Object?>(
           'queryAudio',
           const bool.fromEnvironment('LIRVELO_SCAN_TIMING')

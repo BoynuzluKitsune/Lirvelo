@@ -1,3 +1,4 @@
+import 'package:lirvelo/ui/components/record_print.dart';
 import 'package:lirvelo/ui/components/motion_routes.dart';
 import 'package:lirvelo/ui/components/motion_tween.dart';
 import 'package:lirvelo/ui/components/playback_motion.dart';
@@ -10,6 +11,8 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
@@ -108,7 +111,7 @@ class _SleepTimerBadge extends ConsumerWidget {
 const int _kMaxGlowCacheEntries = 64;
 final Map<(String, Object?), Future<Color?>> _glowColorCache = {};
 
-Future<Color?> _extractDominantColor((String, Object?) revision) {
+Future<Color?> albumAmbientColor((String, Object?) revision) {
   final cached = _glowColorCache.remove(revision);
   final result = cached ?? _readDominantColor(revision.$1);
   if (_glowColorCache.length >= _kMaxGlowCacheEntries) {
@@ -801,6 +804,14 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                                     onTap: () => controller.skipTo(index),
                                     leading: ArtworkThumbnail(
                                       coverPath: item.coverPath,
+                                      sleeveName:
+                                          defaultTargetPlatform ==
+                                              TargetPlatform.android
+                                          ? ArtworkThumbnail.sleeveFor(
+                                              item.album,
+                                              item.title,
+                                            )
+                                          : null,
                                       size: 44,
                                       tokens: tokens,
                                       radius: 8,
@@ -933,6 +944,13 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                       children: [
                         ArtworkThumbnail(
                           coverPath: activeTrack.coverPath,
+                          sleeveName:
+                              defaultTargetPlatform == TargetPlatform.android
+                              ? ArtworkThumbnail.sleeveFor(
+                                  activeTrack.album,
+                                  activeTrack.title,
+                                )
+                              : null,
                           size: 48,
                           tokens: tokens,
                           radius: 10,
@@ -1169,7 +1187,11 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
       unawaited(_checkFavorite(track.id.toInt()));
     }
 
-    final showGlow = tokens.useDynamicCoverGlow;
+    final effect = ref.watch(
+      appSettingsProvider.select((s) => s.nowPlayingBgEffect),
+    );
+    final showGlow =
+        tokens.useDynamicCoverGlow && effect != NowPlayingBgEffect.off;
     final revision = showGlow && coverPath != null && coverPath.isNotEmpty
         ? (coverPath, track?.fileModified)
         : null;
@@ -1179,7 +1201,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
       if (revision == null) {
         _dynamicGlowColor = null;
       } else {
-        _extractDominantColor(revision).then((color) {
+        albumAmbientColor(revision).then((color) {
           if (mounted && generation == _coverGeneration) {
             setState(() => _dynamicGlowColor = color);
           }
@@ -1210,6 +1232,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
               Positioned.fill(
                 child: RepaintBoundary(
                   child: AlbumAmbientBackground(
+                    rich: effect == NowPlayingBgEffect.rich,
                     color: glowColor,
                     hasGlow: hasGlow,
                   ),
@@ -1226,6 +1249,28 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                     Expanded(
                       child: LayoutBuilder(
                         builder: (context, constraints) {
+                          if (defaultTargetPlatform == TargetPlatform.windows &&
+                              constraints.maxWidth >= 860) {
+                            return _buildDesktopBody(
+                              constraints: constraints,
+                              coverPath: coverPath,
+                              title: title,
+                              artist: artist,
+                              album: album,
+                              formatInfo: formatInfo,
+                              track: track,
+                              isPlaying: isPlaying,
+                              isLoading: isLoading,
+                              isShuffleEnabled: isShuffleEnabled,
+                              repeatMode: repeatMode,
+                              volume: volume,
+                              isMuted: isMuted,
+                              isForeground: isForeground,
+                              controller: controller,
+                              strings: strings,
+                              tokens: tokens,
+                            );
+                          }
                           final isLandscape =
                               constraints.maxWidth > constraints.maxHeight &&
                               constraints.maxWidth >= 560;
@@ -1489,15 +1534,20 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
           ),
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final size = math.min(
+              final available = math.min(
                 artworkSize,
                 math.min(constraints.maxWidth, constraints.maxHeight),
               );
-              return AnimatedScale(
+              final showRecord =
+                  defaultTargetPlatform == TargetPlatform.android &&
+                  available >= 180;
+              final size = showRecord ? available * .86 : available;
+              final duration = motion.spatialMotionEnabled
+                  ? motion.durationControl
+                  : Duration.zero;
+              final cover = AnimatedScale(
                 scale: motion.spatialMotionEnabled && !isPlaying ? .95 : 1,
-                duration: motion.spatialMotionEnabled
-                    ? motion.durationControl
-                    : Duration.zero,
+                duration: duration,
                 curve: LirveloMotionSpec.curveStandard,
                 child: widget.artworkAnchor != null
                     ? SizedBox.square(
@@ -1512,6 +1562,32 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                         radius: tokens.radiusLg,
                         cacheWidth: 720,
                       ),
+              );
+              if (!showRecord) return cover;
+              return SizedBox(
+                width: available,
+                height: size,
+                child: MotionTween<double>(
+                  tween: Tween(end: isPlaying ? 1.0 : 0.0),
+                  duration: duration,
+                  curve: LirveloMotionSpec.curveStandard,
+                  child: cover,
+                  builder: (_, progress, child) {
+                    widget.onArtworkLayoutChanged?.call();
+                    return Stack(
+                      children: [
+                        Align(
+                          alignment: Alignment(progress, 0),
+                          child: RecordPrint(
+                            size: size * .94,
+                            label: tokens.accentColor,
+                          ),
+                        ),
+                        Align(alignment: Alignment(-progress, 0), child: child),
+                      ],
+                    );
+                  },
+                ),
               );
             },
           ),
@@ -1540,8 +1616,8 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
     required LirveloThemeTokens tokens,
   }) {
     final artworkSize = math
-        .min(constraints.maxWidth - 64, constraints.maxHeight * 0.42)
-        .clamp(120.0, 300.0);
+        .min(constraints.maxWidth - 48, constraints.maxHeight * .54)
+        .clamp(120.0, 440.0);
 
     return Column(
       children: [
@@ -1558,40 +1634,56 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
             ),
           ),
         ),
-        _buildTrackMetaRow(
-          title: title,
-          artist: artist,
-          album: album,
-          track: track,
-          isForeground: isForeground,
-          strings: strings,
-          tokens: tokens,
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: math.max(
+              0.0,
+              constraints.maxHeight -
+                  math.min(140.0, constraints.maxHeight * .34),
+            ),
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildTrackMetaRow(
+                  title: title,
+                  artist: artist,
+                  album: album,
+                  track: track,
+                  isForeground: isForeground,
+                  strings: strings,
+                  tokens: tokens,
+                ),
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+                  child: RepaintBoundary(child: IsolatedSeekBar()),
+                ),
+                _buildTransportRow(
+                  isPlaying: isPlaying,
+                  isLoading: isLoading,
+                  isShuffleEnabled: isShuffleEnabled,
+                  repeatMode: repeatMode,
+                  controller: controller,
+                  strings: strings,
+                  tokens: tokens,
+                ),
+                _buildVolumeRow(
+                  volume: volume,
+                  isMuted: isMuted,
+                  controller: controller,
+                  strings: strings,
+                  tokens: tokens,
+                ),
+                if (formatInfo.isNotEmpty && tokens.showFormatBadges)
+                  _buildFormatBadge(formatInfo, tokens),
+                const SizedBox(height: 4),
+                _buildSwipeUpHint(strings, tokens),
+                const SizedBox(height: 10),
+              ],
+            ),
+          ),
         ),
-        const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 20, vertical: 4),
-          child: RepaintBoundary(child: IsolatedSeekBar()),
-        ),
-        _buildTransportRow(
-          isPlaying: isPlaying,
-          isLoading: isLoading,
-          isShuffleEnabled: isShuffleEnabled,
-          repeatMode: repeatMode,
-          controller: controller,
-          strings: strings,
-          tokens: tokens,
-        ),
-        _buildVolumeRow(
-          volume: volume,
-          isMuted: isMuted,
-          controller: controller,
-          strings: strings,
-          tokens: tokens,
-        ),
-        if (formatInfo.isNotEmpty && tokens.showFormatBadges)
-          _buildFormatBadge(formatInfo, tokens),
-        const SizedBox(height: 4),
-        _buildSwipeUpHint(strings, tokens),
-        const SizedBox(height: 10),
       ],
     );
   }
@@ -1637,6 +1729,122 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                   fontSize: 11.5,
                   fontWeight: FontWeight.w600,
                   color: tokens.subtextColor,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDesktopBody({
+    required BoxConstraints constraints,
+    required String? coverPath,
+    required String title,
+    required String artist,
+    required String album,
+    required String formatInfo,
+    required rust_lib.Track? track,
+    required bool isPlaying,
+    required bool isLoading,
+    required bool isShuffleEnabled,
+    required RepeatMode repeatMode,
+    required double volume,
+    required bool isMuted,
+    required bool isForeground,
+    required PlaybackController controller,
+    required AppStrings strings,
+    required LirveloThemeTokens tokens,
+  }) {
+    final artworkSize = math
+        .min(constraints.maxWidth * 0.30, constraints.maxHeight * 0.44)
+        .clamp(200.0, 360.0);
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1200),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(32, 8, 32, 24),
+          child: Row(
+            children: [
+              Expanded(
+                flex: 5,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Flexible(
+                      child: Center(
+                        child: SizedBox.square(
+                          dimension: artworkSize,
+                          child: widget.artworkAnchor != null
+                              ? SizedBox.square(
+                                  key: widget.artworkAnchor,
+                                  dimension: artworkSize,
+                                )
+                              : PlayerArtwork(
+                                  cacheRevision:
+                                      track?.fileModified.toInt() ?? 0,
+                                  coverPath: coverPath,
+                                  size: artworkSize,
+                                  tokens: tokens,
+                                  radius: tokens.radiusLg,
+                                  cacheWidth: 720,
+                                ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    _buildTrackMetaRow(
+                      title: title,
+                      artist: artist,
+                      album: album,
+                      track: track,
+                      isForeground: isForeground,
+                      strings: strings,
+                      tokens: tokens,
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 4,
+                      ),
+                      child: RepaintBoundary(child: IsolatedSeekBar()),
+                    ),
+                    _buildTransportRow(
+                      isPlaying: isPlaying,
+                      isLoading: isLoading,
+                      isShuffleEnabled: isShuffleEnabled,
+                      repeatMode: repeatMode,
+                      controller: controller,
+                      strings: strings,
+                      tokens: tokens,
+                    ),
+                    _buildVolumeRow(
+                      volume: volume,
+                      isMuted: isMuted,
+                      controller: controller,
+                      strings: strings,
+                      tokens: tokens,
+                    ),
+                    if (formatInfo.isNotEmpty && tokens.showFormatBadges)
+                      _buildFormatBadge(formatInfo, tokens),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 28),
+              Expanded(
+                flex: 6,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: tokens.surfaceColor.withValues(alpha: 0.72),
+                    borderRadius: BorderRadius.circular(tokens.cardRadius),
+                    border: Border.all(
+                      color: tokens.borderColor.withValues(alpha: 0.7),
+                    ),
+                  ),
+                  padding: const EdgeInsets.all(16),
+                  child: const SyncedLyricsView(),
                 ),
               ),
             ],
@@ -1753,9 +1961,11 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                   text: title,
                   enabled: !tokens.reduceMotion && isForeground,
                   style: tokens.displayStyle(
-                    fontSize: 20,
+                    fontSize: defaultTargetPlatform == TargetPlatform.android
+                        ? 24
+                        : 20,
                     fontWeight: FontWeight.w700,
-                    letterSpacing: -0.3,
+                    letterSpacing: -0.5,
                     color: tokens.textColor,
                   ),
                 ),
@@ -1856,97 +2066,107 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
     required AppStrings strings,
     required LirveloThemeTokens tokens,
   }) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-        children: [
-          IconButton(
-            icon: Icon(
-              Icons.shuffle_rounded,
-              color: isShuffleEnabled
-                  ? tokens.accentColor
-                  : tokens.subtextColor.withValues(alpha: 0.55),
-            ),
-            onPressed: () {
-              HapticFeedback.selectionClick();
-              controller.toggleShuffle();
-            },
-            tooltip: strings.tooltipShuffle,
-          ),
-          IconButton(
-            icon: Icon(
-              Icons.skip_previous_rounded,
-              size: 34,
-              color: tokens.textColor,
-            ),
-            onPressed: () {
-              HapticFeedback.lightImpact();
-              controller.previous();
-            },
-            tooltip: strings.tooltipPrevious,
-          ),
-          Container(
-            width: 60,
-            height: 60,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: tokens.accentColor,
-            ),
-            child: isLoading
-                ? Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2.5,
-                      color: tokens.onAccentColor,
-                    ),
-                  )
-                : PlaybackMotion(
-                    child: IconButton(
-                      iconSize: 34,
-                      icon: PlayPauseIcon(
-                        playing: isPlaying,
-                        color: tokens.onAccentColor,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // The landscape column can be much narrower than the device.
+        final width = constraints.maxWidth;
+        final inset = ((width - 260) / 2).clamp(0.0, 20.0);
+        final playWidth = (width - inset * 2 - 200).clamp(48.0, 88.0);
+        return Padding(
+          padding: EdgeInsets.symmetric(horizontal: inset, vertical: 8),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              IconButton(
+                icon: Icon(
+                  Icons.shuffle_rounded,
+                  color: isShuffleEnabled
+                      ? tokens.accentColor
+                      : tokens.subtextColor.withValues(alpha: 0.55),
+                ),
+                onPressed: () {
+                  HapticFeedback.selectionClick();
+                  controller.toggleShuffle();
+                },
+                tooltip: strings.tooltipShuffle,
+              ),
+              IconButton(
+                icon: Icon(
+                  Icons.skip_previous_rounded,
+                  size: 34,
+                  color: tokens.textColor,
+                ),
+                onPressed: () {
+                  HapticFeedback.lightImpact();
+                  controller.previous();
+                },
+                tooltip: strings.tooltipPrevious,
+              ),
+              Container(
+                width: defaultTargetPlatform == TargetPlatform.android
+                    ? playWidth
+                    : 60,
+                height: 60,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(30),
+                  color: tokens.accentColor,
+                ),
+                child: isLoading
+                    ? Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.5,
+                          color: tokens.onAccentColor,
+                        ),
+                      )
+                    : PlaybackMotion(
+                        child: IconButton(
+                          iconSize: 34,
+                          icon: PlayPauseIcon(
+                            playing: isPlaying,
+                            color: tokens.onAccentColor,
+                          ),
+                          onPressed: () {
+                            HapticFeedback.lightImpact();
+                            controller.togglePlayPause();
+                          },
+                          tooltip: isPlaying
+                              ? strings.tooltipPause
+                              : strings.tooltipPlay,
+                        ),
                       ),
-                      onPressed: () {
-                        HapticFeedback.lightImpact();
-                        controller.togglePlayPause();
-                      },
-                      tooltip: isPlaying
-                          ? strings.tooltipPause
-                          : strings.tooltipPlay,
-                    ),
-                  ),
+              ),
+              IconButton(
+                icon: Icon(
+                  Icons.skip_next_rounded,
+                  size: 34,
+                  color: tokens.textColor,
+                ),
+                onPressed: () {
+                  HapticFeedback.lightImpact();
+                  controller.next();
+                },
+                tooltip: strings.tooltipNext,
+              ),
+              IconButton(
+                icon: Icon(
+                  repeatMode == RepeatMode.one
+                      ? Icons.repeat_one_rounded
+                      : Icons.repeat_rounded,
+                  color: repeatMode != RepeatMode.off
+                      ? tokens.accentColor
+                      : tokens.subtextColor.withValues(alpha: 0.55),
+                ),
+                onPressed: () {
+                  HapticFeedback.selectionClick();
+                  controller.toggleRepeat();
+                },
+                tooltip: strings.tooltipRepeat,
+              ),
+            ],
           ),
-          IconButton(
-            icon: Icon(
-              Icons.skip_next_rounded,
-              size: 34,
-              color: tokens.textColor,
-            ),
-            onPressed: () {
-              HapticFeedback.lightImpact();
-              controller.next();
-            },
-            tooltip: strings.tooltipNext,
-          ),
-          IconButton(
-            icon: Icon(
-              repeatMode == RepeatMode.one
-                  ? Icons.repeat_one_rounded
-                  : Icons.repeat_rounded,
-              color: repeatMode != RepeatMode.off
-                  ? tokens.accentColor
-                  : tokens.subtextColor.withValues(alpha: 0.55),
-            ),
-            onPressed: () {
-              HapticFeedback.selectionClick();
-              controller.toggleRepeat();
-            },
-            tooltip: strings.tooltipRepeat,
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -2033,10 +2253,12 @@ class AlbumAmbientBackground extends StatelessWidget {
     super.key,
     required this.color,
     required this.hasGlow,
+    this.rich = false,
   });
 
   final Color color;
   final bool hasGlow;
+  final bool rich;
 
   @override
   Widget build(BuildContext context) {
@@ -2054,7 +2276,11 @@ class AlbumAmbientBackground extends StatelessWidget {
             colors: [
               Color.alphaBlend(
                 color.withValues(
-                  alpha: hasGlow ? (tokens.isLight ? .18 : .28) : 0,
+                  alpha: hasGlow
+                      ? (tokens.isLight
+                            ? (rich ? .30 : .18)
+                            : (rich ? .46 : .28))
+                      : 0,
                 ),
                 tokens.backgroundColor,
               ),
@@ -2095,31 +2321,44 @@ class _MarqueeTitleTextState extends State<MarqueeTitleText>
   BoxConstraints? _constraints;
   bool _resumed = true;
   bool _running = false;
+  int _cycleGeneration = 0;
   Timer? _pause;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _resumed =
-        (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) ==
-        AppLifecycleState.resumed;
+    final currentState =
+        WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
+    _resumed = uiIsVisible(
+      currentState,
+      windows: defaultTargetPlatform == TargetPlatform.windows,
+    );
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    setState(() => _resumed = state == AppLifecycleState.resumed);
+    if (!mounted) return;
+    setState(
+      () => _resumed = uiIsVisible(
+        state,
+        windows: defaultTargetPlatform == TargetPlatform.windows,
+      ),
+    );
   }
 
   void _startCycle(double travel) {
+    final gen = ++_cycleGeneration;
+    _pause?.cancel();
     _pause = Timer(const Duration(seconds: 2), () {
+      if (!mounted || !_running || gen != _cycleGeneration) return;
+      final ms = math.max(250, (travel / 30 * 1000).round());
       _controller
-          .animateTo(
-            1,
-            duration: Duration(milliseconds: (travel / 30 * 1000).round()),
-          )
+          .animateTo(1, duration: Duration(milliseconds: ms))
           .then((_) {
+            if (!mounted || !_running || gen != _cycleGeneration) return;
             _pause = Timer(const Duration(seconds: 2), () {
+              if (!mounted || !_running || gen != _cycleGeneration) return;
               _controller.value = 0;
               _startCycle(travel);
             });
@@ -2129,6 +2368,7 @@ class _MarqueeTitleTextState extends State<MarqueeTitleText>
 
   @override
   void dispose() {
+    _cycleGeneration++;
     WidgetsBinding.instance.removeObserver(this);
     _pause?.cancel();
     _controller.dispose();
@@ -2172,11 +2412,12 @@ class _MarqueeTitleTextState extends State<MarqueeTitleText>
         final overflow = text.width - width;
         final running = enabled && overflow > 0;
         if (running != _running || changed || constraints != _constraints) {
+          _cycleGeneration++;
           _pause?.cancel();
           _controller.stop();
           _controller.value = 0;
-          if (running) _startCycle(overflow);
           _running = running;
+          if (running) _startCycle(overflow);
           _constraints = constraints;
         }
         if (!running) {
