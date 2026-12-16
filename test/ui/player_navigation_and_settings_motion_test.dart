@@ -809,7 +809,7 @@ void main() {
         expect(find.byType(NowPlayingScreen), findsOneWidget);
 
         // Large downward drag (> threshold) pops NowPlayingScreen.
-        await tester.drag(dismissHandle, const Offset(0, 180));
+        await tester.drag(dismissHandle, const Offset(0, 200));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 650));
         await tester.pump();

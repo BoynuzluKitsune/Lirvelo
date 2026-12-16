@@ -29,7 +29,6 @@ namespace LirveloSetup
         [STAThread]
         public static int Main(string[] args)
         {
-            string previewDir = null;
             bool isUninstall = false;
             string exeName = System.IO.Path.GetFileName(Assembly.GetExecutingAssembly().Location) ?? "";
             if (exeName.IndexOf("Uninstall", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -43,23 +42,11 @@ namespace LirveloSetup
                 {
                     isUninstall = true;
                 }
-                else if (string.Equals(args[i], "--capture-previews", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
-                {
-                    previewDir = args[++i];
-                }
-            }
-
-            if (!string.IsNullOrEmpty(previewDir))
-            {
-                Directory.CreateDirectory(previewDir);
-                var win = new SetupWindow(false, true);
-                win.RenderAllPreviews(previewDir);
-                return 0;
             }
 
             var app = new Application();
             app.ShutdownMode = ShutdownMode.OnMainWindowClose;
-            var mainWin = new SetupWindow(isUninstall, false);
+            var mainWin = new SetupWindow(isUninstall);
             app.MainWindow = mainWin;
             mainWin.Show();
             return app.Run();
@@ -123,7 +110,7 @@ namespace LirveloSetup
         private TextBlock _progressStatusText;
         private TextBlock _progressPctText;
 
-        public SetupWindow(bool isUninstall, bool headlessPreview)
+        public SetupWindow(bool isUninstall)
         {
             _isUninstall = isUninstall;
             _step = isUninstall ? 4 : 0;
@@ -142,11 +129,11 @@ namespace LirveloSetup
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             ResizeMode = ResizeMode.NoResize;
             WindowStyle = WindowStyle.None;
-            AllowsTransparency = !headlessPreview;
-            Background = headlessPreview ? Theme.Brush(Theme.Obsidian) : Brushes.Transparent;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
             FontFamily = new FontFamily("Segoe UI");
 
-            BuildShell(headlessPreview);
+            BuildShell();
             RefreshAll();
         }
 
@@ -179,13 +166,13 @@ namespace LirveloSetup
             return System.IO.Path.Combine(appData, "BoynuzluKitsune", "Lirvelo");
         }
 
-        private void BuildShell(bool headlessPreview)
+        private void BuildShell()
         {
             var outer = new Border
             {
                 Width = 840,
                 Height = 540,
-                CornerRadius = headlessPreview ? new CornerRadius(0) : new CornerRadius(14),
+                CornerRadius = new CornerRadius(14),
                 Background = Theme.Brush(Theme.Obsidian),
                 BorderBrush = Theme.Brush(Theme.Border),
                 BorderThickness = new Thickness(1)
@@ -201,7 +188,7 @@ namespace LirveloSetup
                 Background = Theme.Brush(Theme.Surface),
                 BorderBrush = Theme.Brush(Theme.Border),
                 BorderThickness = new Thickness(0, 0, 1, 0),
-                CornerRadius = headlessPreview ? new CornerRadius(0) : new CornerRadius(14, 0, 0, 14),
+                CornerRadius = new CornerRadius(14, 0, 0, 14),
                 Padding = new Thickness(24, 24, 20, 20)
             };
 
@@ -1187,39 +1174,6 @@ namespace LirveloSetup
                         if (!old.ContainsKey(name)) key.DeleteValue(name,false);
                         else if (!Object.Equals(old[name],key.GetValue(name))) key.SetValue(name,old[name]);
                     throw;
-                }
-            }
-        }
-
-        public void RenderAllPreviews(string outDir)
-        {
-            var states = new KeyValuePair<string, Action>[]
-            {
-                new KeyValuePair<string, Action>("step1.png", delegate { _isTurkish = false; _isUninstall = false; _existingInstallFound = true; _step = 0; }),
-                new KeyValuePair<string, Action>("step2.png", delegate { _isTurkish = false; _isUninstall = false; _step = 1; }),
-                new KeyValuePair<string, Action>("step3.png", delegate { _isTurkish = false; _isUninstall = false; _progressPct = 62; _progressStatus = null; _step = 2; }),
-                new KeyValuePair<string, Action>("step4.png", delegate { _isTurkish = false; _isUninstall = false; _step = 3; }),
-                new KeyValuePair<string, Action>("step1_tr.png", delegate { _isTurkish = true; _isUninstall = false; _existingInstallFound = true; _step = 0; }),
-                new KeyValuePair<string, Action>("step2_tr.png", delegate { _isTurkish = true; _isUninstall = false; _step = 1; }),
-                new KeyValuePair<string, Action>("uninstall.png", delegate { _isTurkish = false; _isUninstall = true; _uninstallComplete = false; _step = 4; })
-            };
-
-            foreach (var item in states)
-            {
-                item.Value();
-                RefreshAll();
-                var root = (FrameworkElement)Content;
-                root.Measure(new Size(840, 540));
-                root.Arrange(new Rect(0, 0, 840, 540));
-                root.UpdateLayout();
-
-                var rtb = new RenderTargetBitmap(840, 540, 96, 96, PixelFormats.Pbgra32);
-                rtb.Render(root);
-                var encoder = new PngBitmapEncoder();
-                encoder.Frames.Add(BitmapFrame.Create(rtb));
-                using (var fs = File.Create(System.IO.Path.Combine(outDir, item.Key)))
-                {
-                    encoder.Save(fs);
                 }
             }
         }

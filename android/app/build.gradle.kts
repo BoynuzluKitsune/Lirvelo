@@ -123,6 +123,16 @@ android {
     }
 }
 
+// Exclude media_kit's unused web-only HLS bundle from Android APKs
+// without affecting Windows builds or Flutter's AssetManifest.bin.
+tasks.withType<com.flutter.gradle.tasks.CopyFlutterAssetsTask>().configureEach {
+    doLast {
+        destinationDir.get().asFile
+            .resolve("flutter_assets/packages/media_kit/assets/web")
+            .deleteRecursively()
+    }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17

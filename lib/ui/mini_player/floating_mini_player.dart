@@ -87,13 +87,19 @@ class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
       },
       child: RepaintBoundary(
         child: Container(
-          margin: const EdgeInsets.fromLTRB(10, 8, 10, 2),
+          margin: const EdgeInsets.fromLTRB(12, 4, 12, 3),
           decoration: BoxDecoration(
             color: Color.alphaBlend(
-              tokens.accentColor.withValues(alpha: .12),
-              tokens.backgroundColor,
+              tokens.accentColor.withValues(
+                alpha: tokens.isLight ? 0.08 : 0.11,
+              ),
+              tokens.surfaceColor,
             ),
             borderRadius: BorderRadius.circular(radius),
+            border: Border.all(
+              color: tokens.borderColor.withValues(alpha: 0.65),
+              width: 0.75,
+            ),
           ),
           child: ClipRRect(
             key: widget.dockAnchor,
@@ -109,8 +115,8 @@ class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
                 ),
                 Padding(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
+                    horizontal: 10,
+                    vertical: 7,
                   ),
                   child: Row(
                     children: [
@@ -125,19 +131,19 @@ class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
                               if (widget.artworkAnchor != null)
                                 SizedBox.square(
                                   key: widget.artworkAnchor,
-                                  dimension: 44,
+                                  dimension: 42,
                                 )
                               else
                                 ArtworkThumbnail(
                                   cacheRevision:
                                       track?.fileModified.toInt() ?? 0,
                                   coverPath: track?.coverPath,
-                                  size: 44,
+                                  size: 42,
                                   tokens: tokens,
                                   radius: tokens.radiusSm,
                                   cacheWidth: 96,
                                 ),
-                              const SizedBox(width: 12),
+                              const SizedBox(width: 10),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -149,18 +155,20 @@ class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
                                         fontWeight: FontWeight.w600,
-                                        fontSize: 14,
+                                        fontSize: 13.5,
+                                        height: 1.2,
                                         letterSpacing: -0.1,
                                         color: tokens.textColor,
                                       ),
                                     ),
-                                    const SizedBox(height: 2),
+                                    const SizedBox(height: 1),
                                     Text(
                                       artist,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        fontSize: 12,
+                                        fontSize: 11.5,
+                                        height: 1.2,
                                         color: tokens.subtextColor,
                                       ),
                                     ),
@@ -173,11 +181,15 @@ class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
                       ),
                       const SizedBox(width: 4),
                       SizedBox(
-                        width: 48,
-                        height: 48,
+                        width: 38,
+                        height: 42,
                         child: IconButton(
                           padding: EdgeInsets.zero,
-                          iconSize: 22,
+                          constraints: const BoxConstraints(
+                            minWidth: 38,
+                            minHeight: 42,
+                          ),
+                          iconSize: 21,
                           icon: Icon(
                             Icons.skip_previous_rounded,
                             color: tokens.textColor,
@@ -190,15 +202,16 @@ class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
                         ),
                       ),
                       Container(
-                        width: 48,
-                        height: 48,
+                        key: const Key('mini_player_play_button'),
+                        width: 42,
+                        height: 42,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           color: tokens.accentColor,
                         ),
                         child: isLoading
                             ? Padding(
-                                padding: const EdgeInsets.all(9),
+                                padding: const EdgeInsets.all(8),
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2,
                                   color: tokens.onAccentColor,
@@ -207,7 +220,11 @@ class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
                             : PlaybackMotion(
                                 child: IconButton(
                                   padding: EdgeInsets.zero,
-                                  iconSize: 26,
+                                  constraints: const BoxConstraints(
+                                    minWidth: 42,
+                                    minHeight: 42,
+                                  ),
+                                  iconSize: 23,
                                   icon: PlayPauseIcon(
                                     playing: isPlaying,
                                     color: tokens.onAccentColor,
@@ -223,11 +240,15 @@ class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
                               ),
                       ),
                       SizedBox(
-                        width: 48,
-                        height: 48,
+                        width: 38,
+                        height: 42,
                         child: IconButton(
                           padding: EdgeInsets.zero,
-                          iconSize: 22,
+                          constraints: const BoxConstraints(
+                            minWidth: 38,
+                            minHeight: 42,
+                          ),
+                          iconSize: 21,
                           icon: Icon(
                             Icons.skip_next_rounded,
                             color: tokens.textColor,

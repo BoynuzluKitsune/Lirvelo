@@ -35,6 +35,7 @@ import 'package:lirvelo/ui/now_playing/now_playing_screen.dart'
     show MarqueeTitleText, AlbumAmbientBackground, albumAmbientColor;
 
 import 'package:lirvelo/ui/components/playback_motion.dart';
+import 'package:lirvelo/ui/components/record_print.dart';
 
 // A position tick must not rebuild artwork, lyrics and transport controls.
 final _transport = playbackControllerProvider.select((async) {
@@ -720,6 +721,9 @@ class _DesktopRightPanelState extends ConsumerState<DesktopRightPanel> {
     final currentIndex = ref.watch(
       playbackControllerProvider.select((v) => v.value?.currentIndex),
     );
+    final isPlaying = ref.watch(
+      playbackControllerProvider.select((v) => v.value?.isPlaying ?? false),
+    );
     final ctrl = ref.read(playbackControllerProvider.notifier);
 
     if (widget.width <= 96) {
@@ -920,6 +924,7 @@ class _DesktopRightPanelState extends ConsumerState<DesktopRightPanel> {
                   child: _NowPlayingSidebarContent(
                     width: widget.width,
                     current: current,
+                    isPlaying: isPlaying,
                     queue: queue,
                     currentIndex: currentIndex,
                     tokens: tokens,
@@ -1225,6 +1230,7 @@ class _NowPlayingSidebarContent extends StatelessWidget {
   const _NowPlayingSidebarContent({
     required this.width,
     required this.current,
+    required this.isPlaying,
     required this.queue,
     required this.currentIndex,
     required this.tokens,
@@ -1236,6 +1242,7 @@ class _NowPlayingSidebarContent extends StatelessWidget {
 
   final double width;
   final rust_lib.Track? current;
+  final bool isPlaying;
   final List<rust_lib.Track> queue;
   final int? currentIndex;
   final LirveloThemeTokens tokens;
@@ -1275,6 +1282,8 @@ class _NowPlayingSidebarContent extends StatelessWidget {
     }
 
     final artSize = (width - 32).clamp(150.0, 290.0);
+    final showVinyl = artSize >= 180;
+    final coverSize = showVinyl ? artSize * 0.86 : artSize;
     final formatLabel = [
       if (track.format != null && track.format!.isNotEmpty)
         track.format!.toUpperCase(),
@@ -1286,6 +1295,33 @@ class _NowPlayingSidebarContent extends StatelessWidget {
         ? queue.sublist(startIdx, (startIdx + 2).clamp(0, queue.length))
         : const <rust_lib.Track>[];
 
+    final sidebarCover = Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: [
+          BoxShadow(
+            color: tokens.accentColor.withValues(alpha: 0.16),
+            blurRadius: 24,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: MotionSwitcher(
+        duration: LirveloMotionSpec.of(context).controlFade,
+        child: DesktopEntrance(
+          key: ValueKey((track.id, track.coverPath)),
+          offset: 18,
+          child: DesktopArtwork(
+            coverPath: track.coverPath,
+            size: coverSize,
+            radius: 12,
+            seed: track.album ?? track.artist ?? track.title,
+          ),
+        ),
+      ),
+    );
+
     return SingleChildScrollView(
       primary: false,
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
@@ -1295,32 +1331,15 @@ class _NowPlayingSidebarContent extends StatelessWidget {
           Center(
             child: GestureDetector(
               onTap: onOpenFullNowPlaying,
-              child: Container(
-                padding: const EdgeInsets.all(2),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  boxShadow: [
-                    BoxShadow(
-                      color: tokens.accentColor.withValues(alpha: 0.16),
-                      blurRadius: 24,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
-                ),
-                child: MotionSwitcher(
-                  duration: LirveloMotionSpec.of(context).controlFade,
-                  child: DesktopEntrance(
-                    key: ValueKey((track.id, track.coverPath)),
-                    offset: 18,
-                    child: DesktopArtwork(
-                      coverPath: track.coverPath,
-                      size: artSize,
-                      radius: 12,
-                      seed: track.album ?? track.artist ?? track.title,
-                    ),
-                  ),
-                ),
-              ),
+              child: showVinyl
+                  ? VinylRecordSleeve(
+                      width: artSize,
+                      coverSize: coverSize,
+                      isPlaying: isPlaying,
+                      labelColor: tokens.accentColor,
+                      cover: sidebarCover,
+                    )
+                  : sidebarCover,
             ),
           ),
           const SizedBox(height: 14),
@@ -1658,49 +1677,63 @@ class DesktopNowPlayingOverlay extends ConsumerWidget {
                                       180.0,
                                       280.0,
                                     );
-                              final leftStage = Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Opacity(
-                                    key: artworkKey,
-                                    opacity: DesktopFlightScope.active(context)
-                                        ? 0
-                                        : 1,
-                                    child: Container(
-                                      decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(18),
-                                        boxShadow: [
-                                          BoxShadow(
-                                            color: Colors.black.withValues(
-                                              alpha: 0.45,
-                                            ),
-                                            blurRadius: 36,
-                                            offset: const Offset(0, 14),
-                                          ),
-                                        ],
-                                      ),
-                                      child: MotionSwitcher(
-                                        duration: LirveloMotionSpec.of(context)
-                                            .controlFade,
-                                        child: DesktopEntrance(
-                                          key: ValueKey((
-                                            track.id,
-                                            track.coverPath,
-                                          )),
-                                          offset: 18,
-                                          child: DesktopArtwork(
-                                            coverPath: track.coverPath,
-                                            size: artSize,
-                                            radius: 16,
-                                            seed:
-                                                track.album ??
-                                                track.artist ??
-                                                track.title,
-                                          ),
+                              final flying = DesktopFlightScope.active(context);
+                              final showVinyl = artSize >= 180;
+                              final coverSize = showVinyl
+                                  ? artSize * 0.86
+                                  : artSize;
+                              final coverWidget = Opacity(
+                                key: artworkKey,
+                                opacity: flying ? 0 : 1,
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(18),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(
+                                          alpha: 0.45,
                                         ),
+                                        blurRadius: 36,
+                                        offset: const Offset(0, 14),
+                                      ),
+                                    ],
+                                  ),
+                                  child: MotionSwitcher(
+                                    duration: LirveloMotionSpec.of(
+                                      context,
+                                    ).controlFade,
+                                    child: DesktopEntrance(
+                                      key: ValueKey((
+                                        track.id,
+                                        track.coverPath,
+                                      )),
+                                      offset: 18,
+                                      child: DesktopArtwork(
+                                        coverPath: track.coverPath,
+                                        size: coverSize,
+                                        radius: 16,
+                                        seed:
+                                            track.album ??
+                                            track.artist ??
+                                            track.title,
                                       ),
                                     ),
                                   ),
+                                ),
+                              );
+                              final leftStage = Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  showVinyl
+                                      ? VinylRecordSleeve(
+                                          width: artSize,
+                                          coverSize: coverSize,
+                                          isPlaying: state.isPlaying,
+                                          labelColor: tokens.accentColor,
+                                          showRecord: !flying,
+                                          cover: coverWidget,
+                                        )
+                                      : coverWidget,
                                   const SizedBox(height: 20),
                                   ConstrainedBox(
                                     constraints: const BoxConstraints(

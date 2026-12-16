@@ -27,7 +27,7 @@ python .github/scripts/check_windows_audio.py
 ./tool/test_windows_setup.ps1 -Setup (Get-Item build/installer/*-Setup.exe).FullName
 ```
 
-To regenerate `windows/runner/resources/app_icon.ico`, `cover.bmp`, and `header.bmp` from `assets/icon/logo.svg`:
+To regenerate `windows/runner/resources/app_icon.ico` from `assets/icon/logo.svg`:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tool/windows_icon.ps1

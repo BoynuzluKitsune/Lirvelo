@@ -1249,28 +1249,6 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                     Expanded(
                       child: LayoutBuilder(
                         builder: (context, constraints) {
-                          if (defaultTargetPlatform == TargetPlatform.windows &&
-                              constraints.maxWidth >= 860) {
-                            return _buildDesktopBody(
-                              constraints: constraints,
-                              coverPath: coverPath,
-                              title: title,
-                              artist: artist,
-                              album: album,
-                              formatInfo: formatInfo,
-                              track: track,
-                              isPlaying: isPlaying,
-                              isLoading: isLoading,
-                              isShuffleEnabled: isShuffleEnabled,
-                              repeatMode: repeatMode,
-                              volume: volume,
-                              isMuted: isMuted,
-                              isForeground: isForeground,
-                              controller: controller,
-                              strings: strings,
-                              tokens: tokens,
-                            );
-                          }
                           final isLandscape =
                               constraints.maxWidth > constraints.maxHeight &&
                               constraints.maxWidth >= 560;
@@ -1564,30 +1542,13 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                       ),
               );
               if (!showRecord) return cover;
-              return SizedBox(
+              return VinylRecordSleeve(
                 width: available,
-                height: size,
-                child: MotionTween<double>(
-                  tween: Tween(end: isPlaying ? 1.0 : 0.0),
-                  duration: duration,
-                  curve: LirveloMotionSpec.curveStandard,
-                  child: cover,
-                  builder: (_, progress, child) {
-                    widget.onArtworkLayoutChanged?.call();
-                    return Stack(
-                      children: [
-                        Align(
-                          alignment: Alignment(progress, 0),
-                          child: RecordPrint(
-                            size: size * .94,
-                            label: tokens.accentColor,
-                          ),
-                        ),
-                        Align(alignment: Alignment(-progress, 0), child: child),
-                      ],
-                    );
-                  },
-                ),
+                coverSize: size,
+                isPlaying: isPlaying,
+                labelColor: tokens.accentColor,
+                onSlideTick: widget.onArtworkLayoutChanged,
+                cover: cover,
               );
             },
           ),
@@ -1729,122 +1690,6 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                   fontSize: 11.5,
                   fontWeight: FontWeight.w600,
                   color: tokens.subtextColor,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDesktopBody({
-    required BoxConstraints constraints,
-    required String? coverPath,
-    required String title,
-    required String artist,
-    required String album,
-    required String formatInfo,
-    required rust_lib.Track? track,
-    required bool isPlaying,
-    required bool isLoading,
-    required bool isShuffleEnabled,
-    required RepeatMode repeatMode,
-    required double volume,
-    required bool isMuted,
-    required bool isForeground,
-    required PlaybackController controller,
-    required AppStrings strings,
-    required LirveloThemeTokens tokens,
-  }) {
-    final artworkSize = math
-        .min(constraints.maxWidth * 0.30, constraints.maxHeight * 0.44)
-        .clamp(200.0, 360.0);
-
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1200),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(32, 8, 32, 24),
-          child: Row(
-            children: [
-              Expanded(
-                flex: 5,
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Flexible(
-                      child: Center(
-                        child: SizedBox.square(
-                          dimension: artworkSize,
-                          child: widget.artworkAnchor != null
-                              ? SizedBox.square(
-                                  key: widget.artworkAnchor,
-                                  dimension: artworkSize,
-                                )
-                              : PlayerArtwork(
-                                  cacheRevision:
-                                      track?.fileModified.toInt() ?? 0,
-                                  coverPath: coverPath,
-                                  size: artworkSize,
-                                  tokens: tokens,
-                                  radius: tokens.radiusLg,
-                                  cacheWidth: 720,
-                                ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                    _buildTrackMetaRow(
-                      title: title,
-                      artist: artist,
-                      album: album,
-                      track: track,
-                      isForeground: isForeground,
-                      strings: strings,
-                      tokens: tokens,
-                    ),
-                    const Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 4,
-                      ),
-                      child: RepaintBoundary(child: IsolatedSeekBar()),
-                    ),
-                    _buildTransportRow(
-                      isPlaying: isPlaying,
-                      isLoading: isLoading,
-                      isShuffleEnabled: isShuffleEnabled,
-                      repeatMode: repeatMode,
-                      controller: controller,
-                      strings: strings,
-                      tokens: tokens,
-                    ),
-                    _buildVolumeRow(
-                      volume: volume,
-                      isMuted: isMuted,
-                      controller: controller,
-                      strings: strings,
-                      tokens: tokens,
-                    ),
-                    if (formatInfo.isNotEmpty && tokens.showFormatBadges)
-                      _buildFormatBadge(formatInfo, tokens),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 28),
-              Expanded(
-                flex: 6,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: tokens.surfaceColor.withValues(alpha: 0.72),
-                    borderRadius: BorderRadius.circular(tokens.cardRadius),
-                    border: Border.all(
-                      color: tokens.borderColor.withValues(alpha: 0.7),
-                    ),
-                  ),
-                  padding: const EdgeInsets.all(16),
-                  child: const SyncedLyricsView(),
                 ),
               ),
             ],

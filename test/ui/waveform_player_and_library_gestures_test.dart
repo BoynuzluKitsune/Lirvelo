@@ -190,7 +190,8 @@ void main() {
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
 
         // Default action = queue
         await tester.fling(
@@ -198,12 +199,14 @@ void main() {
           const Offset(0, -140),
           800,
         );
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
         expect(find.text('Beta'), findsOneWidget);
 
         // Dismiss queue sheet
         Navigator.of(tester.element(find.byType(NowPlayingScreen))).pop();
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
 
         // Switch setting to lyrics and swipe up on cover
         await container
@@ -216,7 +219,8 @@ void main() {
           const Offset(0, -160),
           900,
         );
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
         expect(find.byType(SyncedLyricsView), findsOneWidget);
       },
     );

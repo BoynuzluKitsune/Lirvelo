@@ -19,7 +19,6 @@ class ArtworkThumbnail extends StatelessWidget {
     this.cacheWidth,
     this.cacheRevision = 0,
     this.sleeveName,
-    this.heroTag,
   });
 
   final String? coverPath;
@@ -31,7 +30,6 @@ class ArtworkThumbnail extends StatelessWidget {
   final int? cacheWidth;
   final int cacheRevision;
   final String? sleeveName;
-  final Object? heroTag;
 
   static String sleeveFor(String? album, String title) {
     final name = album?.trim();
@@ -102,9 +100,6 @@ class ArtworkThumbnail extends StatelessWidget {
       ),
     );
 
-    if (heroTag != null) {
-      return Hero(tag: heroTag!, child: content);
-    }
     return content;
   }
 }
