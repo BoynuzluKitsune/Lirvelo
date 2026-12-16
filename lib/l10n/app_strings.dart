@@ -1443,6 +1443,12 @@ class AppStrings {
       isTurkish ? 'Sütunları özelleştir' : 'Customize columns';
   String get desktopDragToReorder =>
       isTurkish ? 'Sıralamak için sürükle' : 'Drag to reorder';
+  String get moveUp => isTurkish ? 'Yukarı Taşı' : 'Move Up';
+  String get moveDown => isTurkish ? 'Aşağı Taşı' : 'Move Down';
+  String get playlistSortRecent =>
+      isTurkish ? 'Son Güncellenen' : 'Recently Updated';
+  String get desktopExcludeFolderHint =>
+      isTurkish ? r'Örn: C:\Music\Sesli Notlar' : r'e.g. C:\Music\Voice Notes';
 }
 
 final appLanguageProvider = NotifierProvider<AppLanguageNotifier, AppLanguage>(

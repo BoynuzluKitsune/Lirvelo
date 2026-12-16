@@ -47,6 +47,8 @@ class PlaylistSummaryInfo {
 
 enum DesktopPlaylistTargetType { overview, favorites, userPlaylist }
 
+enum _PlaylistOverviewSort { recent, nameAsc, nameDesc, trackCount }
+
 class DesktopPlaylistNavState {
   const DesktopPlaylistNavState({
     this.type = DesktopPlaylistTargetType.overview,
@@ -121,6 +123,7 @@ class PlaylistsTab extends ConsumerStatefulWidget {
 
 class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
   static const String _kPlaylistsGridKey = 'playlists_view_grid';
+  static const String _kPlaylistsOverviewSortKey = 'playlists_overview_sort_v1';
 
   String? _dbPath;
   bool _importingPlaylist = false;
@@ -132,6 +135,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
   int _recentCount = 0;
   int _mostPlayedCount = 0;
   bool _isGridView = true;
+  _PlaylistOverviewSort _overviewSort = _PlaylistOverviewSort.recent;
 
   List<rust_pl.PlaylistEntry> _customOrderedEntries = [];
   PlaylistSortMode _activeSortMode = PlaylistSortMode.custom;
@@ -355,8 +359,17 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     try {
       final prefs = await _ensurePrefs();
       final gridPref = prefs.getBool(_kPlaylistsGridKey) ?? true;
-      if (mounted && gridPref != _isGridView) {
-        setState(() => _isGridView = gridPref);
+      final sortRaw = prefs.getString(_kPlaylistsOverviewSortKey);
+      final overviewSort = _PlaylistOverviewSort.values.firstWhere(
+        (m) => m.name == sortRaw,
+        orElse: () => _PlaylistOverviewSort.recent,
+      );
+      if (mounted &&
+          (gridPref != _isGridView || overviewSort != _overviewSort)) {
+        setState(() {
+          _isGridView = gridPref;
+          _overviewSort = overviewSort;
+        });
       }
       if (widget.initialPlaylists != null ||
           widget.initialDetailTitle != null) {
@@ -370,6 +383,59 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
         setState(() => _isLoading = false);
       }
     }
+  }
+
+  Future<void> _setOverviewSort(_PlaylistOverviewSort mode) async {
+    if (_overviewSort == mode) return;
+    unawaited(HapticFeedback.selectionClick());
+    setState(() => _overviewSort = mode);
+    try {
+      final prefs = await _ensurePrefs();
+      if (mode == _PlaylistOverviewSort.recent) {
+        await prefs.remove(_kPlaylistsOverviewSortKey);
+      } else {
+        await prefs.setString(_kPlaylistsOverviewSortKey, mode.name);
+      }
+    } catch (e) {
+      appLog('PlaylistsTab', 'persisting overview sort failed', e);
+    }
+  }
+
+  String _overviewSortLabel(_PlaylistOverviewSort mode, AppStrings strings) =>
+      switch (mode) {
+        _PlaylistOverviewSort.recent => strings.playlistSortRecent,
+        _PlaylistOverviewSort.nameAsc => strings.sortNameAsc,
+        _PlaylistOverviewSort.nameDesc => strings.sortNameDesc,
+        _PlaylistOverviewSort.trackCount => strings.sortTrackCount,
+      };
+
+  String _foldPlaylistName(String s) =>
+      s.trim().replaceAll('İ', 'i').replaceAll('I', 'ı').toLowerCase();
+
+  List<rust_pl.Playlist> _sortedOverviewPlaylists() {
+    if (_userPlaylists.length <= 1 ||
+        _overviewSort == _PlaylistOverviewSort.recent) {
+      return _userPlaylists;
+    }
+    final list = List<rust_pl.Playlist>.from(_userPlaylists);
+    list.sort((a, b) {
+      return switch (_overviewSort) {
+        _PlaylistOverviewSort.recent => 0,
+        _PlaylistOverviewSort.nameAsc => _foldPlaylistName(
+          a.name,
+        ).compareTo(_foldPlaylistName(b.name)),
+        _PlaylistOverviewSort.nameDesc => _foldPlaylistName(
+          b.name,
+        ).compareTo(_foldPlaylistName(a.name)),
+        _PlaylistOverviewSort.trackCount => () {
+          final cmp = b.trackCount.compareTo(a.trackCount);
+          return cmp != 0
+              ? cmp
+              : _foldPlaylistName(a.name).compareTo(_foldPlaylistName(b.name));
+        }(),
+      };
+    });
+    return list;
   }
 
   Future<void> _toggleViewMode() async {
@@ -1149,6 +1215,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     LirveloThemeTokens tokens,
     PlaylistCoversState playlistCovers,
   ) {
+    final displayedPlaylists = _sortedOverviewPlaylists();
     return CustomScrollView(
       controller: _overviewScrollController,
       primary: false,
@@ -1242,6 +1309,44 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                             strings.smartFavorites,
                             (db) => rust_lib.listFavoriteTracks(dbPath: db),
                           ),
+                          trailingActions: _favoritesCount > 0
+                              ? [
+                                  IconButton(
+                                    key: const Key(
+                                      'playlists_favorites_shuffle_btn',
+                                    ),
+                                    visualDensity: VisualDensity.compact,
+                                    tooltip: strings.shuffleAll,
+                                    icon: Icon(
+                                      Icons.shuffle_rounded,
+                                      size: 18,
+                                      color: tokens.subtextColor,
+                                    ),
+                                    onPressed: () =>
+                                        _playFavoritesDirect(shuffled: true),
+                                  ),
+                                  IconButton(
+                                    key: const Key(
+                                      'playlists_favorites_play_btn',
+                                    ),
+                                    visualDensity: VisualDensity.compact,
+                                    tooltip: strings.playAll,
+                                    style: IconButton.styleFrom(
+                                      backgroundColor: tokens
+                                          .secondaryAccentColor
+                                          .withValues(alpha: 0.16),
+                                      foregroundColor:
+                                          tokens.secondaryAccentColor,
+                                    ),
+                                    icon: const Icon(
+                                      Icons.play_arrow_rounded,
+                                      size: 19,
+                                    ),
+                                    onPressed: () =>
+                                        _playFavoritesDirect(shuffled: false),
+                                  ),
+                                ]
+                              : null,
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -1423,27 +1528,96 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                 const SizedBox(height: 20),
 
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      strings.yourPlaylists,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.2,
-                        color: tokens.subtextColor,
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              strings.yourPlaylists,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.2,
+                                color: tokens.subtextColor,
+                              ),
+                            ),
+                          ),
+                          if (displayedPlaylists.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            Text(
+                              '${displayedPlaylists.length}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                fontFeatures: kTabularFigures,
+                                color: tokens.subtextColor,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
-                    if (_userPlaylists.isNotEmpty)
-                      Text(
-                        '${_userPlaylists.length}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          fontFeatures: kTabularFigures,
-                          color: tokens.subtextColor,
+                    if (displayedPlaylists.length > 1) ...[
+                      const SizedBox(width: 8),
+                      PopupMenuButton<_PlaylistOverviewSort>(
+                        key: const Key('playlists_overview_sort_btn'),
+                        tooltip: strings.sortLabel,
+                        onSelected: (mode) => unawaited(_setOverviewSort(mode)),
+                        itemBuilder: (_) => [
+                          for (final opt in _PlaylistOverviewSort.values)
+                            CheckedPopupMenuItem<_PlaylistOverviewSort>(
+                              key: Key('playlists_overview_sort_${opt.name}'),
+                              value: opt,
+                              checked: _overviewSort == opt,
+                              child: Text(_overviewSortLabel(opt, strings)),
+                            ),
+                        ],
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.surfaceColor,
+                            borderRadius: BorderRadius.circular(
+                              tokens.controlRadius,
+                            ),
+                            border: Border.all(
+                              color: tokens.borderColor.withValues(alpha: 0.7),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.sort_rounded,
+                                size: 15,
+                                color: tokens.accentColor,
+                              ),
+                              const SizedBox(width: 5),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 130,
+                                ),
+                                child: Text(
+                                  _overviewSortLabel(_overviewSort, strings),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: tokens.textColor,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 12),
@@ -1558,13 +1732,13 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                   ),
                   delegate: SliverChildBuilderDelegate(
                     (context, index) => _buildPlaylistGridTile(
-                      pl: _userPlaylists[index],
+                      pl: displayedPlaylists[index],
                       tileWidth: tileWidth,
                       strings: strings,
                       tokens: tokens,
                       playlistCovers: playlistCovers,
                     ),
-                    childCount: _userPlaylists.length,
+                    childCount: displayedPlaylists.length,
                     addAutomaticKeepAlives: false,
                   ),
                 );
@@ -1576,7 +1750,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             sliver: SliverList.separated(
               key: const Key('playlists_list_view'),
-              itemCount: _userPlaylists.length,
+              itemCount: displayedPlaylists.length,
               addAutomaticKeepAlives: false,
               separatorBuilder: (_, _) => Divider(
                 height: 1,
@@ -1584,7 +1758,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                 color: tokens.borderColor.withValues(alpha: 0.35),
               ),
               itemBuilder: (context, index) => _buildPlaylistListTile(
-                pl: _userPlaylists[index],
+                pl: displayedPlaylists[index],
                 strings: strings,
                 tokens: tokens,
                 playlistCovers: playlistCovers,
@@ -1603,6 +1777,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
     required Color color,
     required LirveloThemeTokens tokens,
     required VoidCallback onTap,
+    List<Widget>? trailingActions,
   }) {
     return Material(
       key: key,
@@ -1668,11 +1843,14 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                     ],
                   ),
                 ),
-                Icon(
-                  Icons.chevron_right_rounded,
-                  size: 18,
-                  color: tokens.subtextColor.withValues(alpha: 0.7),
-                ),
+                if (trailingActions != null && trailingActions.isNotEmpty)
+                  Row(mainAxisSize: MainAxisSize.min, children: trailingActions)
+                else
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 18,
+                    color: tokens.subtextColor.withValues(alpha: 0.7),
+                  ),
               ],
             ),
           ),
@@ -2097,6 +2275,10 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
           final track = displayedTracks[index];
           return _buildTrackRow(
             entryId: displayedEntries[index].entryId,
+            prevEntryId: index > 0 ? displayedEntries[index - 1].entryId : null,
+            nextEntryId: index + 1 < displayedEntries.length
+                ? displayedEntries[index + 1].entryId
+                : null,
             track: track,
             index: index,
             displayedTracks: displayedTracks,
@@ -2262,7 +2444,10 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                         ),
                       ),
                       const SizedBox(height: 14),
-                      Row(
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           FilledButton.icon(
                             key: const Key('playlist_detail_play_btn'),
@@ -2290,7 +2475,6 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                             ),
                             label: Text(strings.playShort),
                           ),
-                          const SizedBox(width: 10),
                           OutlinedButton.icon(
                             key: const Key('playlist_detail_shuffle_btn'),
                             style: OutlinedButton.styleFrom(
@@ -2314,6 +2498,65 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                             icon: const Icon(Icons.shuffle_rounded, size: 18),
                             label: Text(strings.shuffleAll),
                           ),
+                          if (displayedTracks.length > 1)
+                            PopupMenuButton<PlaylistSortMode>(
+                              key: const Key('playlist_sort_btn'),
+                              tooltip: strings.sortLabel,
+                              onSelected: (mode) =>
+                                  unawaited(_setPlaylistSortMode(mode)),
+                              itemBuilder: (_) => [
+                                for (final mode
+                                    in PlaylistSortMode.values.where(
+                                      (m) =>
+                                          plId != null ||
+                                          m != PlaylistSortMode.custom,
+                                    ))
+                                  CheckedPopupMenuItem<PlaylistSortMode>(
+                                    key: Key(
+                                      'playlist_sort_option_${mode.name}',
+                                    ),
+                                    value: mode,
+                                    checked: mode == _activeSortMode,
+                                    child: Text(mode.label(strings)),
+                                  ),
+                              ],
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: tokens.surfaceColor,
+                                  borderRadius: BorderRadius.circular(
+                                    tokens.controlRadius,
+                                  ),
+                                  border: Border.all(
+                                    color: tokens.borderColor.withValues(
+                                      alpha: 0.7,
+                                    ),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.sort_rounded,
+                                      size: 16,
+                                      color: tokens.accentColor,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      _activeSortMode.label(strings),
+                                      style: tokens.bodyStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: tokens.textColor,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
                         ],
                       ),
                     ],
@@ -2321,6 +2564,16 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                 ),
               ],
             ),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                _error!,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+              ),
+            ],
           ],
         ),
       );
@@ -2583,6 +2836,8 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
 
   Widget _buildTrackRow({
     required int entryId,
+    int? prevEntryId,
+    int? nextEntryId,
     required rust_lib.Track track,
     required int index,
     required List<rust_lib.Track> displayedTracks,
@@ -2755,6 +3010,15 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                           );
                         } else if (action == 'add_favorites') {
                           unawaited(_addSingleToFavorites(track, strings));
+                        } else if (action == 'move_up' && prevEntryId != null) {
+                          unawaited(
+                            _reorderEntryInActivePlaylist(entryId, prevEntryId),
+                          );
+                        } else if (action == 'move_down' &&
+                            nextEntryId != null) {
+                          unawaited(
+                            _reorderEntryInActivePlaylist(entryId, nextEntryId),
+                          );
                         } else if (action == 'remove') {
                           unawaited(
                             _removeEntriesFromActivePlaylist([
@@ -2770,7 +3034,13 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                             children: [
                               const Icon(Icons.playlist_play_rounded, size: 18),
                               const SizedBox(width: 8),
-                              Text(strings.playNext),
+                              Flexible(
+                                child: Text(
+                                  strings.playNext,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
                             ],
                           ),
                         ),
@@ -2780,7 +3050,13 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                             children: [
                               const Icon(Icons.queue_rounded, size: 18),
                               const SizedBox(width: 8),
-                              Text(strings.addToQueue),
+                              Flexible(
+                                child: Text(
+                                  strings.addToQueue,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
                             ],
                           ),
                         ),
@@ -2790,7 +3066,13 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                             children: [
                               const Icon(Icons.playlist_add_rounded, size: 18),
                               const SizedBox(width: 8),
-                              Text(strings.addToPlaylist),
+                              Flexible(
+                                child: Text(
+                                  strings.addToPlaylist,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
                             ],
                           ),
                         ),
@@ -2804,10 +3086,58 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                                 color: tokens.secondaryAccentColor,
                               ),
                               const SizedBox(width: 8),
-                              Text(strings.addToFavorites),
+                              Flexible(
+                                child: Text(
+                                  strings.addToFavorites,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
                             ],
                           ),
                         ),
+                        if (showDragHandle && prevEntryId != null)
+                          PopupMenuItem(
+                            key: Key('playlist_move_up_$entryId'),
+                            value: 'move_up',
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.arrow_upward_rounded,
+                                  size: 18,
+                                ),
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    strings.moveUp,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        if (showDragHandle && nextEntryId != null)
+                          PopupMenuItem(
+                            key: Key('playlist_move_down_$entryId'),
+                            value: 'move_down',
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.arrow_downward_rounded,
+                                  size: 18,
+                                ),
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    strings.moveDown,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         if (_activeUserPlaylistId != null)
                           PopupMenuItem(
                             value: 'remove',
@@ -2819,7 +3149,13 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                                   color: Colors.redAccent,
                                 ),
                                 const SizedBox(width: 8),
-                                Text(strings.removeFromPlaylist),
+                                Flexible(
+                                  child: Text(
+                                    strings.removeFromPlaylist,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
                               ],
                             ),
                           ),
@@ -2827,14 +3163,21 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                     ),
                   ),
                   if (showDragHandle && !isMultiSelecting)
-                    ReorderableDragStartListener(
-                      index: index,
-                      child: Padding(
-                        padding: const EdgeInsets.only(left: 2, right: 2),
-                        child: Icon(
-                          Icons.drag_handle_rounded,
-                          size: 20,
-                          color: tokens.subtextColor,
+                    Tooltip(
+                      message: strings.desktopDragToReorder,
+                      child: MouseRegion(
+                        cursor: SystemMouseCursors.grab,
+                        child: ReorderableDragStartListener(
+                          key: Key('playlist_drag_handle_$entryId'),
+                          index: index,
+                          child: Padding(
+                            padding: const EdgeInsets.only(left: 2, right: 2),
+                            child: Icon(
+                              Icons.drag_handle_rounded,
+                              size: 20,
+                              color: tokens.subtextColor,
+                            ),
+                          ),
                         ),
                       ),
                     ),

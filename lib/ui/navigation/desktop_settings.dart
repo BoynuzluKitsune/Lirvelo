@@ -8,13 +8,18 @@ import 'package:lirvelo/l10n/app_strings.dart';
 import 'package:lirvelo/library/desktop_library.dart';
 import 'package:lirvelo/library/library_controller.dart';
 import 'package:lirvelo/library/library_filter_controller.dart';
+import 'package:lirvelo/playback/lyrics_controller.dart';
+import 'package:lirvelo/playback/playback_controller.dart';
 import 'package:lirvelo/playback/replay_gain_controller.dart';
+import 'package:lirvelo/playback/sleep_timer_controller.dart';
 import 'package:lirvelo/settings/app_settings_controller.dart';
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:lirvelo/theme/theme_controller.dart';
 import 'package:lirvelo/ui/components/equalizer_dialog.dart';
 import 'package:lirvelo/ui/components/lirvelo_logo_mark.dart';
 import 'package:lirvelo/ui/components/lirvelo_toast.dart';
+import 'package:lirvelo/ui/components/motion_routes.dart';
+import 'package:lirvelo/ui/components/online_consent_dialog.dart';
 import 'package:lirvelo/ui/settings/backup_settings_screen.dart';
 import 'package:lirvelo/ui/settings/library_health_screen.dart';
 import 'package:lirvelo/ui/settings/lyrics_settings_screen.dart';
@@ -95,6 +100,8 @@ class _DesktopSettingsState extends ConsumerState<DesktopSettings> {
         strings.dynamicCoverThemeTitle,
         strings.nowPlayingBgTitle,
         strings.densityTitle,
+        strings.textScaleTitle,
+        strings.startupTabTitle,
         strings.formatBadgesTitle,
         strings.cornerStyleTitle,
         strings.desktopProgressStyleTitle,
@@ -106,14 +113,19 @@ class _DesktopSettingsState extends ConsumerState<DesktopSettings> {
         strings.replayGainTitle,
         strings.preAmpTitle,
         strings.preventClippingTitle,
+        strings.defaultPlaybackSpeedTitle,
+        strings.sleepTimerTitle,
         strings.desktopSkipIntervalTitle,
         strings.autoContinueTitle,
         strings.disableBuiltInDspTitle,
       ],
       [
         strings.desktopAddFolder,
+        strings.scanLibraryTitle,
+        strings.autoScanStartupTitle,
         strings.minDurationTitle,
         strings.hideDuplicatesTitle,
+        strings.excludedFoldersTitle,
         strings.libraryHealthTitle,
       ],
       [
@@ -447,6 +459,34 @@ class _AppearanceSection extends ConsumerWidget {
               ),
             ),
             _SettingDivider(tokens),
+            _SettingRow(
+              tokens: tokens,
+              title: strings.textScaleTitle,
+              trailing: DesktopPillTabs<AppTextScale>(
+                key: const Key('desktop_text_scale_tabs'),
+                compact: true,
+                selected: settings.textScale,
+                items: [
+                  (AppTextScale.small, strings.sizeSmall),
+                  (AppTextScale.normal, strings.sizeMedium),
+                  (AppTextScale.large, strings.sizeLarge),
+                ],
+                onSelected: settingsCtrl.setTextScale,
+              ),
+            ),
+            _SettingDivider(tokens),
+            _SettingRow(
+              tokens: tokens,
+              title: strings.startupTabTitle,
+              trailing: DesktopPillTabs<int>(
+                key: const Key('desktop_startup_tab_tabs'),
+                compact: true,
+                selected: tokens.startupTab.clamp(0, 1),
+                items: [(0, strings.tabLibrary), (1, strings.tabPlaylists)],
+                onSelected: ctrl.setStartupTab,
+              ),
+            ),
+            _SettingDivider(tokens),
             _ToggleRow(
               tokens: tokens,
               title: strings.formatBadgesTitle,
@@ -535,6 +575,26 @@ class _AudioSection extends ConsumerWidget {
     final settingsCtrl = ref.read(appSettingsProvider.notifier);
     final rg = ref.watch(replayGainControllerProvider);
     final rgCtrl = ref.read(replayGainControllerProvider.notifier);
+    final currentTrack = ref.watch(
+      playbackControllerProvider.select((s) => s.value?.currentTrack),
+    );
+    final rgReadout = rg.mode != ReplayGainMode.off && currentTrack != null
+        ? rgCtrl.describeActiveGain(currentTrack)
+        : null;
+    final timerState = ref.watch(sleepTimerControllerProvider);
+    final timerCtrl = ref.read(sleepTimerControllerProvider.notifier);
+    final timerRemaining = timerState.remainingSeconds ?? 0;
+    final timerSubtitle = !timerState.isActive
+        ? strings.modeOff
+        : timerState.isEndOfTrack
+        ? strings.sleepEndOfTrack
+        : strings.sleepTimerRemaining(
+            timerRemaining ~/ 60,
+            timerRemaining % 60,
+          );
+
+    String fmtDb(double db) =>
+        '${db >= 0 ? '+' : ''}${db.toStringAsFixed(1)} dB';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -608,12 +668,160 @@ class _AudioSection extends ConsumerWidget {
               value: rg.preventClipping,
               onChanged: rgCtrl.setPreventClipping,
             ),
+            if (rgReadout != null) ...[
+              _SettingDivider(tokens),
+              Padding(
+                key: const Key('desktop_replaygain_live_readout'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.tune_rounded,
+                      size: 16,
+                      color: tokens.accentColor,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        strings.replayGainActiveTrackLabel,
+                        style: tokens.bodyStyle(
+                          color: tokens.subtextColor,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '${strings.replayGainTagLabel}: ${rgReadout.tagDb != null ? fmtDb(rgReadout.tagDb!) : strings.replayGainNoTag} · ${strings.replayGainEffectiveLabel}: ${fmtDb(rgReadout.effectiveDb)}',
+                      style: tokens.bodyStyle(
+                        color: tokens.textColor,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        fontFeatures: kTabularFigures,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ),
         const SizedBox(height: 14),
         _DesktopCard(
           tokens: tokens,
           children: [
+            _SettingRow(
+              tokens: tokens,
+              title: strings.defaultPlaybackSpeedTitle,
+              trailing: SizedBox(
+                width: 220,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Slider(
+                        key: const Key('desktop_playback_speed_slider'),
+                        value: settings.playbackSpeed.clamp(0.75, 2.0),
+                        min: 0.75,
+                        max: 2.0,
+                        divisions: 25,
+                        onChanged: settingsCtrl.setPlaybackSpeed,
+                      ),
+                    ),
+                    SizedBox(
+                      width: 48,
+                      child: Text(
+                        '${settings.playbackSpeed.toStringAsFixed(2)}x',
+                        textAlign: TextAlign.right,
+                        style: tokens.bodyStyle(
+                          color: tokens.subtextColor,
+                          fontSize: 11.5,
+                          fontFeatures: kTabularFigures,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            _SettingDivider(tokens),
+            _SettingRow(
+              tokens: tokens,
+              title: strings.sleepTimerTitle,
+              subtitle: timerSubtitle,
+              trailing: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final mins in const [15, 30, 60])
+                    OutlinedButton(
+                      key: Key('desktop_settings_sleep_${mins}m'),
+                      onPressed: () => timerCtrl.startTimer(mins),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor:
+                            timerState.isActive &&
+                                !timerState.isEndOfTrack &&
+                                (timerRemaining / 60).ceil() == mins
+                            ? tokens.accentColor
+                            : tokens.textColor,
+                        side: BorderSide(
+                          color:
+                              timerState.isActive &&
+                                  !timerState.isEndOfTrack &&
+                                  (timerRemaining / 60).ceil() == mins
+                              ? tokens.accentColor
+                              : tokens.borderColor,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: Text(strings.minsChipShort(mins)),
+                    ),
+                  OutlinedButton(
+                    key: const Key('desktop_settings_sleep_custom'),
+                    onPressed: () => showDesktopCustomSleepTimerDialog(
+                      context,
+                      ref,
+                      strings,
+                      tokens,
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: tokens.textColor,
+                      side: BorderSide(color: tokens.borderColor),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: Text(strings.sleepCustom),
+                  ),
+                  if (timerState.isActive)
+                    TextButton(
+                      key: const Key('desktop_settings_sleep_cancel'),
+                      onPressed: timerCtrl.cancelTimer,
+                      style: TextButton.styleFrom(
+                        foregroundColor: Theme.of(context).colorScheme.error,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: Text(strings.cancelTimer),
+                    ),
+                ],
+              ),
+            ),
+            _SettingDivider(tokens),
             _SettingRow(
               tokens: tokens,
               title: strings.desktopSkipIntervalTitle,
@@ -658,6 +866,12 @@ class _LibrarySection extends ConsumerWidget {
     final roots = rootsAsync.value ?? const <String>[];
     final filter = ref.watch(libraryFilterProvider);
     final filterCtrl = ref.read(libraryFilterProvider.notifier);
+    final settings = ref.watch(appSettingsProvider);
+    final settingsCtrl = ref.read(appSettingsProvider.notifier);
+    final lib = ref.watch(libraryProvider).value;
+    final allTracks = lib?.tracks ?? const [];
+    final isScanning = lib?.scanning == true;
+    final hiddenDuplicates = filter.countHiddenDuplicates(allTracks);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -787,6 +1001,28 @@ class _LibrarySection extends ConsumerWidget {
         _DesktopCard(
           tokens: tokens,
           children: [
+            _ActionRow(
+              key: const Key('desktop_rescan_library_btn_row'),
+              tokens: tokens,
+              icon: Icons.sync_rounded,
+              title: strings.scanLibraryTitle,
+              subtitle: isScanning
+                  ? '${lib?.processed ?? 0}/${lib?.total ?? 0}'
+                  : strings.trackCountLabel(allTracks.length),
+              buttonLabel: strings.quickScanButton,
+              onPressed: isScanning
+                  ? null
+                  : () => unawaited(ref.read(libraryProvider.notifier).scan()),
+            ),
+            _SettingDivider(tokens),
+            _ToggleRow(
+              key: const Key('desktop_auto_scan_switch'),
+              tokens: tokens,
+              title: strings.autoScanStartupTitle,
+              value: settings.autoScanOnStartup,
+              onChanged: settingsCtrl.setAutoScanOnStartup,
+            ),
+            _SettingDivider(tokens),
             _SettingRow(
               tokens: tokens,
               title: strings.minDurationTitle,
@@ -806,9 +1042,94 @@ class _LibrarySection extends ConsumerWidget {
             _ToggleRow(
               tokens: tokens,
               title: strings.hideDuplicatesTitle,
-              subtitle: strings.hideDuplicatesSubtitle,
+              subtitle: filter.hideDuplicates && hiddenDuplicates > 0
+                  ? '${strings.hideDuplicatesSubtitle} · ${strings.hiddenDuplicatesCount(hiddenDuplicates)}'
+                  : strings.hideDuplicatesSubtitle,
               value: filter.hideDuplicates,
               onChanged: filterCtrl.setHideDuplicates,
+            ),
+            _SettingDivider(tokens),
+            Column(
+              key: const Key('desktop_excluded_folders_section'),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _SettingRow(
+                  tokens: tokens,
+                  title: strings.excludedFoldersTitle,
+                  subtitle: filter.excludedFolders.isEmpty
+                      ? strings.excludedFoldersSubtitleHint
+                      : strings.foldersHiddenLabel(
+                          filter.excludedFolders.length,
+                        ),
+                  trailing: OutlinedButton.icon(
+                    key: const Key('desktop_add_excluded_folder_btn'),
+                    onPressed: () async {
+                      final controller = TextEditingController();
+                      final folder = await showMotionDialog<String>(
+                        context: context,
+                        builder: (dialogContext) => AlertDialog(
+                          backgroundColor: tokens.surfaceColor,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(
+                              tokens.cardRadius,
+                            ),
+                            side: BorderSide(color: tokens.borderColor),
+                          ),
+                          title: Text(strings.excludeFolderDialogTitle),
+                          content: TextField(
+                            controller: controller,
+                            autofocus: true,
+                            decoration: InputDecoration(
+                              hintText: strings.desktopExcludeFolderHint,
+                            ),
+                            onSubmitted: (v) => Navigator.pop(dialogContext, v),
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(dialogContext),
+                              child: Text(strings.cancel),
+                            ),
+                            FilledButton(
+                              onPressed: () =>
+                                  Navigator.pop(dialogContext, controller.text),
+                              child: Text(strings.addAction),
+                            ),
+                          ],
+                        ),
+                      );
+                      controller.dispose();
+                      final trimmed = folder?.trim() ?? '';
+                      if (trimmed.isNotEmpty) {
+                        await filterCtrl.addExcludedFolder(trimmed);
+                      }
+                    },
+                    icon: const Icon(Icons.add_rounded, size: 16),
+                    label: Text(strings.desktopAddFolder),
+                  ),
+                ),
+                if (filter.excludedFolders.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final folder in filter.excludedFolders)
+                          InputChip(
+                            label: Text(
+                              folder,
+                              style: tokens.bodyStyle(
+                                color: tokens.textColor,
+                                fontSize: 12,
+                              ),
+                            ),
+                            onDeleted: () =>
+                                filterCtrl.removeExcludedFolder(folder),
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
             ),
             _SettingDivider(tokens),
             _ActionRow(
@@ -863,7 +1184,16 @@ class _LyricsSection extends ConsumerWidget {
               title: strings.autoFetchLyricsTitle,
               subtitle: strings.autoFetchLyricsSubtitle,
               value: settings.autoFetchLyrics,
-              onChanged: settingsCtrl.setAutoFetchLyrics,
+              onChanged: (v) async {
+                if (!v) {
+                  await settingsCtrl.setAutoFetchLyrics(false);
+                  return;
+                }
+                if (await requestOnlineConsent(context, strings) &&
+                    context.mounted) {
+                  await settingsCtrl.setAutoFetchLyrics(true);
+                }
+              },
             ),
             _SettingDivider(tokens),
             _ToggleRow(
@@ -906,7 +1236,14 @@ class _LyricsSection extends ConsumerWidget {
               tokens: tokens,
               title: strings.desktopJapaneseRomajiTitle,
               value: settings.japaneseTransliteration,
-              onChanged: settingsCtrl.setJapaneseTransliteration,
+              onChanged: (v) async {
+                await settingsCtrl.setJapaneseTransliteration(v);
+                ref
+                    .read(lyricsControllerProvider.notifier)
+                    .setMode(
+                      v ? TransliterationMode.under : TransliterationMode.off,
+                    );
+              },
             ),
             _SettingDivider(tokens),
             _ActionRow(
@@ -1277,6 +1614,7 @@ class _ToggleRow extends StatelessWidget {
 
 class _ActionRow extends StatelessWidget {
   const _ActionRow({
+    super.key,
     required this.tokens,
     required this.icon,
     required this.title,
@@ -1290,7 +1628,7 @@ class _ActionRow extends StatelessWidget {
   final String title;
   final String? subtitle;
   final String buttonLabel;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {

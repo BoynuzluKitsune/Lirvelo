@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import 'package:lirvelo/core/app_paths.dart';
 import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/library/library_controller.dart' show libraryProvider;
 import 'package:lirvelo/library/library_refresh.dart';
 import 'package:lirvelo/playback/playback_backend.dart';
 import 'package:lirvelo/playback/playback_controller.dart';
@@ -21,6 +22,9 @@ import 'package:lirvelo/src/rust/api/library.dart' as rust_lib;
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:lirvelo/ui/components/add_to_playlist_sheet.dart';
 import 'package:lirvelo/ui/components/equalizer_dialog.dart';
+import 'package:lirvelo/ui/components/motion_routes.dart';
+import 'package:lirvelo/ui/components/track_info_dialog.dart';
+import 'package:lirvelo/ui/library/metadata_editor_dialog.dart';
 import 'package:lirvelo/ui/now_playing/lyrics_search_sheet.dart';
 import 'package:lirvelo/ui/now_playing/synced_lyrics_view.dart';
 
@@ -109,48 +113,14 @@ class _DesktopPlayerBarState extends ConsumerState<DesktopPlayerBar> {
     }
   }
 
-  Future<void> _showSleepMenu(BuildContext context, AppStrings strings) async {
-    final timer = ref.read(sleepTimerControllerProvider.notifier);
-    final isActive = ref.read(sleepTimerControllerProvider).isActive;
-    final box = context.findRenderObject() as RenderBox?;
-    final overlay =
-        Overlay.of(context).context.findRenderObject() as RenderBox?;
-    if (box == null || overlay == null) return;
-    final pos = box.localToGlobal(Offset.zero, ancestor: overlay);
-    final selected = await showMenu<int>(
-      context: context,
-      position: RelativeRect.fromLTRB(
-        pos.dx,
-        pos.dy - 210,
-        overlay.size.width - pos.dx - box.size.width,
-        overlay.size.height - pos.dy,
-      ),
-      items: [
-        for (final mins in const [15, 30, 45, 60])
-          PopupMenuItem<int>(
-            value: mins,
-            child: Text(strings.sleepMinutes(mins)),
-          ),
-        PopupMenuItem<int>(value: 0, child: Text(strings.sleepEndOfTrack)),
-        if (isActive)
-          PopupMenuItem<int>(
-            value: -1,
-            child: Text(
-              strings.cancelTimer,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
-      ],
-    );
-    if (selected == null) return;
-    if (selected == -1) {
-      timer.cancelTimer();
-    } else if (selected == 0) {
-      timer.setEndOfTrack();
-    } else {
-      timer.startTimer(selected);
-    }
-  }
+  Future<void> _showSleepMenu(BuildContext context, AppStrings strings) =>
+      _showDesktopSleepMenu(
+        context,
+        ref,
+        strings,
+        LirveloThemeTokens.of(context),
+        aboveAnchor: true,
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -432,13 +402,40 @@ class _DesktopPlayerBarState extends ConsumerState<DesktopPlayerBar> {
                 mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   Builder(
-                    builder: (btnCtx) => _TransportIcon(
-                      tooltip: strings.sleepTimerTitle,
-                      icon: Icons.bedtime_outlined,
-                      active: sleepState.isActive,
-                      onPressed: () => _showSleepMenu(btnCtx, strings),
-                      tokens: tokens,
-                    ),
+                    builder: (btnCtx) {
+                      final sleepTooltip = sleepState.isActive
+                          ? (sleepState.isEndOfTrack
+                                ? '${strings.sleepTimerTitle} (${strings.sleepEndOfTrack})'
+                                : '${strings.sleepTimerTitle} (${strings.sleepTimerRemaining((sleepState.remainingSeconds ?? 0) ~/ 60, (sleepState.remainingSeconds ?? 0) % 60)})')
+                          : strings.sleepTimerTitle;
+                      return Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          _TransportIcon(
+                            tooltip: sleepTooltip,
+                            icon: Icons.bedtime_outlined,
+                            active: sleepState.isActive,
+                            onPressed: () => _showSleepMenu(btnCtx, strings),
+                            tokens: tokens,
+                          ),
+                          if (sleepState.isActive)
+                            Positioned(
+                              top: 4,
+                              right: 4,
+                              child: IgnorePointer(
+                                child: Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    color: tokens.accentColor,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
                   ),
                   _TransportIcon(
                     tooltip: strings.equalizerTitle,
@@ -1578,9 +1575,23 @@ class DesktopNowPlayingOverlay extends ConsumerWidget {
     final effect = ref.watch(
       appSettingsProvider.select((s) => s.nowPlayingBgEffect),
     );
+    final speed = ref.watch(
+      appSettingsProvider.select((s) => s.playbackSpeed),
+    );
+    final sleepState = ref.watch(sleepTimerControllerProvider);
     final showGlow =
         tokens.useDynamicCoverGlow && effect != NowPlayingBgEffect.off;
     final track = state.currentTrack;
+    final isFavorite =
+        track != null &&
+        (ref.watch(desktopFavoriteProvider(track.id)).value ?? false);
+    final speedLabel = speed == speed.roundToDouble()
+        ? '${speed.toStringAsFixed(1)}x'
+        : '${speed.toStringAsFixed(2)}x';
+    final sleepRemain = sleepState.remainingSeconds ?? 0;
+    final sleepBadgeText = sleepState.isEndOfTrack
+        ? '♪'
+        : '${sleepRemain ~/ 60}:${(sleepRemain % 60).toString().padLeft(2, '0')}';
 
     return Material(
       color: tokens.backgroundColor,
@@ -1619,8 +1630,198 @@ class DesktopNowPlayingOverlay extends ConsumerWidget {
                 children: [
                   Row(
                     children: [
-                      const DesktopBrand(compact: false),
+                      const Flexible(child: DesktopBrand(compact: false)),
                       const Spacer(),
+                      if (track != null) ...[
+                        PlaybackMotion(
+                          favorite: isFavorite,
+                          child: IconButton(
+                            key: const Key('desktop_np_favorite_btn'),
+                            tooltip: isFavorite
+                                ? strings.desktopFavoriteRemove
+                                : strings.desktopFavoriteAdd,
+                            onPressed: () async {
+                              final refresh = ref.read(
+                                libraryRefreshProvider.notifier,
+                              );
+                              try {
+                                final dbPath = await AppPaths.databasePath();
+                                await rust_lib.toggleFavorite(
+                                  dbPath: dbPath,
+                                  trackId: track.id,
+                                );
+                                refresh.playlistsChanged();
+                              } catch (_) {}
+                            },
+                            icon: Icon(
+                              isFavorite
+                                  ? Icons.favorite_rounded
+                                  : Icons.favorite_border_rounded,
+                              color: isFavorite
+                                  ? tokens.secondaryAccentColor
+                                  : tokens.subtextColor,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          key: const Key('desktop_np_add_playlist_btn'),
+                          tooltip: strings.addToPlaylist,
+                          onPressed: () =>
+                              showAddToPlaylistSheet(context, tracks: [track]),
+                          icon: Icon(
+                            Icons.playlist_add_rounded,
+                            color: tokens.subtextColor,
+                          ),
+                        ),
+                        IconButton(
+                          key: const Key('desktop_np_edit_metadata_btn'),
+                          tooltip: strings.editMetadataTitle,
+                          onPressed: () => showMotionDialog<void>(
+                            context: context,
+                            builder: (_) => MetadataEditorDialog(
+                              track: track,
+                              onTrackUpdated: (_) =>
+                                  ref.read(libraryProvider.notifier).scan(),
+                            ),
+                          ),
+                          icon: Icon(
+                            Icons.edit_note_rounded,
+                            color: tokens.subtextColor,
+                          ),
+                        ),
+                        IconButton(
+                          key: const Key('desktop_np_track_info_btn'),
+                          tooltip: strings.menuTrackInfo,
+                          onPressed: () => showTrackInfoDialog(
+                            context,
+                            track: track,
+                            strings: strings,
+                            tokens: tokens,
+                          ),
+                          icon: Icon(
+                            Icons.info_outline_rounded,
+                            color: tokens.subtextColor,
+                          ),
+                        ),
+                      ],
+                      PopupMenuButton<double>(
+                        key: const Key('desktop_np_speed_btn'),
+                        tooltip: strings.defaultPlaybackSpeedTitle,
+                        onSelected: (v) => unawaited(
+                          ref
+                              .read(appSettingsProvider.notifier)
+                              .setPlaybackSpeed(v),
+                        ),
+                        itemBuilder: (_) => [
+                          for (final s in const [
+                            0.75,
+                            1.0,
+                            1.25,
+                            1.5,
+                            1.75,
+                            2.0,
+                          ])
+                            CheckedPopupMenuItem<double>(
+                              key: Key(
+                                'desktop_np_speed_${(s * 100).round()}',
+                              ),
+                              value: s,
+                              checked: (speed - s).abs() < 0.01,
+                              child: Text(
+                                s == s.roundToDouble()
+                                    ? '${s.toStringAsFixed(1)}x'
+                                    : '${s.toStringAsFixed(2)}x',
+                              ),
+                            ),
+                        ],
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(horizontal: 4),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: (speed - 1.0).abs() > 0.01
+                                ? tokens.accentColor.withValues(alpha: 0.16)
+                                : tokens.surfaceColor.withValues(alpha: 0.7),
+                            borderRadius: BorderRadius.circular(
+                              tokens.radiusPill,
+                            ),
+                            border: Border.all(
+                              color: (speed - 1.0).abs() > 0.01
+                                  ? tokens.accentColor
+                                  : tokens.borderColor,
+                            ),
+                          ),
+                          child: Text(
+                            speedLabel,
+                            style: tokens.bodyStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              fontFeatures: kTabularFigures,
+                              color: (speed - 1.0).abs() > 0.01
+                                  ? tokens.accentColor
+                                  : tokens.textColor,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Builder(
+                        builder: (btnCtx) => Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              key: const Key('desktop_np_sleep_btn'),
+                              tooltip: strings.sleepTimerTitle,
+                              onPressed: () => _showDesktopSleepMenu(
+                                btnCtx,
+                                ref,
+                                strings,
+                                tokens,
+                              ),
+                              icon: Icon(
+                                Icons.bedtime_outlined,
+                                color: sleepState.isActive
+                                    ? tokens.accentColor
+                                    : tokens.subtextColor,
+                              ),
+                            ),
+                            if (sleepState.isActive)
+                              Container(
+                                key: const Key('desktop_sleep_timer_countdown'),
+                                margin: const EdgeInsets.only(right: 4),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: tokens.accentColor,
+                                  borderRadius: BorderRadius.circular(
+                                    tokens.radiusPill,
+                                  ),
+                                ),
+                                child: Text(
+                                  sleepBadgeText,
+                                  style: tokens.bodyStyle(
+                                    color: tokens.onAccentColor,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    fontFeatures: kTabularFigures,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        key: const Key('desktop_np_eq_btn'),
+                        tooltip: strings.equalizerTitle,
+                        onPressed: () => showEqualizerSheet(context),
+                        icon: Icon(
+                          Icons.equalizer_rounded,
+                          color: tokens.subtextColor,
+                        ),
+                      ),
                       if (track != null)
                         IconButton(
                           tooltip: strings.desktopSearchLyricsAction,
@@ -2156,4 +2357,125 @@ class _DesktopProgressPainter extends CustomPainter {
       old.inactiveColor != inactiveColor ||
       old.thumbColor != thumbColor ||
       old.emphasis != emphasis;
+}
+
+Future<void> showDesktopCustomSleepTimerDialog(
+  BuildContext context,
+  WidgetRef ref,
+  AppStrings strings,
+  LirveloThemeTokens tokens,
+) async {
+  final controller = TextEditingController(text: '25');
+  final mins = await showMotionDialog<int>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      backgroundColor: tokens.surfaceColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(tokens.cardRadius),
+        side: BorderSide(color: tokens.borderColor),
+      ),
+      title: Text(
+        strings.sleepCustom,
+        style: tokens.displayStyle(
+          fontSize: 17,
+          fontWeight: FontWeight.w700,
+          color: tokens.textColor,
+        ),
+      ),
+      content: TextField(
+        controller: controller,
+        autofocus: true,
+        keyboardType: TextInputType.number,
+        decoration: InputDecoration(
+          hintText: strings.sleepCustomHint,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(tokens.controlRadius),
+          ),
+        ),
+        onSubmitted: (raw) {
+          final parsed = int.tryParse(raw.trim());
+          if (parsed != null && parsed >= 1 && parsed <= 240) {
+            Navigator.pop(dialogContext, parsed);
+          }
+        },
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext),
+          child: Text(strings.cancel),
+        ),
+        FilledButton(
+          onPressed: () {
+            final parsed = int.tryParse(controller.text.trim());
+            if (parsed != null && parsed >= 1 && parsed <= 240) {
+              Navigator.pop(dialogContext, parsed);
+            }
+          },
+          child: Text(strings.sleepStart),
+        ),
+      ],
+    ),
+  );
+  controller.dispose();
+  if (mins != null) {
+    ref.read(sleepTimerControllerProvider.notifier).startTimer(mins);
+  }
+}
+
+Future<void> _showDesktopSleepMenu(
+  BuildContext context,
+  WidgetRef ref,
+  AppStrings strings,
+  LirveloThemeTokens tokens, {
+  bool aboveAnchor = false,
+}) async {
+  final timer = ref.read(sleepTimerControllerProvider.notifier);
+  final isActive = ref.read(sleepTimerControllerProvider).isActive;
+  final box = context.findRenderObject() as RenderBox?;
+  final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
+  if (box == null || overlay == null) return;
+  final pos = box.localToGlobal(Offset.zero, ancestor: overlay);
+  final top = aboveAnchor ? pos.dy - 245 : pos.dy + box.size.height;
+  final selected = await showMenu<int>(
+    context: context,
+    position: RelativeRect.fromLTRB(
+      pos.dx,
+      top,
+      overlay.size.width - pos.dx - box.size.width,
+      overlay.size.height - top,
+    ),
+    items: [
+      for (final mins in const [15, 30, 45, 60])
+        PopupMenuItem<int>(
+          value: mins,
+          child: Text(strings.sleepMinutes(mins)),
+        ),
+      PopupMenuItem<int>(value: 0, child: Text(strings.sleepEndOfTrack)),
+      PopupMenuItem<int>(
+        key: const Key('desktop_sleep_custom_item'),
+        value: -2,
+        child: Text(strings.sleepCustom),
+      ),
+      if (isActive)
+        PopupMenuItem<int>(
+          value: -1,
+          child: Text(
+            strings.cancelTimer,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ),
+    ],
+  );
+  if (selected == null) return;
+  if (selected == -1) {
+    timer.cancelTimer();
+  } else if (selected == -2) {
+    if (context.mounted) {
+      await showDesktopCustomSleepTimerDialog(context, ref, strings, tokens);
+    }
+  } else if (selected == 0) {
+    timer.setEndOfTrack();
+  } else {
+    timer.startTimer(selected);
+  }
 }

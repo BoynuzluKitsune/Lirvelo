@@ -24,6 +24,7 @@ import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:lirvelo/ui/components/add_to_playlist_sheet.dart';
 import 'package:lirvelo/ui/components/lirvelo_toast.dart';
 import 'package:lirvelo/ui/components/motion_routes.dart';
+import 'package:lirvelo/ui/components/track_info_dialog.dart';
 import 'package:lirvelo/ui/library/metadata_editor_dialog.dart';
 import 'package:lirvelo/ui/now_playing/lyrics_search_sheet.dart';
 
@@ -523,14 +524,26 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
 
     final all = lib.value?.tracks ?? const <rust_lib.Track>[];
     final text = _fold(_query.text.trim());
-    final sortTab = switch (widget.section) {
-      1 => LibrarySortTab.albums,
-      2 || 3 => LibrarySortTab.artists,
-      _ => LibrarySortTab.tracks,
-    };
-    final activeSortMode = librarySort.forTab(sortTab);
-
     final grouped = widget.section != 0 && _group == null;
+    final sortTab = _group != null
+        ? LibrarySortTab.tracks
+        : switch (widget.section) {
+            1 => LibrarySortTab.albums,
+            2 || 3 => LibrarySortTab.artists,
+            _ => LibrarySortTab.tracks,
+          };
+    final sortOptions = widget.section == 3 && grouped
+        ? sortTab.options
+              .where((m) => m != LibrarySortMode.albumCount)
+              .toList(growable: false)
+        : sortTab.options;
+    final rawSortMode = librarySort.forTab(sortTab);
+    final activeSortMode =
+        widget.section == 3 &&
+            grouped &&
+            rawSortMode == LibrarySortMode.albumCount
+        ? LibrarySortMode.nameAsc
+        : rawSortMode;
     final (rowHeight, artworkSize) = ref.watch(
       appSettingsProvider.select(
         (settings) => (settings.trackRowHeight, settings.trackArtworkSize),
@@ -979,7 +992,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                 )
               else ...[
                 // Section Header or Group Hero Header
-                if (_group != null)
+                if (_group != null) ...[
                   _buildGroupHeroHeader(
                     context,
                     tokens: tokens,
@@ -987,8 +1000,25 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                     tracks: tracks,
                     player: player,
                     roomy: roomy,
-                  )
-                else
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        _buildSortMenu(
+                          sortTab: LibrarySortTab.tracks,
+                          options: LibrarySortTab.tracks.options,
+                          activeSortMode: activeSortMode,
+                          tokens: tokens,
+                          strings: strings,
+                        ),
+                        const SizedBox(width: 8),
+                        _buildColumnsButton(tokens, strings),
+                      ],
+                    ),
+                  ),
+                ] else
                   Padding(
                     padding: const EdgeInsets.only(bottom: 10),
                     child: Row(
@@ -1027,55 +1057,12 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                             ],
                           ),
                         ),
-                        // Sort Selector Menu
-                        PopupMenuButton<LibrarySortMode>(
-                          tooltip: strings.desktopSortLabel,
-                          onSelected: (mode) {
-                            setState(() => _tableSortCol = -1);
-                            ref
-                                .read(appSettingsProvider.notifier)
-                                .setLibrarySort(sortTab, mode);
-                          },
-                          itemBuilder: (_) => [
-                            for (final opt in sortTab.options)
-                              CheckedPopupMenuItem<LibrarySortMode>(
-                                value: opt,
-                                checked:
-                                    _tableSortCol < 0 && activeSortMode == opt,
-                                child: Text(_sortLabel(sortTab, opt, strings)),
-                              ),
-                          ],
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 7,
-                            ),
-                            decoration: BoxDecoration(
-                              color: tokens.surfaceColor,
-                              borderRadius: BorderRadius.circular(
-                                tokens.controlRadius,
-                              ),
-                              border: Border.all(color: tokens.borderColor),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.sort_rounded,
-                                  size: 16,
-                                  color: tokens.subtextColor,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  _sortLabel(sortTab, activeSortMode, strings),
-                                  style: tokens.bodyStyle(
-                                    color: tokens.textColor,
-                                    fontSize: 12.5,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                        _buildSortMenu(
+                          sortTab: sortTab,
+                          options: sortOptions,
+                          activeSortMode: activeSortMode,
+                          tokens: tokens,
+                          strings: strings,
                         ),
                         const SizedBox(width: 8),
 
@@ -1091,49 +1078,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                           ),
                           const SizedBox(width: 8),
                         ] else ...[
-                          // Column Customization Dialog for Tracks Table
-                          Tooltip(
-                            message: strings.desktopCustomizeColumns,
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(
-                                tokens.controlRadius,
-                              ),
-                              onTap: () => unawaited(
-                                _showColumnsDialog(tokens, strings),
-                              ),
-                              child: Container(
-                                height: 34,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 11,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: tokens.surfaceColor,
-                                  borderRadius: BorderRadius.circular(
-                                    tokens.controlRadius,
-                                  ),
-                                  border: Border.all(color: tokens.borderColor),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.view_column_outlined,
-                                      size: 16,
-                                      color: tokens.subtextColor,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      strings.desktopColumnsLabel,
-                                      style: tokens.bodyStyle(
-                                        color: tokens.textColor,
-                                        fontSize: 12.5,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
+                          _buildColumnsButton(tokens, strings),
                           const SizedBox(width: 8),
                         ],
 
@@ -1251,16 +1196,103 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
     );
   }
 
+  Widget _buildSortMenu({
+    required LibrarySortTab sortTab,
+    required List<LibrarySortMode> options,
+    required LibrarySortMode activeSortMode,
+    required LirveloThemeTokens tokens,
+    required AppStrings strings,
+  }) {
+    return PopupMenuButton<LibrarySortMode>(
+      key: const Key('desktop_library_sort_btn'),
+      tooltip: strings.desktopSortLabel,
+      onSelected: (mode) {
+        setState(() => _tableSortCol = -1);
+        ref.read(appSettingsProvider.notifier).setLibrarySort(sortTab, mode);
+      },
+      itemBuilder: (_) => [
+        for (final opt in options)
+          CheckedPopupMenuItem<LibrarySortMode>(
+            key: Key('desktop_library_sort_${opt.name}'),
+            value: opt,
+            checked: _tableSortCol < 0 && activeSortMode == opt,
+            child: Text(_sortLabel(sortTab, opt, strings)),
+          ),
+      ],
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: tokens.surfaceColor,
+          borderRadius: BorderRadius.circular(tokens.controlRadius),
+          border: Border.all(color: tokens.borderColor),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.sort_rounded, size: 16, color: tokens.subtextColor),
+            const SizedBox(width: 6),
+            Text(
+              _sortLabel(sortTab, activeSortMode, strings),
+              style: tokens.bodyStyle(color: tokens.textColor, fontSize: 12.5),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildColumnsButton(LirveloThemeTokens tokens, AppStrings strings) {
+    return Tooltip(
+      message: strings.desktopCustomizeColumns,
+      child: InkWell(
+        key: const Key('desktop_library_columns_btn'),
+        borderRadius: BorderRadius.circular(tokens.controlRadius),
+        onTap: () => unawaited(_showColumnsDialog(tokens, strings)),
+        child: Container(
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: 11),
+          decoration: BoxDecoration(
+            color: tokens.surfaceColor,
+            borderRadius: BorderRadius.circular(tokens.controlRadius),
+            border: Border.all(color: tokens.borderColor),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.view_column_outlined,
+                size: 16,
+                color: tokens.subtextColor,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                strings.desktopColumnsLabel,
+                style: tokens.bodyStyle(
+                  color: tokens.textColor,
+                  fontSize: 12.5,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   List<String> _sortedGroupNames(
     Map<String, List<rust_lib.Track>> groups,
     LibrarySortMode sortMode,
   ) {
+    final isFolder = widget.section == 3;
+    String displayKey(String raw) => isFolder ? p.basename(raw) : raw;
     final names = groups.keys.toList();
     names.sort((a, b) {
       final listA = groups[a]!;
       final listB = groups[b]!;
-      return switch (sortMode) {
-        LibrarySortMode.nameDesc => _fold(b).compareTo(_fold(a)),
+      final cmp = switch (sortMode) {
+        LibrarySortMode.nameDesc => _fold(
+          displayKey(b),
+        ).compareTo(_fold(displayKey(a))),
         LibrarySortMode.artist => _fold(
           listA.first.artist ?? '',
         ).compareTo(_fold(listB.first.artist ?? '')),
@@ -1274,8 +1306,9 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
         LibrarySortMode.year => (listB.first.year ?? 0).compareTo(
           listA.first.year ?? 0,
         ),
-        _ => _fold(a).compareTo(_fold(b)),
+        _ => _fold(displayKey(a)).compareTo(_fold(displayKey(b))),
       };
+      return cmp != 0 ? cmp : _fold(a).compareTo(_fold(b));
     });
     return names;
   }
@@ -2228,6 +2261,15 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
           );
         case 'lyrics':
           unawaited(showLyricsSearchSheet(context, track: t));
+        case 'info':
+          unawaited(
+            showTrackInfoDialog(
+              context,
+              track: t,
+              strings: strings,
+              tokens: tokens,
+            ),
+          );
         case 'reveal':
           unawaited(_revealInExplorer(t.path));
       }
@@ -2252,6 +2294,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
       const PopupMenuDivider(),
       PopupMenuItem(value: 'edit', child: Text(strings.desktopEditTags)),
       PopupMenuItem(value: 'lyrics', child: Text(strings.desktopLyricsTab)),
+      PopupMenuItem(value: 'info', child: Text(strings.menuTrackInfo)),
       PopupMenuItem(
         value: 'reveal',
         child: Text(strings.desktopRevealInExplorer),
