@@ -21,9 +21,13 @@ import 'package:lirvelo/ui/now_playing/lyrics_search_sheet.dart';
 final RegExp _kInlineWordTimestampRe = RegExp(
   r'<\d{1,3}:\d{2}(?:[.,]\d{1,3})?>',
 );
+final RegExp _kMultiWhitespaceRe = RegExp(r'\s{2,}');
 final RegExp _kNonLatinScriptRe = RegExp(
   r'[\u0370-\u03FF\u1F00-\u1FFF\u0400-\u052F\u1100-\u11FF\u3040-\u30FF\u3130-\u318F\u31F0-\u31FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF]',
 );
+
+@visibleForTesting
+int stripEnhancedLrcTagsCallsForTest = 0;
 
 /// Returns true when [text] contains non-Latin script characters eligible for
 /// transliteration/Romaji display (Greek, Cyrillic, Japanese, Korean, or CJK).
@@ -32,10 +36,11 @@ bool hasNonLatinScript(String text) => _kNonLatinScriptRe.hasMatch(text);
 /// Strips enhanced-LRC inline word timestamps (`<mm:ss.xx>`) cleanly so raw
 /// angle-bracket timestamps never leak into rendered karaoke lines.
 String stripEnhancedLrcTags(String text) {
+  stripEnhancedLrcTagsCallsForTest++;
   if (!text.contains('<')) return text;
   return text
       .replaceAll(_kInlineWordTimestampRe, ' ')
-      .replaceAll(RegExp(r'\s{2,}'), ' ')
+      .replaceAll(_kMultiWhitespaceRe, ' ')
       .trim();
 }
 
@@ -69,6 +74,8 @@ int findActiveLyricIndex(
   return result;
 }
 
+typedef _PreparedLyricLine = ({String text, String? transliterated});
+
 class SyncedLyricsView extends ConsumerStatefulWidget {
   const SyncedLyricsView({super.key});
 
@@ -86,6 +93,9 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
   List<GlobalKey> _lineKeys = const [];
   int? _lineKeysTrackId;
   int _lineKeysCount = 0;
+  rust_lyrics.LyricsResult? _cachedLyricsRef;
+  List<_PreparedLyricLine> _preparedLines = const [];
+  bool _cachedHasNonLatin = false;
 
   @override
   void dispose() {
@@ -103,6 +113,29 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
     _lineKeys = const [];
     _lineKeysTrackId = trackId;
     _lineKeysCount = 0;
+    _cachedLyricsRef = null;
+    _preparedLines = const [];
+    _cachedHasNonLatin = false;
+  }
+
+  void _ensurePreparedLyrics(rust_lyrics.LyricsResult lyrics) {
+    if (identical(_cachedLyricsRef, lyrics)) return;
+    _cachedLyricsRef = lyrics;
+    final prepared = <_PreparedLyricLine>[];
+    var hasNonLatin = false;
+    for (final line in lyrics.lines) {
+      if (!hasNonLatin && hasNonLatinScript(line.text)) {
+        hasNonLatin = true;
+      }
+      prepared.add((
+        text: stripEnhancedLrcTags(line.text),
+        transliterated: line.transliterated != null
+            ? stripEnhancedLrcTags(line.transliterated!)
+            : null,
+      ));
+    }
+    _preparedLines = List<_PreparedLyricLine>.unmodifiable(prepared);
+    _cachedHasNonLatin = hasNonLatin;
   }
 
   void _ensureLineKeys(int? trackId, int count) {
@@ -293,9 +326,11 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
     if (lyrics == null ||
         (lyrics.lines.isEmpty && (lyrics.plainText?.isEmpty ?? true))) {
       return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
             LirveloLogoMark(
               size: 48,
               upperColor: tokens.textColor.withValues(alpha: 0.65),
@@ -379,6 +414,7 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
               ],
             ),
           ],
+          ),
         ),
       );
     }
@@ -424,7 +460,8 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
       }),
     );
 
-    final showRomajiToggle = lines.any((l) => hasNonLatinScript(l.text));
+    _ensurePreparedLyrics(lyrics);
+    final showRomajiToggle = _cachedHasNonLatin;
     _ensureLineKeys(currentTrackId, lines.length);
 
     return Column(
@@ -494,13 +531,12 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: List.generate(lines.length, (index) {
                           final line = lines[index];
+                          final prepared = _preparedLines[index];
                           final isActive = index == activeIdx;
                           final isPast = activeIdx >= 0 && index < activeIdx;
-                          final translit = line.transliterated != null
-                              ? stripEnhancedLrcTags(line.transliterated!)
-                              : null;
+                          final translit = prepared.transliterated;
 
-                          String mainText = stripEnhancedLrcTags(line.text);
+                          String mainText = prepared.text;
                           String? subText;
 
                           if (mode == TransliterationMode.under &&

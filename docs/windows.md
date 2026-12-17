@@ -23,9 +23,14 @@ cargo test --locked --manifest-path rust/Cargo.toml
 flutter build windows --release --no-pub
 flutter test --no-pub tool/windows_library_test.dart
 python .github/scripts/check_windows_audio.py
-./windows/package.ps1
-./tool/test_windows_setup.ps1 -Setup (Get-Item build/installer/*-Setup.exe).FullName
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\package.ps1 -OutputDirectory dist
+if ($LASTEXITCODE) { throw 'Packaging failed' }
+$setup = '.\dist\Lirvelo-v1.5.0-Windows-x64-Setup.exe'
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tool\test_windows_setup.ps1 -Setup $setup
+Get-FileHash $setup -Algorithm SHA256
 ```
+
+Run these commands from the repository root. The script checks the runner version, bundles the x64 Visual C++ runtime and compiles the WPF installer and uninstaller. Omitting `-OutputDirectory dist` keeps the CI default of `build/installer`. The local Setup EXE is unsigned.
 
 To regenerate `windows/runner/resources/app_icon.ico` from `assets/icon/logo.svg`:
 

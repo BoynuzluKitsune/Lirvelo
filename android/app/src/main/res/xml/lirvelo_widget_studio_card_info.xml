@@ -7,7 +7,7 @@
     android:minResizeHeight="96dp"
     android:minResizeWidth="220dp"
     android:minWidth="250dp"
-    android:previewLayout="@layout/lirvelo_widget_studio_card"
+    android:previewLayout="@layout/lirvelo_widget_studio_card_preview"
     android:resizeMode="horizontal|vertical"
     android:targetCellHeight="2"
     android:targetCellWidth="4"

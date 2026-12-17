@@ -1,6 +1,6 @@
 # Contributing
 
-Contributions, bug reports, and pull requests are welcome. This guide covers Lirvelo v1.3.0.
+Contributions, bug reports, and pull requests are welcome. For Windows x64 builds and Setup tests, see the [desktop guide](docs/windows.md).
 
 ## Local Setup
 

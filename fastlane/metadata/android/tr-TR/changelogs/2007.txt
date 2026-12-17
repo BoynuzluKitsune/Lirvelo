@@ -1,0 +1,1 @@
+Beş Şimdi Çalıyor temasından birini seçebilirsin. Beş ana ekran aracının tasarımı ve önizlemeleri Türkçe ve İngilizce olarak yenilendi. Artımlı MediaStore taraması, daha küçük oturum kayıtları ve daha seyrek araç güncellemeleri arka plandaki işlem yükünü azaltıyor. Oynatma tamponları ve bellek temizliği de iyileştirildi.

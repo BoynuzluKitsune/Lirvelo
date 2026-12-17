@@ -131,6 +131,10 @@ abstract class PlaybackBackend {
     bool? duckOnInterruption,
     bool? autoContinue,
   });
+  void setWidgetProgressPolicy({
+    required bool active,
+    bool refreshNow = false,
+  }) {}
   void setAutoContinueTrackFetcher(
     Future<List<Track>> Function(Set<int> excludeIds)? fetcher,
   ) {}
@@ -140,6 +144,7 @@ abstract class PlaybackBackend {
     required List<double> bandGainsDb,
   }) async {}
   Future<void> setDspBypassed(bool bypassed) async {}
+  Future<void> setAndroidAudioOffloadActive(bool enabled) async {}
   void clearError();
   Future<void> dispose();
 }

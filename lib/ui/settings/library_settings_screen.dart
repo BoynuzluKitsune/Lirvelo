@@ -76,7 +76,7 @@ class LibrarySettingsScreen extends ConsumerWidget {
               trailing: FilledButton.tonal(
                 onPressed: libraryState?.scanning == true
                     ? null
-                    : () => ref.read(libraryProvider.notifier).scan(),
+                    : () => ref.read(libraryProvider.notifier).forceFullScan(),
                 child: Text(strings.quickScanButton),
               ),
             ),

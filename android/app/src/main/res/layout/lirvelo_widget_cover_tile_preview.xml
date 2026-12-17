@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:background="@drawable/lirvelo_widget_preview_bg"
+    android:clipToOutline="true"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+    <ImageView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:src="@drawable/lirvelo_widget_preview_cover"
+        android:scaleType="centerCrop"
+        android:contentDescription="@string/widget_cd_cover" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:orientation="vertical"
+        android:paddingBottom="6dp"
+        android:background="@drawable/lirvelo_widget_preview_panel">
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/widget_sample_title"
+            android:textColor="#F5F7FA"
+            android:textSize="13sp"
+            android:textStyle="bold"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:gravity="center"
+            android:layout_marginTop="3dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/widget_sample_artist"
+            android:textColor="#AEB8C7"
+            android:textSize="11sp"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:gravity="center" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center"
+            android:layout_marginTop="3dp">
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:src="@drawable/lirvelo_w_ic_prev"
+                android:tint="#F5F7FA"
+                android:contentDescription="@string/widget_cd_prev"
+                android:padding="4dp" />
+
+            <ImageView
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:src="@drawable/lirvelo_w_ic_play"
+                android:background="@drawable/lirvelo_w_circle_bg"
+                android:tint="#14181F"
+                android:contentDescription="@string/widget_cd_play_pause"
+                android:padding="5dp" />
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:src="@drawable/lirvelo_w_ic_next"
+                android:tint="#F5F7FA"
+                android:contentDescription="@string/widget_cd_next"
+                android:padding="4dp" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

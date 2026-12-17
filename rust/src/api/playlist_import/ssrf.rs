@@ -119,7 +119,7 @@ pub(crate) fn build_ssrf_guarded_client(host: &str) -> Result<Client, String> {
         .no_proxy()
         .redirect(policy)
         .resolve(host, validated[0])
-        .user_agent("Lirvelo/1.3.0")
+        .user_agent(concat!("Lirvelo/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(10))
         .build()

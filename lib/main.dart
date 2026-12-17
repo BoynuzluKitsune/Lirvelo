@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:lirvelo/core/app_lifecycle_provider.dart';
 import 'package:lirvelo/core/app_logger.dart';
+import 'package:lirvelo/core/memory_hygiene.dart';
 import 'package:lirvelo/playback/playback_controller.dart';
 import 'package:lirvelo/settings/app_settings_controller.dart';
 import 'package:lirvelo/src/rust/frb_generated.dart';
@@ -47,9 +48,10 @@ Future<void> main() async {
   };
 
   // Bound decoded image cache to keep RAM lean across large artwork libraries.
-  PaintingBinding.instance.imageCache
-    ..maximumSize = 200
-    ..maximumSizeBytes = 64 << 20; // 64 MiB
+  configureLirveloImageCache(
+    PaintingBinding.instance.imageCache,
+    isAndroid: Platform.isAndroid,
+  );
 
   await RustLib.init();
   await loadOnlineConsent();
@@ -109,6 +111,11 @@ class _LirveloAppState extends ConsumerState<LirveloApp>
     ref
         .read(appForegroundProvider.notifier)
         .setForeground(uiIsVisible(state, windows: Platform.isWindows));
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    handleLirveloMemoryPressure(PaintingBinding.instance.imageCache);
   }
 
   @override

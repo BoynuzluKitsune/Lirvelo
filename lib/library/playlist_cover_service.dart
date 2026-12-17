@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lirvelo/core/app_logger.dart';
 import 'package:lirvelo/core/app_paths.dart';
+import 'package:lirvelo/ui/components/artwork_thumbnail.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -120,6 +121,9 @@ class PlaylistCoversController extends Notifier<PlaylistCoversState> {
   }
 
   Future<void> setCustomCoverPath(int playlistId, String path) async {
+    final previous = state.customCovers[playlistId];
+    ArtworkThumbnail.invalidateCoverPath(previous);
+    ArtworkThumbnail.invalidateCoverPath(path);
     try {
       await FileImage(File(path)).evict();
     } catch (e) {
@@ -136,6 +140,7 @@ class PlaylistCoversController extends Notifier<PlaylistCoversState> {
 
   Future<void> clearCustomCover(int playlistId) async {
     final existing = state.customCovers[playlistId];
+    ArtworkThumbnail.invalidateCoverPath(existing);
     if (existing != null) {
       try {
         final file = File(existing);

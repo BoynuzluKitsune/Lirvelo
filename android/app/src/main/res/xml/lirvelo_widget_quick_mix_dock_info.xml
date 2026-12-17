@@ -7,7 +7,7 @@
     android:minResizeHeight="96dp"
     android:minResizeWidth="220dp"
     android:minWidth="250dp"
-    android:previewLayout="@layout/lirvelo_widget_quick_mix_dock"
+    android:previewLayout="@layout/lirvelo_widget_quick_mix_dock_preview"
     android:resizeMode="horizontal|vertical"
     android:targetCellHeight="2"
     android:targetCellWidth="4"

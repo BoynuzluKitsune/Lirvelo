@@ -37,6 +37,40 @@ object LirveloWidgetUpdater {
         }
     }
 
+    fun isScreenInteractive(context: Context): Boolean {
+        val powerManager =
+            context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        return powerManager?.isInteractive != false
+    }
+
+    fun hasActiveMicroPillWidget(context: Context): Boolean {
+        val appCtx = context.applicationContext
+        return try {
+            val manager = AppWidgetManager.getInstance(appCtx)
+            manager.getAppWidgetIds(
+                ComponentName(appCtx, LirveloMicroPillWidget::class.java)
+            ).isNotEmpty()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    internal fun updateMicroPillProgressIfEligible(
+        isInteractive: Boolean,
+        activeMicroPillIds: IntArray,
+        positionMs: Long,
+        durationMs: Long,
+        writeProgress: (Long, Long) -> Unit,
+        applyPartialUpdate: (IntArray, Int) -> Unit
+    ): Boolean {
+        if (!isInteractive) return false
+        if (activeMicroPillIds.isEmpty()) return false
+        writeProgress(positionMs, durationMs)
+        val permille = LirveloWidgetStore.computeProgressPermille(positionMs, durationMs)
+        applyPartialUpdate(activeMicroPillIds, permille)
+        return true
+    }
+
     fun updateMicroPillProgressAsync(
         context: Context,
         positionMs: Long,
@@ -45,22 +79,28 @@ object LirveloWidgetUpdater {
         val appCtx = context.applicationContext
         executor.execute {
             try {
-                LirveloWidgetStore.writeProgress(appCtx, positionMs, durationMs)
-                val powerManager =
-                    appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                if (powerManager?.isInteractive == false) {
+                if (!isScreenInteractive(appCtx)) {
                     return@execute
                 }
                 val manager = AppWidgetManager.getInstance(appCtx)
                 val ids = manager.getAppWidgetIds(
                     ComponentName(appCtx, LirveloMicroPillWidget::class.java)
                 )
-                if (ids.isEmpty()) return@execute
-                val permille = LirveloWidgetStore.computeProgressPermille(positionMs, durationMs)
-                val partialViews =
-                    RemoteViews(appCtx.packageName, R.layout.lirvelo_widget_micro_pill)
-                partialViews.setProgressBar(R.id.sw_progress_bar, 1000, permille, false)
-                manager.partiallyUpdateAppWidget(ids, partialViews)
+                updateMicroPillProgressIfEligible(
+                    isInteractive = true,
+                    activeMicroPillIds = ids,
+                    positionMs = positionMs,
+                    durationMs = durationMs,
+                    writeProgress = { pos, dur ->
+                        LirveloWidgetStore.writeProgress(appCtx, pos, dur)
+                    },
+                    applyPartialUpdate = { activeIds, permille ->
+                        val partialViews =
+                            RemoteViews(appCtx.packageName, R.layout.lirvelo_widget_micro_pill)
+                        partialViews.setProgressBar(R.id.sw_progress_bar, 1000, permille, false)
+                        manager.partiallyUpdateAppWidget(activeIds, partialViews)
+                    }
+                )
             } catch (t: Throwable) {
                 Log.e(TAG, "updateMicroPillProgressAsync failed", t)
             }

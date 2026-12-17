@@ -11,7 +11,9 @@ import 'package:lirvelo/settings/app_settings_controller.dart';
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 
 class IsolatedSeekBar extends ConsumerStatefulWidget {
-  const IsolatedSeekBar({super.key});
+  const IsolatedSeekBar({super.key, this.hairline = false});
+
+  final bool hairline;
 
   @override
   ConsumerState<IsolatedSeekBar> createState() => _IsolatedSeekBarState();
@@ -74,15 +76,31 @@ class _IsolatedSeekBarState extends ConsumerState<IsolatedSeekBar> {
                 ? motion.durationInstant
                 : Duration.zero,
             builder: (context, scale, child) => SliderTheme(
-              data: SliderTheme.of(context).copyWith(
-                trackHeight: 3,
-                thumbShape: RoundSliderThumbShape(
-                  enabledThumbRadius: 6 * scale,
-                ),
-                activeTrackColor: tokens.accentColor,
-                inactiveTrackColor: tokens.subtextColor.withValues(alpha: 0.25),
-                thumbColor: tokens.accentColor,
-              ),
+              data: widget.hairline
+                  ? SliderTheme.of(context).copyWith(
+                      trackHeight: 1.5,
+                      trackShape: const RectangularSliderTrackShape(),
+                      thumbShape: RoundSliderThumbShape(
+                        enabledThumbRadius: 3.5 * scale,
+                      ),
+                      overlayShape: const RoundSliderOverlayShape(
+                        overlayRadius: 11,
+                      ),
+                      activeTrackColor: tokens.textColor,
+                      inactiveTrackColor:
+                          tokens.borderColor.withValues(alpha: 0.75),
+                      thumbColor: tokens.accentColor,
+                    )
+                  : SliderTheme.of(context).copyWith(
+                      trackHeight: 3,
+                      thumbShape: RoundSliderThumbShape(
+                        enabledThumbRadius: 6 * scale,
+                      ),
+                      activeTrackColor: tokens.accentColor,
+                      inactiveTrackColor:
+                          tokens.subtextColor.withValues(alpha: 0.25),
+                      thumbColor: tokens.accentColor,
+                    ),
               child: Slider(
                 value: safePos,
                 min: 0.0,
@@ -120,15 +138,16 @@ class _IsolatedSeekBarState extends ConsumerState<IsolatedSeekBar> {
             },
           ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: EdgeInsets.symmetric(horizontal: widget.hairline ? 2 : 16),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
                 _formatDuration(Duration(milliseconds: safePos.toInt())),
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: widget.hairline ? 11 : 12,
                   fontWeight: FontWeight.w500,
+                  letterSpacing: widget.hairline ? 0.6 : null,
                   color: tokens.subtextColor,
                   fontFeatures: kTabularFigures,
                 ),
@@ -136,8 +155,9 @@ class _IsolatedSeekBarState extends ConsumerState<IsolatedSeekBar> {
               Text(
                 _formatDuration(duration),
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: widget.hairline ? 11 : 12,
                   fontWeight: FontWeight.w500,
+                  letterSpacing: widget.hairline ? 0.6 : null,
                   color: tokens.subtextColor,
                   fontFeatures: kTabularFigures,
                 ),

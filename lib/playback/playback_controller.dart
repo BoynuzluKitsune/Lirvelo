@@ -60,9 +60,15 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   bool _initialized = false;
   bool _sessionRestored = false;
 
+  static const Duration positionSaveCadence = Duration(seconds: 45);
+
   String? _lastWidgetFingerprint;
   int _widgetPlaylistsRevision = 0;
   List<WidgetPlaylistShortcut> _cachedWidgetPlaylists = const [];
+  List<rust.Track>? _lastSavedQueueRef;
+  bool? _lastSavedShuffle;
+  RepeatMode? _lastSavedRepeatMode;
+  bool _hasWrittenStructuralSnapshot = false;
 
   @protected
   Future<PlaybackBackend> createBackend(String dbPath) => JustAudioBackend.init(
@@ -86,8 +92,22 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   Future<PlaybackSession?> readSessionSnapshot() => _sessionStore!.read();
 
   @protected
+  DateTime Function() get sessionClock => DateTime.now;
+
+  @protected
   Future<void> writeSessionSnapshot(PlaybackSession session) =>
       _sessionStore!.write(session);
+
+  @protected
+  Future<void> writeSessionPosition({
+    required int? trackId,
+    required int currentIndex,
+    required int positionMs,
+  }) => _sessionStore!.writePosition(
+    trackId: trackId,
+    currentIndex: currentIndex,
+    positionMs: positionMs,
+  );
 
   @protected
   Future<List<rust.Track>> loadWidgetLibraryTracks(String dbPath) =>
@@ -137,8 +157,14 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
 
     _initialized = true;
     final current = _backend!.currentState;
+    if (_sessionStore != null &&
+        _sessionStore!.committedRevision > 0 &&
+        current.queue.isNotEmpty) {
+      _recordStructuralBaseline(current);
+    }
     _updateWidgetDataIfNeeded(current, force: true);
     unawaited(_consumePendingWidgetAction());
+    unawaited(_syncInitialWidgetProgressState());
     return current;
   }
 
@@ -236,6 +262,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     _lifecycleListener = AppLifecycleListener(
       onInactive: _flushSessionNow,
       onPause: _flushSessionNow,
+      onHide: _flushSessionNow,
       onDetach: _flushSessionNow,
     );
   }
@@ -243,10 +270,16 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   void _flushSessionNow() {
     if (_disposed || !_initialized) return;
     _trailingSaveTimer?.cancel();
+    _trailingSaveTimer = null;
     final latest = state.value ?? _backend?.currentState;
     if (latest == null) return;
-    _lastSaveTime = DateTime.now();
-    unawaited(_saveState(latest));
+    _lastSaveTime = sessionClock();
+    if (_hasStructuralChange(latest)) {
+      _recordStructuralBaseline(latest);
+      unawaited(_saveState(latest));
+    } else if (latest.queue.isNotEmpty) {
+      unawaited(_savePositionState(latest));
+    }
   }
 
   Future<void> _applyInitialPersistedRepeatAndSettings() async {
@@ -285,19 +318,19 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     });
   }
 
-  Future<void> _consumePendingWidgetAction() async {
+  Future<void> _syncInitialWidgetProgressState() async {
     if (_disposed || !supportsWidgetSync) return;
     try {
       final raw = await _nativeWidgetChannel.invokeMethod<Object?>(
-        'getPendingWidgetAction',
+        'getWidgetProgressState',
       );
       if (!_disposed && raw != null) {
-        await handleWidgetActionArguments(raw);
+        handleWidgetProgressStateArguments(raw);
       }
     } on MissingPluginException {
       // Ignored in tests or non-Android platforms.
     } catch (e) {
-      appLog('PlaybackController', 'getPendingWidgetAction failed: $e');
+      appLog('PlaybackController', 'getWidgetProgressState failed: $e');
     }
   }
 
@@ -319,10 +352,32 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
           _backend!.currentState.repeatMode != s.repeatMode) {
         unawaited(_backend!.setRepeatMode(s.repeatMode));
       }
+      _syncAudioOffloadPolicy();
     }
 
     apply(ref.read(appSettingsProvider));
     ref.listen(appSettingsProvider, (_, next) => apply(next));
+    ref.listen(equalizerControllerProvider.select((e) => e.enabled), (_, _) {
+      _syncAudioOffloadPolicy();
+    });
+  }
+
+  void _syncAudioOffloadPolicy() {
+    if (_disposed || _backend == null) return;
+    final settings = ref.read(appSettingsProvider);
+    if (!settings.isLoaded) return;
+    final eq = ref.read(equalizerControllerProvider);
+    final rg = ref.read(replayGainControllerProvider);
+    final desired = shouldEnableAudioOffload(
+      experimentalAudioOffload: settings.experimentalAudioOffload,
+      equalizerEnabled: eq.enabled,
+      replayGainMode: rg.mode,
+      replayGainPreAmpDb: rg.preAmpGainDb,
+      playbackSpeed: settings.playbackSpeed,
+      isAndroid: Platform.isAndroid,
+      disableBuiltInDsp: settings.disableBuiltInDsp,
+    );
+    unawaited(_backend!.setAndroidAudioOffloadActive(desired));
   }
 
   void _initWidgetSyncListeners() {
@@ -418,10 +473,19 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
       );
     }
 
-    if (trackChanged || playingChanged || queueChanged || repeatChanged) {
-      _scheduleSaveState(data, immediate: true);
-    } else {
-      _scheduleSaveState(data, immediate: false);
+    final structuralChanged = _hasStructuralChange(data);
+    if (structuralChanged) {
+      _trailingSaveTimer?.cancel();
+      _trailingSaveTimer = null;
+      _lastSaveTime = sessionClock();
+      _recordStructuralBaseline(data);
+      unawaited(_saveState(data));
+    } else if (trackChanged || playingChanged) {
+      if (data.queue.isNotEmpty) {
+        _schedulePositionSave(data, immediate: true);
+      }
+    } else if (data.queue.isNotEmpty && data.isPlaying) {
+      _schedulePositionSave(data, immediate: false);
     }
 
     if (trackChanged || playingChanged || queueChanged) {
@@ -431,7 +495,10 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
 
   void _initReplayGainListener() {
     ref.listen(replayGainControllerProvider, (prev, next) {
-      if (!_disposed) _applyReplayGain();
+      if (!_disposed) {
+        _applyReplayGain();
+        _syncAudioOffloadPolicy();
+      }
     });
   }
 
@@ -454,11 +521,47 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     }
   }
 
+  Future<void> _consumePendingWidgetAction() async {
+    if (_disposed || !supportsWidgetSync) return;
+    try {
+      final raw = await _nativeWidgetChannel.invokeMethod<Object?>(
+        'getPendingWidgetAction',
+      );
+      if (!_disposed && raw != null) {
+        await handleWidgetActionArguments(raw);
+      }
+    } on MissingPluginException {
+      // Ignored in tests or non-Android platforms.
+    } catch (e) {
+      appLog('PlaybackController', 'getPendingWidgetAction failed: $e');
+    }
+  }
+
   void _initWidgetChannel() {
     _nativeWidgetChannel.setMethodCallHandler((call) async {
-      if (_disposed || call.method != 'onWidgetAction') return;
-      await handleWidgetActionArguments(call.arguments);
+      if (_disposed) return;
+      switch (call.method) {
+        case 'onWidgetAction':
+          await handleWidgetActionArguments(call.arguments);
+          break;
+        case 'onWidgetProgressState':
+          handleWidgetProgressStateArguments(call.arguments);
+          break;
+      }
     });
+  }
+
+  @visibleForTesting
+  void handleWidgetProgressStateArguments(Object? rawArgs) {
+    if (_disposed || _backend == null || rawArgs is! Map) return;
+    final args = Map<Object?, Object?>.from(rawArgs);
+    final hasProgressWidget = args['hasProgressWidget'] == true;
+    final isInteractive = args['isInteractive'] != false;
+    final refreshNow = args['refreshNow'] == true;
+    _backend!.setWidgetProgressPolicy(
+      active: hasProgressWidget && isInteractive,
+      refreshNow: refreshNow,
+    );
   }
 
   @visibleForTesting
@@ -573,26 +676,76 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     );
   }
 
-  void _scheduleSaveState(PlaybackStateData data, {required bool immediate}) {
-    if (_disposed || _dbPath == null) return;
+  void _recordStructuralBaseline(PlaybackStateData data) {
+    _lastSavedQueueRef = data.queue;
+    _lastSavedShuffle = data.isShuffleEnabled;
+    _lastSavedRepeatMode = data.repeatMode;
+    _hasWrittenStructuralSnapshot = true;
+  }
 
-    final now = DateTime.now();
-    if (data.queue.isEmpty ||
-        immediate ||
-        now.difference(_lastSaveTime) >= const Duration(seconds: 5)) {
+  bool _hasStructuralChange(PlaybackStateData data) {
+    if (!_hasWrittenStructuralSnapshot ||
+        data.isShuffleEnabled != _lastSavedShuffle ||
+        data.repeatMode != _lastSavedRepeatMode ||
+        _lastSavedQueueRef == null) {
+      return true;
+    }
+    if (identical(data.queue, _lastSavedQueueRef)) return false;
+    final prevQueue = _lastSavedQueueRef!;
+    if (data.queue.length != prevQueue.length) return true;
+    for (var i = 0; i < data.queue.length; i++) {
+      if (data.queue[i].id != prevQueue[i].id) return true;
+    }
+    return false;
+  }
+
+  void _schedulePositionSave(PlaybackStateData data, {required bool immediate}) {
+    if (_disposed || _dbPath == null || data.queue.isEmpty) return;
+
+    if (!_hasWrittenStructuralSnapshot) {
       _trailingSaveTimer?.cancel();
-      _lastSaveTime = now;
+      _trailingSaveTimer = null;
+      _lastSaveTime = sessionClock();
+      _recordStructuralBaseline(data);
       unawaited(_saveState(data));
       return;
     }
 
-    _trailingSaveTimer?.cancel();
-    _trailingSaveTimer = Timer(const Duration(seconds: 5), () {
-      if (_disposed) return;
-      _lastSaveTime = DateTime.now();
-      final latest = state.value;
-      if (latest != null) unawaited(_saveState(latest));
-    });
+    final now = sessionClock();
+    final elapsed = now.difference(_lastSaveTime);
+    if (immediate || elapsed >= positionSaveCadence) {
+      _trailingSaveTimer?.cancel();
+      _trailingSaveTimer = null;
+      _lastSaveTime = now;
+      unawaited(_savePositionState(data));
+      return;
+    }
+
+    if (_trailingSaveTimer == null || !_trailingSaveTimer!.isActive) {
+      final remaining = positionSaveCadence - elapsed;
+      _trailingSaveTimer = Timer(remaining, () {
+        if (_disposed) return;
+        _trailingSaveTimer = null;
+        _lastSaveTime = sessionClock();
+        final latest = state.value;
+        if (latest != null && latest.queue.isNotEmpty) {
+          unawaited(_savePositionState(latest));
+        }
+      });
+    }
+  }
+
+  Future<void> _savePositionState(PlaybackStateData data) async {
+    if (_disposed || _dbPath == null || data.queue.isEmpty) return;
+    try {
+      await writeSessionPosition(
+        trackId: data.currentTrack?.id.toInt(),
+        currentIndex: data.currentIndex,
+        positionMs: data.position.inMilliseconds,
+      );
+    } catch (e, st) {
+      appLog('PlaybackController', '_savePositionState failed: $e', e, st);
+    }
   }
 
   Future<void> _saveState(PlaybackStateData data) async {
@@ -685,7 +838,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     await _backend!.seek(position);
     final latest = state.value ?? _backend!.currentState;
     if (latest.queue.isNotEmpty) {
-      _scheduleSaveState(latest.copyWith(position: position), immediate: true);
+      _schedulePositionSave(latest.copyWith(position: position), immediate: true);
     }
   }
 

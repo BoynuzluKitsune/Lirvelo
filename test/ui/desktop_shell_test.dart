@@ -276,7 +276,31 @@ void main() {
         final strings = AppStrings(AppLanguage.en);
         expect(find.text(strings.desktopNavTracks), findsWidgets);
         expect(find.text(strings.desktopNavLibraryTools), findsNothing);
-        expect(find.text(strings.desktopNothingPlaying), findsOneWidget);
+        final sidebar = find.byKey(const Key('desktop_left_sidebar'));
+        expect(sidebar, findsOneWidget);
+        for (final label in [
+          strings.desktopPlayingPanel,
+          strings.desktopAddFolder,
+        ]) {
+          expect(
+            find.descendant(of: sidebar, matching: find.text(label)),
+            findsNothing,
+          );
+        }
+        expect(
+          find
+              .descendant(of: sidebar, matching: find.text(strings.tabSettings))
+              .hitTestable(),
+          findsOneWidget,
+        );
+        expect(find.byType(DesktopRightPanel), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(DesktopRightPanel),
+            matching: find.text(strings.desktopNothingPlaying),
+          ),
+          findsOneWidget,
+        );
 
         await tester.tap(find.byTooltip(strings.desktopLyricsTab));
         await tester.pumpAndSettle();
@@ -291,6 +315,7 @@ void main() {
   testWidgets(
     'Desktop search and density stay current across panel rebuilds with 1000 tracks',
     (tester) async {
+      SharedPreferences.setMockInitialValues({'desktop_right_open': false});
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       tester.view.physicalSize = const Size(1280, 800);
       tester.view.devicePixelRatio = 1;
@@ -323,8 +348,10 @@ void main() {
         expect(find.text('Song 999'), findsOneWidget);
         expect(find.text('Song 0'), findsNothing);
         final strings = AppStrings(AppLanguage.en);
-        await tester.tap(find.text(strings.desktopPlayingPanel));
+        expect(find.byType(DesktopRightPanel), findsNothing);
+        await tester.tap(find.byTooltip(strings.desktopOpenPlayingPanel));
         await tester.pumpAndSettle();
+        expect(find.byType(DesktopRightPanel), findsOneWidget);
         expect(find.text('Song 999'), findsOneWidget);
         final rows = find.descendant(
           of: find.byType(DesktopLibraryView),
@@ -489,14 +516,82 @@ void main() {
         await tester.pumpAndSettle();
 
         final strings = AppStrings(AppLanguage.en);
+        final panel = find.byType(DesktopRightPanel);
+        final scope = ProviderScope.containerOf(
+          tester.element(find.byType(DesktopShell)),
+        );
+        final playback = scope.read(
+          playbackControllerProvider.notifier,
+        ) as _PlayingPlaybackNotifier;
+        await tester.tap(find.byIcon(Icons.settings_outlined).first);
+        await tester.pumpAndSettle();
+        expect(panel, findsOneWidget);
+        await tester.tap(find.text(strings.desktopNavTracks).first);
+        await tester.pumpAndSettle();
+        for (final current in [nextTrack, null, track]) {
+          playback.changeTrack(current);
+          await tester.pumpAndSettle();
+          expect(panel, findsOneWidget);
+        }
+        Future<void> resizeRoundTrip({required bool open}) async {
+          tester.view.physicalSize = const Size(800, 540);
+          await tester.pumpAndSettle();
+          expect(panel, findsNothing);
+          expect(tester.takeException(), isNull);
+          tester.view.physicalSize = const Size(1280, 800);
+          await tester.pumpAndSettle();
+          expect(panel, open ? findsOneWidget : findsNothing);
+        }
+
+        await resizeRoundTrip(open: true);
+        final preview = find.byKey(const Key('desktop_now_preview_tabs'));
+        final inline = find.byKey(const Key('desktop_inline_lyrics'));
+        Finder option(String label) =>
+            find.descendant(of: preview, matching: find.text(label));
+        expect(find.text(strings.desktopViewLyrics), findsNothing);
+        expect(
+          find.descendant(of: panel, matching: find.text(nextTrack.title)),
+          findsOneWidget,
+        );
+        tester.view.physicalSize = const Size(1280, 540);
+        await tester.pumpAndSettle();
+        await tester.tap(option(strings.desktopTabLyricsShort));
+        await tester.pumpAndSettle();
+        expect(inline, findsOneWidget);
+        expect(
+          tester.getTopLeft(inline).dy,
+          greaterThan(tester.getBottomLeft(preview).dy),
+        );
+        expect(
+          find.descendant(of: panel, matching: find.text(nextTrack.title)),
+          findsNothing,
+        );
+        playback.changeTrack(nextTrack);
+        await tester.pumpAndSettle();
+        expect(inline, findsOneWidget);
+        expect(tester.takeException(), isNull);
+        playback.changeTrack(track);
+        await tester.pumpAndSettle();
+        await tester.tap(option(strings.desktopUpNextPreview));
+        await tester.pumpAndSettle();
+        expect(inline, findsNothing);
+        expect(
+          find.descendant(of: panel, matching: find.text(nextTrack.title)),
+          findsOneWidget,
+        );
+        tester.view.physicalSize = const Size(1280, 800);
+        await tester.pumpAndSettle();
         // Default right panel tab is nowPlaying and shows Up Next preview.
         expect(find.text(strings.desktopTabNowPlaying), findsOneWidget);
         expect(find.text(strings.desktopUpNextPreview), findsOneWidget);
 
         await tester.tap(find.byTooltip(strings.desktopCloseLabel).first);
         await tester.pumpAndSettle();
+        await resizeRoundTrip(open: false);
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getBool('desktop_right_open'), isFalse);
         expect(find.byType(DesktopRightPanel), findsNothing);
-        await tester.tap(find.text(strings.desktopPlayingPanel));
+        await tester.tap(find.byTooltip(strings.desktopOpenPlayingPanel));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 80));
         expect(find.byType(DesktopRightPanel), findsOneWidget);
@@ -508,6 +603,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text(strings.desktopUpNextPreview), findsOneWidget);
 
+        expect(prefs.getBool('desktop_right_open'), isTrue);
         // Rapidly switch right panel tabs without waiting for the slide.
         for (var cycle = 0; cycle < 4; cycle++) {
           for (final key in [
@@ -522,7 +618,7 @@ void main() {
         }
         await tester.pumpAndSettle();
         expect(find.byType(DesktopRightPanel), findsNothing);
-        await tester.tap(find.text(strings.desktopPlayingPanel));
+        await tester.tap(find.byTooltip(strings.desktopOpenPlayingPanel));
         await tester.pumpAndSettle();
         expect(find.text(strings.desktopUpNextPreview), findsOneWidget);
         // Reverse navigation before the previous transition finishes.
@@ -549,6 +645,7 @@ void main() {
         }
         await tester.pumpAndSettle();
         expect(find.byType(DesktopNowPlayingOverlay), findsNothing);
+        expect(panel, findsOneWidget);
         // Tap bottom-left artwork in DesktopPlayerBar -> opens DesktopNowPlayingOverlay cleanly.
         await tester.tap(find.byType(DesktopPlayerBar));
         await tester.pumpAndSettle();
@@ -559,6 +656,14 @@ void main() {
         expect(find.byType(DesktopCoverFlight), findsOneWidget);
         await tester.pumpAndSettle();
         expect(find.byType(DesktopCoverFlight), findsNothing);
+        final cover = find.byKey(const Key('desktop_classic_cover'));
+        expect(cover, findsOneWidget);
+        for (final opacity in tester.widgetList<Opacity>(
+          find.ancestor(of: cover, matching: find.byType(Opacity)),
+        )) {
+          expect(opacity.opacity, 1);
+        }
+
         expect(find.byType(DesktopNowPlayingOverlay), findsOneWidget);
         expect(tester.takeException(), isNull);
       } finally {
@@ -1028,6 +1133,15 @@ void main() {
 class _PlayingPlaybackNotifier extends PlaybackController {
   _PlayingPlaybackNotifier(this._state);
   final PlaybackStateData _state;
+  void changeTrack(rust_lib.Track? track) {
+    state = AsyncData(
+      PlaybackStateData(
+        currentTrack: track,
+        queue: _state.queue,
+        currentIndex: track == null ? 0 : _state.queue.indexOf(track),
+      ),
+    );
+  }
 
   @override
   Future<PlaybackStateData> build() async => _state;

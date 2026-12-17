@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lirvelo/core/app_lifecycle_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:lirvelo/playback/playback_backend.dart';
 import 'package:lirvelo/playback/playback_controller.dart';
@@ -287,6 +288,54 @@ void main() {
       expect(st.isEndOfTrack, isTrue);
       expect(st.remainingSeconds, isNull);
       expect(st.isActive, isTrue);
+    },
+  );
+
+  test(
+    'SleepTimerController uses coarse 1s foreground, single-shot background, 250ms fade, and 0 periodic timers for end-of-track',
+    () async {
+      var fakeNow = DateTime(2026, 12, 16, 12, 0, 0);
+      final spy = _SpyPlaybackBackend();
+      final container = ProviderContainer(
+        overrides: [
+          playbackControllerProvider.overrideWith(
+            () => _TestPlaybackController(spy),
+          ),
+          sleepTimerClockProvider.overrideWithValue(() => fakeNow),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(playbackControllerProvider.future);
+      final ctrl = container.read(sleepTimerControllerProvider.notifier);
+
+      // Foreground countdown schedules coarse 1s delay (not 250ms).
+      ctrl.startTimer(5);
+      expect(ctrl.lastScheduledDelay, const Duration(seconds: 1));
+
+      // Background transitions to single-shot directly to the 2.5s fade window.
+      container.read(appForegroundProvider.notifier).setForeground(false);
+      expect(
+        ctrl.lastScheduledDelay,
+        const Duration(minutes: 5) - const Duration(milliseconds: 2500),
+      );
+
+      // Entering final 2.5s switches to <=250ms fade cadence.
+      container.read(appForegroundProvider.notifier).setForeground(true);
+      fakeNow = fakeNow.add(
+        const Duration(minutes: 4, seconds: 58),
+      ); // 2000ms left
+      ctrl.onTick();
+      expect(ctrl.lastScheduledDelay, const Duration(milliseconds: 250));
+
+      // Adding minutes exits fade window and returns to 1s coarse cadence.
+      ctrl.addMinutes(2);
+      expect(ctrl.lastScheduledDelay, const Duration(seconds: 1));
+
+      // End-of-track mode uses 0 periodic timers.
+      ctrl.setEndOfTrack();
+      expect(ctrl.lastScheduledDelay, isNull);
+      ctrl.cancelTimer();
     },
   );
 }

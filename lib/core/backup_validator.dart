@@ -29,6 +29,7 @@ class BackupValidator {
     'textScale',
     'coverCornerStyle',
     'nowPlayingBgEffect',
+    'nowPlayingStyle',
     'pauseOnNoisy',
     'interruptionBehavior',
     'skipSeconds',
@@ -44,6 +45,7 @@ class BackupValidator {
     'lyricsAutoScroll',
     'japaneseTransliteration',
     'disableBuiltInDsp',
+    'experimentalAudioOffload',
     'nowPlayingSwipeUpAction',
     'autoContinue',
     'repeatMode',
@@ -51,6 +53,26 @@ class BackupValidator {
     'theme_animation_speed',
     'theme_pure_black',
   };
+
+  static const List<String> _nowPlayingStyleNames = [
+    'classic',
+    'fullBleed',
+    'minimalFocus',
+    'lyricsFirst',
+    'ambientMesh',
+  ];
+
+  /// Normalizes persisted or imported `nowPlayingStyle` values, falling back
+  /// cleanly to `'classic'` on unknown future variants.
+  static String normalizeNowPlayingStyle(Object? raw) {
+    if (raw is String && _nowPlayingStyleNames.contains(raw)) {
+      return raw;
+    }
+    if (raw is int && raw >= 0 && raw < _nowPlayingStyleNames.length) {
+      return _nowPlayingStyleNames[raw];
+    }
+    return 'classic';
+  }
 
   static Future<String> _readBoundedBackup(
     File file, {
@@ -199,6 +221,12 @@ class BackupValidator {
     final settings = <String, dynamic>{};
     for (final entry in decoded.entries) {
       final value = entry.value;
+      if (entry.key == 'nowPlayingStyle') {
+        if (value is String || value is int) {
+          settings[entry.key] = normalizeNowPlayingStyle(value);
+        }
+        continue;
+      }
       final valid = switch (expected[entry.key]) {
         bool() => value is bool,
         int() => value is int,
@@ -236,7 +264,9 @@ class BackupValidator {
     final sanitized = <String, dynamic>{};
     for (final entry in decoded.entries) {
       if (allowedSettingsKeys.contains(entry.key)) {
-        sanitized[entry.key] = entry.value;
+        sanitized[entry.key] = entry.key == 'nowPlayingStyle'
+            ? normalizeNowPlayingStyle(entry.value)
+            : entry.value;
       }
     }
     return sanitized;

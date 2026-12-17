@@ -4,6 +4,7 @@ import 'package:lirvelo/ui/components/lirvelo_toast.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -22,7 +23,50 @@ import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:lirvelo/theme/theme_controller.dart';
 import 'package:lirvelo/ui/onboarding/onboarding_screen.dart';
 import 'package:lirvelo/library/library_refresh.dart';
+import 'package:lirvelo/ui/components/artwork_thumbnail.dart';
 import 'package:lirvelo/ui/settings/settings_widgets.dart';
+
+@visibleForTesting
+Future<({int dbBytes, int coverBytes, int coverFiles})>
+computeBackupStorageStats({
+  required String dbPath,
+  required String coversPath,
+}) {
+  return Isolate.run(() {
+    var dbSize = 0;
+    try {
+      final dbFile = File(dbPath);
+      if (dbFile.existsSync()) {
+        dbSize += dbFile.lengthSync();
+      }
+      final walFile = File('$dbPath-wal');
+      if (walFile.existsSync()) {
+        dbSize += walFile.lengthSync();
+      }
+    } catch (_) {}
+
+    var coverBytes = 0;
+    var coverFiles = 0;
+    try {
+      final coversDir = Directory(coversPath);
+      if (coversDir.existsSync()) {
+        for (final entity in coversDir.listSync(
+          recursive: true,
+          followLinks: false,
+        )) {
+          if (entity is File) {
+            coverFiles++;
+            try {
+              coverBytes += entity.lengthSync();
+            } catch (_) {}
+          }
+        }
+      }
+    } catch (_) {}
+
+    return (dbBytes: dbSize, coverBytes: coverBytes, coverFiles: coverFiles);
+  });
+}
 
 class BackupSettingsScreen extends ConsumerStatefulWidget {
   const BackupSettingsScreen({super.key});
@@ -59,34 +103,16 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
     try {
       final dbPath = await AppPaths.databasePath();
       final coversPath = await AppPaths.coversDir();
-
-      int dbSize = 0;
-      final dbFile = File(dbPath);
-      if (dbFile.existsSync()) {
-        dbSize = dbFile.lengthSync();
-      }
-      final walFile = File('$dbPath-wal');
-      if (walFile.existsSync()) {
-        dbSize += walFile.lengthSync();
-      }
-
-      int coverBytes = 0;
-      int coverFiles = 0;
-      final coversDir = Directory(coversPath);
-      if (coversDir.existsSync()) {
-        for (final entity in coversDir.listSync(recursive: true)) {
-          if (entity is File) {
-            coverFiles++;
-            coverBytes += entity.lengthSync();
-          }
-        }
-      }
+      final stats = await computeBackupStorageStats(
+        dbPath: dbPath,
+        coversPath: coversPath,
+      );
 
       if (mounted) {
         setState(() {
-          _dbBytes = dbSize;
-          _coverCacheBytes = coverBytes;
-          _coverCacheFiles = coverFiles;
+          _dbBytes = stats.dbBytes;
+          _coverCacheBytes = stats.coverBytes;
+          _coverCacheFiles = stats.coverFiles;
           _storageLoading = false;
         });
       }
@@ -100,10 +126,11 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
     try {
       final coversPath = await AppPaths.coversDir();
       final coversDir = Directory(coversPath);
-      if (coversDir.existsSync()) {
+      if (await coversDir.exists()) {
         await coversDir.delete(recursive: true);
         await coversDir.create(recursive: true);
       }
+      ArtworkThumbnail.clearCoverValidityCache();
       PaintingBinding.instance.imageCache.clear();
       await _refreshStorageStats();
       if (mounted) {

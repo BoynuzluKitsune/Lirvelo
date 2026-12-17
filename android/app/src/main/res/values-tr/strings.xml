@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lirvelo</string>
+    <string name="widget_tap_to_play">Oynat</string>
+    <string name="widget_shuffle_action">Karıştır</string>
+    <string name="widget_up_next_label">Sıradakiler</string>
+    <string name="widget_queue_empty">Sıra boş</string>
+    <string name="widget_playlists_empty">Lirvelo’da bir çalma listesi oluştur</string>
+    <string name="widget_cd_cover">Albüm kapağı</string>
+    <string name="widget_cd_prev">Önceki şarkı</string>
+    <string name="widget_cd_play_pause">Oynat veya duraklat</string>
+    <string name="widget_cd_next">Sonraki şarkı</string>
+    <string name="widget_cd_shuffle">Karışık çalmayı aç veya kapat</string>
+    <string name="widget_desc_micro_pill">Kapağı ve şarkının ilerleyişini gör. Oynat, duraklat veya şarkı değiştir.</string>
+    <string name="widget_desc_studio_card">Albüm kapağını ve ses biçimini gör. Oynatmayı ve karışık çalmayı yönet.</string>
+    <string name="widget_desc_cover_tile">Albüm kapağını ve oynatma düğmelerini bir arada gör.</string>
+    <string name="widget_desc_up_next_desk">Oynatmayı yönet ve sıradaki üç şarkıdan birine geç.</string>
+    <string name="widget_desc_quick_mix_dock">Kütüphaneni karışık çal veya üç çalma listesinden birini başlat.</string>
+    <string name="widget_label_micro_pill">Lirvelo Mini Oynatıcı</string>
+    <string name="widget_label_studio_card">Lirvelo Stüdyo Kartı</string>
+    <string name="widget_label_cover_tile">Lirvelo Albüm Kapağı</string>
+    <string name="widget_label_up_next_desk">Lirvelo Sıradakiler</string>
+    <string name="widget_label_quick_mix_dock">Lirvelo Hızlı Karışım</string>
+    <string name="widget_sample_title">Mavi Saat</string>
+    <string name="widget_sample_artist">Mira Sol</string>
+    <string name="widget_sample_title_1">Gelgit</string>
+    <string name="widget_sample_artist_1">Lena Park</string>
+    <string name="widget_sample_title_2">Gece Yolu</string>
+    <string name="widget_sample_artist_2">Deniz Ekin</string>
+    <string name="widget_sample_title_3">İlk Işık</string>
+    <string name="widget_sample_artist_3">Nova Vale</string>
+    <string name="widget_sample_mix_1">Odak</string>
+    <string name="widget_sample_mix_2">Yolculuk</string>
+    <string name="widget_sample_mix_3">Sakin</string>
+    <string name="widget_sample_format">FLAC</string>
+</resources>

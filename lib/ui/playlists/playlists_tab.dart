@@ -1,4 +1,3 @@
-import 'package:lirvelo/ui/components/record_print.dart';
 import 'package:lirvelo/library/library_refresh.dart';
 import 'package:lirvelo/ui/components/motion_switcher.dart';
 import 'package:lirvelo/ui/components/motion_routes.dart';
@@ -1389,9 +1388,13 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                   // Pinned Favorites Card
                   Material(
                     key: const Key('playlists_favorites_card'),
-                    color: tokens.accentColor,
+                    color: tokens.surfaceColor,
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(tokens.cardRadius),
+                      borderRadius: BorderRadius.circular(tokens.radiusMd),
+                      side: BorderSide(
+                        color: tokens.borderColor.withValues(alpha: 0.65),
+                        width: 0.75,
+                      ),
                     ),
                     clipBehavior: Clip.antiAlias,
                     child: InkWell(
@@ -1402,25 +1405,26 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
-                          vertical: 11,
+                          vertical: 10,
                         ),
                         child: Row(
                           children: [
-                            RecordPrint(
-                              size: MediaQuery.sizeOf(context).width < 360
-                                  ? 54
-                                  : 76,
-                              label: tokens.secondaryAccentColor,
+                            Container(
+                              width: 42,
+                              height: 42,
+                              decoration: BoxDecoration(
+                                color: tokens.accentColor.withValues(
+                                  alpha: 0.14,
+                                ),
+                                borderRadius: BorderRadius.circular(
+                                  tokens.radiusSm,
+                                ),
+                              ),
+                              alignment: Alignment.center,
                               child: Icon(
                                 Icons.favorite_rounded,
-                                color:
-                                    ThemeData.estimateBrightnessForColor(
-                                          tokens.secondaryAccentColor,
-                                        ) ==
-                                        Brightness.dark
-                                    ? Colors.white
-                                    : Colors.black,
-                                size: 18,
+                                color: tokens.accentColor,
+                                size: 22,
                               ),
                             ),
                             const SizedBox(width: 12),
@@ -1433,9 +1437,9 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     style: tokens.displayStyle(
-                                      fontSize: 19,
+                                      fontSize: 16,
                                       fontWeight: FontWeight.w700,
-                                      color: tokens.onAccentColor,
+                                      color: tokens.textColor,
                                     ),
                                   ),
                                   const SizedBox(height: 2),
@@ -1447,7 +1451,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                                       fontSize: 12,
                                       fontWeight: FontWeight.w500,
                                       fontFeatures: kTabularFigures,
-                                      color: tokens.onAccentColor,
+                                      color: tokens.subtextColor,
                                     ),
                                   ),
                                 ],
@@ -1460,7 +1464,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                                 icon: Icon(
                                   Icons.shuffle_rounded,
                                   size: 19,
-                                  color: tokens.onAccentColor,
+                                  color: tokens.subtextColor,
                                 ),
                                 onPressed: () =>
                                     _playFavoritesDirect(shuffled: true),
@@ -1469,9 +1473,9 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                                 visualDensity: VisualDensity.compact,
                                 tooltip: strings.playAll,
                                 style: IconButton.styleFrom(
-                                  backgroundColor: tokens.onAccentColor
-                                      .withValues(alpha: 0.14),
+                                  backgroundColor: tokens.accentColor,
                                   foregroundColor: tokens.onAccentColor,
+                                  shape: const CircleBorder(),
                                 ),
                                 icon: const Icon(
                                   Icons.play_arrow_rounded,
@@ -1483,7 +1487,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                             ] else
                               Icon(
                                 Icons.chevron_right_rounded,
-                                color: tokens.onAccentColor,
+                                color: tokens.subtextColor,
                               ),
                           ],
                         ),

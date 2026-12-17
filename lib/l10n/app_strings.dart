@@ -1,4 +1,6 @@
 import 'package:lirvelo/core/app_version.dart';
+import 'package:lirvelo/settings/app_settings_controller.dart'
+    show NowPlayingStyle;
 
 import 'dart:ui' as ui;
 
@@ -13,6 +15,66 @@ class AppStrings {
   final AppLanguage language;
 
   bool get isTurkish => language == AppLanguage.tr;
+
+  // The Android launcher reads these from values[-tr]/strings.xml before Flutter starts.
+  Map<String, String> get androidWidgetStrings => {
+    'widget_tap_to_play': isTurkish ? 'Oynat' : 'Tap to play',
+    'widget_shuffle_action': isTurkish ? 'Karıştır' : 'Shuffle',
+    'widget_up_next_label': isTurkish ? 'Sıradakiler' : 'Up Next',
+    'widget_queue_empty': isTurkish ? 'Sıra boş' : 'Queue is empty',
+    'widget_playlists_empty': isTurkish
+        ? 'Lirvelo’da bir çalma listesi oluştur'
+        : 'Create a playlist in Lirvelo',
+    'widget_cd_cover': isTurkish ? 'Albüm kapağı' : 'Album cover',
+    'widget_cd_prev': isTurkish ? 'Önceki şarkı' : 'Previous track',
+    'widget_cd_play_pause': isTurkish ? 'Oynat veya duraklat' : 'Play or pause',
+    'widget_cd_next': isTurkish ? 'Sonraki şarkı' : 'Next track',
+    'widget_cd_shuffle': isTurkish
+        ? 'Karışık çalmayı aç veya kapat'
+        : 'Toggle shuffle',
+    'widget_desc_micro_pill': isTurkish
+        ? 'Kapağı ve şarkının ilerleyişini gör. Oynat, duraklat veya şarkı değiştir.'
+        : 'See the cover and song progress. Play, pause or skip tracks.',
+    'widget_desc_studio_card': isTurkish
+        ? 'Albüm kapağını ve ses biçimini gör. Oynatmayı ve karışık çalmayı yönet.'
+        : 'See the cover and audio format. Control playback and shuffle.',
+    'widget_desc_cover_tile': isTurkish
+        ? 'Albüm kapağını ve oynatma düğmelerini bir arada gör.'
+        : 'Show the album cover with compact playback controls.',
+    'widget_desc_up_next_desk': isTurkish
+        ? 'Oynatmayı yönet ve sıradaki üç şarkıdan birine geç.'
+        : 'Control playback and jump to any of the next three tracks.',
+    'widget_desc_quick_mix_dock': isTurkish
+        ? 'Kütüphaneni karışık çal veya üç çalma listesinden birini başlat.'
+        : 'Shuffle your library or start one of three playlists.',
+    'widget_label_micro_pill': isTurkish
+        ? 'Lirvelo Mini Oynatıcı'
+        : 'Lirvelo Micro Pill',
+    'widget_label_studio_card': isTurkish
+        ? 'Lirvelo Stüdyo Kartı'
+        : 'Lirvelo Studio Card',
+    'widget_label_cover_tile': isTurkish
+        ? 'Lirvelo Albüm Kapağı'
+        : 'Lirvelo Cover Tile',
+    'widget_label_up_next_desk': isTurkish
+        ? 'Lirvelo Sıradakiler'
+        : 'Lirvelo Up Next Desk',
+    'widget_label_quick_mix_dock': isTurkish
+        ? 'Lirvelo Hızlı Karışım'
+        : 'Lirvelo Quick Mix Dock',
+    'widget_sample_title': isTurkish ? 'Mavi Saat' : 'Blue Hour',
+    'widget_sample_artist': 'Mira Sol',
+    'widget_sample_title_1': isTurkish ? 'Gelgit' : 'Tides',
+    'widget_sample_artist_1': 'Lena Park',
+    'widget_sample_title_2': isTurkish ? 'Gece Yolu' : 'Night Drive',
+    'widget_sample_artist_2': 'Deniz Ekin',
+    'widget_sample_title_3': isTurkish ? 'İlk Işık' : 'First Light',
+    'widget_sample_artist_3': 'Nova Vale',
+    'widget_sample_mix_1': isTurkish ? 'Odak' : 'Focus',
+    'widget_sample_mix_2': isTurkish ? 'Yolculuk' : 'Road Trip',
+    'widget_sample_mix_3': isTurkish ? 'Sakin' : 'Chill',
+    'widget_sample_format': 'FLAC',
+  };
 
   // Tabs
   String get tabLibrary => isTurkish ? 'Kütüphane' : 'Library';
@@ -647,6 +709,12 @@ class AppStrings {
   String get disableBuiltInDspSubtitle => isTurkish
       ? 'Wavelet veya Poweramp EQ gibi harici ekolayzer uygulamalarıyla uyumluluk için dahili EQ ve ses yükseltmeyi kapatır'
       : 'Bypasses built-in EQ and loudness boost for external equalizer apps like Wavelet or Poweramp EQ';
+  String get experimentalAudioOffloadTitle => isTurkish
+      ? 'Donanım ses boşaltma (Deneysel)'
+      : 'Hardware audio offload (Experimental)';
+  String get experimentalAudioOffloadSubtitle => isTurkish
+      ? 'Ekran kapalıyken pil tasarrufu sağlar. Ekolayzer, ReplayGain veya özel oynatma hızı etkinken otomatik olarak devre dışı kalır.'
+      : 'Saves battery during screen-off playback. Automatically bypassed when Equalizer, ReplayGain, or custom playback speed is active.';
   String get eqResetFlat => isTurkish ? 'Düz sıfırla' : 'Reset flat';
   String get eqDspBypassedBanner => isTurkish
       ? 'Harici ekolayzer uyumluluğu için dahili ses işlemcisi kapalı.'
@@ -1449,6 +1517,45 @@ class AppStrings {
       isTurkish ? 'Son Güncellenen' : 'Recently Updated';
   String get desktopExcludeFolderHint =>
       isTurkish ? r'Örn: C:\Music\Sesli Notlar' : r'e.g. C:\Music\Voice Notes';
+
+  // Now Playing Layouts (v1.5.0 Phase 3)
+  String get nowPlayingStyleTitle =>
+      isTurkish ? 'Şimdi Çalıyor Düzeni' : 'Now Playing Style';
+  String get nowPlayingStyleSubtitle => isTurkish
+      ? 'Mobil ve masaüstü oynatma ekranı için görsel sahne seçin'
+      : 'Choose the visual stage for mobile and desktop playback';
+
+  String nowPlayingStyleName(NowPlayingStyle style) => switch (style) {
+    NowPlayingStyle.classic => isTurkish ? 'Klasik Plak' : 'Classic',
+    NowPlayingStyle.fullBleed => isTurkish ? 'Tam Ekran Kapak' : 'Full-Bleed',
+    NowPlayingStyle.minimalFocus =>
+      isTurkish ? 'Minimal Odak' : 'Minimal Focus',
+    NowPlayingStyle.lyricsFirst => isTurkish ? 'Söz Odaklı' : 'Lyrics-First',
+    NowPlayingStyle.ambientMesh => isTurkish ? 'Ambiyans Ağ' : 'Ambient Mesh',
+  };
+
+  String nowPlayingStyleDesc(NowPlayingStyle style) => switch (style) {
+    NowPlayingStyle.classic =>
+      isTurkish
+          ? 'Dönen plak, kapak ve dengeli kontroller'
+          : 'Spinning vinyl sleeve with balanced controls',
+    NowPlayingStyle.fullBleed =>
+      isTurkish
+          ? 'Tam ekran kapak ve sinematik alt kontrol paneli'
+          : 'Edge-to-edge cover art with editorial scrims',
+    NowPlayingStyle.minimalFocus =>
+      isTurkish
+          ? 'Geniş boşluklu, sade galeri düzeni'
+          : 'Distraction-free gallery layout with clean focus',
+    NowPlayingStyle.lyricsFirst =>
+      isTurkish
+          ? 'Geniş senkronize şarkı sözü sahnesi ve ince bar'
+          : 'Expansive synced lyrics stage with slim transport',
+    NowPlayingStyle.ambientMesh =>
+      isTurkish
+          ? 'Kapak paletinden türetilen çok duraklı ton geçişi'
+          : 'Multi-stop tonal mesh from the cover palette',
+  };
 }
 
 final appLanguageProvider = NotifierProvider<AppLanguageNotifier, AppLanguage>(

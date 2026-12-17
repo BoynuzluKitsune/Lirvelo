@@ -80,7 +80,6 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
   Timer? _alphabetCooldown;
   String? _pendingAlphabetLetter;
   List<rust.Track> _primaryTracks = const [];
-  double _shelfHeight = 0;
   double _primaryItemHeight = 64.0;
   final Set<int> _selectedTrackIds = {};
   int _lastSubTabIndex = 0;
@@ -238,7 +237,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
       return;
     }
     final topIdx =
-        ((_tracksScrollController.offset - _shelfHeight) / _primaryItemHeight)
+        (_tracksScrollController.offset / _primaryItemHeight)
             .floor()
             .clamp(0, _primaryTracks.length - 1);
     final letter = _normalizeLeadingChar(_primaryTracks[topIdx].title);
@@ -294,7 +293,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
       }
     });
     HapticFeedback.selectionClick();
-    final offset = (_shelfHeight + targetIdx * itemHeight).clamp(
+    final offset = (targetIdx * itemHeight).clamp(
       0.0,
       _tracksScrollController.position.maxScrollExtent,
     );
@@ -1608,75 +1607,6 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
     );
   }
 
-  Widget _albumShelf(
-    List<MapEntry<String, List<rust.Track>>> albums,
-    LirveloThemeTokens tokens,
-    double side,
-  ) {
-    return ListView.separated(
-      key: const PageStorageKey('library_album_shelf'),
-      scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
-      itemCount: albums.length,
-      separatorBuilder: (_, _) => const SizedBox(width: 12),
-      itemBuilder: (_, index) {
-        final entry = albums[index];
-        final cover = entry.value.firstWhere(
-          (track) => track.coverPath?.isNotEmpty == true,
-          orElse: () => entry.value.first,
-        );
-        return Tooltip(
-          excludeFromSemantics: true,
-          message: entry.key,
-          child: InkWell(
-            key: ValueKey('shelf_${entry.key}'),
-            borderRadius: BorderRadius.circular(tokens.radiusMd),
-            onTap: _selectedTrackIds.isNotEmpty
-                ? null
-                : () {
-                    setState(() => _selectedAlbumName = entry.key);
-                    ref
-                        .read(navigationBackProvider.notifier)
-                        .setLibraryUiState(albumDetailOpen: true);
-                    _tabController.animateTo(1);
-                    unawaited(ref.read(libraryProvider.notifier).setTab(1));
-                  },
-            child: SizedBox(
-              width: side,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  ArtworkThumbnail(
-                    sleeveName: entry.key,
-                    coverPath: cover.coverPath,
-                    cacheRevision: cover.fileModified.toInt(),
-                    size: side,
-                    radius: tokens.radiusMd,
-                    tokens: tokens,
-                  ),
-                  const SizedBox(height: 6),
-                  Expanded(
-                    child: Text(
-                      entry.key,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        height: 1.3,
-                        fontWeight: FontWeight.w600,
-                        color: tokens.textColor,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-
   Widget _buildTracksList(
     List<rust.Track> tracks,
     LirveloThemeTokens tokens,
@@ -1762,19 +1692,6 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
     final coverRadius = tokens.radiusSm;
     final isMultiSelecting = _selectedTrackIds.isNotEmpty;
     final size = MediaQuery.sizeOf(context);
-    final albums =
-        attachPrimaryScroller &&
-            !_searchExpanded &&
-            !isScanning &&
-            size.height >= 640 &&
-            size.width >= 340
-        ? _albumsFor(tracks, strings).entries
-              .where((e) => e.key != strings.unknownAlbum)
-              .take(24)
-              .toList()
-        : const <MapEntry<String, List<rust.Track>>>[];
-    final shelf = albums.length >= 2;
-    final sleeveSide = (size.width * .27).clamp(92.0, 136.0);
     final showScroller =
         attachPrimaryScroller &&
         alphabetic &&
@@ -1785,9 +1702,6 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
     if (attachPrimaryScroller) {
       _indexAlphabet(tracks);
       _primaryItemHeight = itemHeight;
-      _shelfHeight = shelf
-          ? sleeveSide + 28 + (scaler.scale(12) * 1.3).ceil()
-          : 0;
       if (_activeScrollLetter.value == null && tracks.isNotEmpty) {
         final first = _normalizeLeadingChar(tracks.first.title);
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1824,13 +1738,6 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                     ? _tracksScrollController
                     : null,
                 slivers: [
-                  if (shelf)
-                    SliverToBoxAdapter(
-                      child: SizedBox(
-                        height: _shelfHeight,
-                        child: _albumShelf(albums, tokens, sleeveSide),
-                      ),
-                    ),
                   SliverFixedExtentList.builder(
                     itemExtent: itemHeight,
                     addAutomaticKeepAlives: false,

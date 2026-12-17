@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:lirvelo/l10n/app_strings.dart';
@@ -67,6 +69,27 @@ class AudioSettingsScreen extends ConsumerWidget {
               activeThumbColor: tokens.accentColor,
               onChanged: settingsCtrl.setDisableBuiltInDsp,
             ),
+            if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) ...[
+              const SettingsDivider(),
+              SwitchListTile(
+                key: const Key('settings_experimental_audio_offload_switch'),
+                title: Text(
+                  strings.experimentalAudioOffloadTitle,
+                  style: TextStyle(
+                    color: tokens.textColor,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: Text(
+                  strings.experimentalAudioOffloadSubtitle,
+                  style: TextStyle(color: tokens.subtextColor, fontSize: 12),
+                ),
+                value: appSettings.experimentalAudioOffload,
+                activeThumbColor: tokens.accentColor,
+                onChanged: settingsCtrl.setExperimentalAudioOffload,
+              ),
+            ],
           ],
         ),
         const SizedBox(height: 20),

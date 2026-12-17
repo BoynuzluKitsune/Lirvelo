@@ -5,6 +5,7 @@ import 'package:lirvelo/l10n/app_strings.dart';
 import 'package:lirvelo/settings/app_settings_controller.dart';
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:lirvelo/theme/theme_controller.dart';
+import 'package:lirvelo/ui/settings/now_playing_style_picker.dart';
 import 'package:lirvelo/ui/settings/settings_widgets.dart';
 import 'package:lirvelo/ui/settings/theme_gallery_screen.dart';
 
@@ -146,6 +147,22 @@ class AppearanceSettingsScreen extends ConsumerWidget {
               ],
             ),
           ),
+        ),
+        const SizedBox(height: 20),
+
+        SettingsGroupHeader(title: strings.nowPlayingStyleTitle),
+        SettingsGroupCard(
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: NowPlayingStylePicker(
+                selected: appSettings.nowPlayingStyle,
+                onSelected: settingsCtrl.setNowPlayingStyle,
+                tokens: tokens,
+                strings: strings,
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 20),
 

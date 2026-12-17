@@ -1,0 +1,1 @@
+Choose from five Now Playing themes. All five home-screen widgets have new designs and previews in English and Turkish. Incremental MediaStore scans, smaller playback session writes and fewer widget updates reduce background work. Playback buffering and memory cleanup have also been tuned.

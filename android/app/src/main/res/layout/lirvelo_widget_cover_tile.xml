@@ -3,7 +3,8 @@
     android:id="@+id/sw_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:padding="4dp">
+    android:background="@drawable/lirvelo_widget_preview_bg"
+    android:clipToOutline="true">
 
     <ImageView
         android:id="@+id/sw_bg"
@@ -34,8 +35,8 @@
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
         android:orientation="vertical"
-        android:paddingStart="10dp"
-        android:paddingEnd="10dp"
+        android:paddingStart="3dp"
+        android:paddingEnd="3dp"
         android:paddingBottom="8dp">
 
         <LinearLayout
@@ -110,7 +111,7 @@
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:text="@string/app_name"
-                android:textColor="#FFFFFF"
+                android:textColor="#F5F7FA"
                 android:textSize="12.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -130,13 +131,14 @@
                 android:contentDescription="@string/widget_cd_prev"
                 android:padding="6dp"
                 android:scaleType="fitCenter"
+                android:tint="#F5F7FA"
                 android:src="@drawable/lirvelo_w_ic_prev" />
 
             <FrameLayout
                 android:layout_width="36dp"
                 android:layout_height="36dp"
-                android:layout_marginStart="8dp"
-                android:layout_marginEnd="8dp">
+                android:layout_marginStart="2dp"
+                android:layout_marginEnd="2dp">
 
                 <ImageView
                     android:id="@+id/sw_btn_play_bg"
@@ -153,6 +155,7 @@
                     android:contentDescription="@string/widget_cd_play_pause"
                     android:padding="7dp"
                     android:scaleType="fitCenter"
+                    android:tint="#14181F"
                     android:src="@drawable/lirvelo_w_ic_play" />
             </FrameLayout>
 
@@ -164,6 +167,7 @@
                 android:contentDescription="@string/widget_cd_next"
                 android:padding="6dp"
                 android:scaleType="fitCenter"
+                android:tint="#F5F7FA"
                 android:src="@drawable/lirvelo_w_ic_next" />
         </LinearLayout>
     </LinearLayout>

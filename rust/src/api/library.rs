@@ -257,6 +257,33 @@ pub(crate) fn open_connection(db_path: &str) -> Result<Connection, String> {
     Ok(conn)
 }
 
+#[flutter_rust_bridge::frb(ignore)]
+pub(crate) fn run_sqlite_idle_maintenance(
+    conn: &Connection,
+    checkpoint_wal: bool,
+) -> Result<(i64, i64, i64), String> {
+    conn.execute_batch("PRAGMA shrink_memory;")
+        .map_err(|e| e.to_string())?;
+    if !checkpoint_wal {
+        return Ok((0, 0, 0));
+    }
+    conn.query_row("PRAGMA wal_checkpoint(PASSIVE);", [], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+    })
+    .map_err(|e| e.to_string())
+}
+
+#[flutter_rust_bridge::frb(ignore)]
+pub(crate) fn shrink_pooled_connections(db_path: &str) {
+    if let Ok(mut pool) = get_pool().lock() {
+        if let Some(conns) = pool.get_mut(db_path) {
+            for conn in conns.iter() {
+                let _ = conn.execute_batch("PRAGMA shrink_memory;");
+            }
+        }
+    }
+}
+
 fn migrate(conn: &Connection) -> Result<(), String> {
     let version: i32 = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
@@ -1348,6 +1375,10 @@ pub fn scan_paths(
             let _ = sink.add(json);
         }
     })?;
+
+    let _ = run_sqlite_idle_maintenance(&conn, true);
+    drop(conn);
+    shrink_pooled_connections(&db_path);
 
     Ok(stats.total)
 }
@@ -3863,5 +3894,80 @@ mod tests {
             std_cover.as_deref(),
             Some("/data/user/0/com.lirvelo.app/files/covers/new.jpg")
         );
+    }
+
+    #[test]
+    fn sqlite_shrink_memory_and_passive_checkpoint_are_fast_and_safe_under_concurrent_reads() {
+        let dir = std::env::temp_dir().join(format!(
+            "lirvelo_shrink_bench_{}_{}",
+            std::process::id(),
+            now()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("shrink_bench.sqlite");
+        let db_str = db_path.to_string_lossy().to_string();
+
+        {
+            let conn = get_connection(&db_str).unwrap();
+            let tx = conn.unchecked_transaction().unwrap();
+            for i in 0..5000 {
+                tx.execute(
+                    "INSERT INTO tracks (path, title, artist, album, file_modified, file_size, added_at, search_text, norm_artist, norm_album)
+                     VALUES (?1, ?2, ?3, ?4, 1, 1024, 1, ?5, 'artist', 'album')",
+                    params![
+                        format!("/music/track_{i}.flac"),
+                        format!("Track {i}"),
+                        format!("Artist {}", i % 100),
+                        format!("Album {}", i % 50),
+                        format!("track {i} artist album")
+                    ],
+                )
+                .unwrap();
+            }
+            tx.commit().unwrap();
+        }
+
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut readers = Vec::new();
+        for _ in 0..4 {
+            let db_clone = db_str.clone();
+            let stop_clone = stop.clone();
+            readers.push(std::thread::spawn(move || {
+                let conn = open_connection(&db_clone).unwrap();
+                let mut count_sum = 0i64;
+                while !stop_clone.load(Ordering::Relaxed) {
+                    let count: i64 = conn
+                        .query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get(0))
+                        .unwrap();
+                    assert_eq!(count, 5000);
+                    count_sum += 1;
+                }
+                count_sum
+            }));
+        }
+
+        let conn = open_connection(&db_str).unwrap();
+        let mut samples_us = Vec::with_capacity(20);
+        for _ in 0..20 {
+            let start = Instant::now();
+            let (busy, _log, _checkpointed) =
+                run_sqlite_idle_maintenance(&conn, true).unwrap();
+            assert_eq!(busy, 0);
+            samples_us.push(start.elapsed().as_micros() as u64);
+        }
+
+        stop.store(true, Ordering::Relaxed);
+        let total_reads: i64 = readers.into_iter().map(|h| h.join().unwrap()).sum();
+        assert!(total_reads > 0);
+
+        samples_us.sort_unstable();
+        let median_us = samples_us[samples_us.len() / 2];
+        let max_us = *samples_us.last().unwrap();
+        eprintln!(
+            "BENCH_2C_SQLITE_MAINT: samples=20 median_us={median_us} max_us={max_us} concurrent_reads={total_reads}"
+        );
+        assert!(max_us < 100_000, "idle maintenance took {max_us}us");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

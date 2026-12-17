@@ -11,8 +11,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lirvelo/core/app_logger.dart';
 import 'package:lirvelo/core/app_paths.dart';
 import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/library/library_filter_controller.dart';
 import 'package:lirvelo/library/library_refresh.dart';
 import 'package:lirvelo/src/rust/api/library.dart' as rust;
+import 'package:lirvelo/ui/components/artwork_thumbnail.dart';
 
 const _nativeLibraryChannel = MethodChannel('com.lirvelo.app/library');
 
@@ -129,6 +131,8 @@ class LibraryController extends AsyncNotifier<LibraryState> {
   String? _dbPath;
   String? _cacheDir;
   bool _scanInFlight = false;
+  bool _scanForceFull = false;
+  String _scanExcludedSignature = '';
 
   bool get isScanInFlight => _scanInFlight;
 
@@ -172,11 +176,15 @@ class LibraryController extends AsyncNotifier<LibraryState> {
     if (defaultTargetPlatform == TargetPlatform.windows) {
       return scanDesktopRoots();
     }
+    final args = <String, Object?>{
+      if (const bool.fromEnvironment('LIRVELO_SCAN_TIMING')) 'scanTiming': true,
+      if (_scanForceFull) 'forceFull': true,
+      if (_scanExcludedSignature.isNotEmpty)
+        'excludedFoldersSignature': _scanExcludedSignature,
+    };
     return await _nativeLibraryChannel.invokeMapMethod<Object?, Object?>(
           'queryAudio',
-          const bool.fromEnvironment('LIRVELO_SCAN_TIMING')
-              ? const {'scanTiming': true}
-              : null,
+          args.isEmpty ? null : args,
         ) ??
         const {};
   }
@@ -360,9 +368,17 @@ class LibraryController extends AsyncNotifier<LibraryState> {
     }
   }
 
-  Future<void> scan() async {
+  Future<void> forceFullScan() => _runScan(forceFull: true);
+
+  Future<void> scan() => _runScan(forceFull: false);
+
+  Future<void> _runScan({required bool forceFull}) async {
     if (_scanInFlight) return;
     _scanInFlight = true;
+    _scanForceFull = forceFull;
+    final excluded = ref.read(libraryFilterProvider).excludedFolders.toList()
+      ..sort();
+    _scanExcludedSignature = excluded.join('|');
 
     final stopwatch = Stopwatch()..start();
     final current = state.value ?? const LibraryState();
@@ -397,6 +413,25 @@ class LibraryController extends AsyncNotifier<LibraryState> {
       const reportTiming = bool.fromEnvironment('LIRVELO_SCAN_TIMING');
       final channelTimer = reportTiming ? (Stopwatch()..start()) : null;
       final snapshot = await invokeQueryAudio();
+      if (snapshot['incrementalNoop'] == true &&
+          !forceFull &&
+          current.tracks.isNotEmpty &&
+          snapshot['permissionGranted'] == true) {
+        stopwatch.stop();
+        final durationMs = stopwatch.elapsedMilliseconds;
+        state = AsyncData(
+          (state.value ?? baseline).copyWith(
+            scanning: false,
+            scanDurationMs: durationMs,
+            clearError: true,
+          ),
+        );
+        appLog(
+          'LibraryController',
+          'incremental scan no-op in ${durationMs}ms',
+        );
+        return;
+      }
       if (channelTimer != null) {
         final nativeUs = snapshot['nativeQueryUs'];
         final roundTripUs = channelTimer.elapsedMicroseconds;
@@ -498,6 +533,7 @@ class LibraryController extends AsyncNotifier<LibraryState> {
       }
 
       stopwatch.stop();
+      ArtworkThumbnail.clearCoverValidityCache();
       final latest = state.value ?? baseline;
       final durationMs = stopwatch.elapsedMilliseconds;
       final refreshTimer = reportTiming ? (Stopwatch()..start()) : null;

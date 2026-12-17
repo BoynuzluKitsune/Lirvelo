@@ -41,6 +41,73 @@ class MediaKitPlayer extends AudioPlayerPlatform {
   /// The index that's currently playing
   int _currentIndex = 0;
   int _mutatingPlaylist = 0;
+  Future<void> _nativeTail = Future.value();
+  int _transitionGeneration = 0;
+  int _sourceGeneration = 0;
+  int? _requestedIndex;
+  Completer<void>? _jumpAck;
+  bool _released = false;
+
+  bool get _acceptEvents =>
+      !_released &&
+      _mediaOpened &&
+      _requestedIndex == null &&
+      _mutatingPlaylist == 0 &&
+      _player.state.playlist.index == _currentIndex &&
+      _currentMedia != null;
+
+  Future<void> _serialize(Future<void> Function() action) {
+    final operation = _nativeTail.then((_) async {
+      if (!_released) await action();
+    });
+    // A failed operation must not poison the next user's request.
+    _nativeTail = operation.catchError((Object _) {});
+    return operation;
+  }
+
+  int _beginTransition() {
+    final ack = _jumpAck;
+    if (ack != null && !ack.isCompleted) ack.complete();
+    _jumpAck = null;
+    _setPosition = null;
+    final pending = _loadCompleter;
+    if (pending != null && !pending.isCompleted) pending.complete(null);
+    return ++_transitionGeneration;
+  }
+
+  Future<void> _onPlaylist(Playlist snapshot) async {
+    if (_released || !_mediaOpened || _mutatingPlaylist > 0) return;
+    final index = snapshot.index;
+    if (index < 0 ||
+        index >= snapshot.medias.length ||
+        (_requestedIndex != null && index != _requestedIndex)) {
+      return;
+    }
+    final generation = _transitionGeneration;
+    final int? actual;
+    try {
+      actual = await playingIndex(_player);
+    } catch (error) {
+      if (!_released) _logger.warning('Cannot verify playing index', error);
+      return;
+    }
+    if (generation != _transitionGeneration ||
+        _mutatingPlaylist > 0 ||
+        actual != index ||
+        _player.state.playlist.index != index ||
+        snapshot.medias[index].uri != _currentMedia?.uri) {
+      return;
+    }
+    final ack = _jumpAck;
+    if (ack != null && !ack.isCompleted) ack.complete();
+    if (_requestedIndex != null || index == _currentIndex) return;
+    // Native gapless advance, including repeat wrap-around.
+    _currentIndex = index;
+    _bufferedPosition = _position = Duration.zero;
+    _setPosition = null;
+    _duration = _currentMedia?.extras?['overrideDuration'];
+    _updatePlaybackEvent();
+  }
 
   /// [LoadRequest.initialPosition] or [seek] request before [Player.play] was called and/or finished loading.
   Duration? _setPosition;
@@ -52,16 +119,18 @@ class MediaKitPlayer extends AudioPlayerPlatform {
     return medias[index];
   }
 
-  MediaKitPlayer(super.id) {
-    _player = Player(
-        configuration: PlayerConfiguration(
-      pitch: JustAudioMediaKit.pitch,
-      protocolWhitelist: JustAudioMediaKit.protocolWhitelist,
-      title: JustAudioMediaKit.title,
-      bufferSize: JustAudioMediaKit.bufferSize,
-      logLevel: JustAudioMediaKit.mpvLogLevel,
-      ready: () => _readyCompleter.complete(),
-    ));
+  MediaKitPlayer(super.id, {Player? player}) {
+    if (player != null) _readyCompleter.complete();
+    _player = player ??
+        Player(
+            configuration: PlayerConfiguration(
+          pitch: JustAudioMediaKit.pitch,
+          protocolWhitelist: JustAudioMediaKit.protocolWhitelist,
+          title: JustAudioMediaKit.title,
+          bufferSize: JustAudioMediaKit.bufferSize,
+          logLevel: JustAudioMediaKit.mpvLogLevel,
+          ready: () => _readyCompleter.complete(),
+        ));
 
     if (JustAudioMediaKit.prefetchPlaylist) {
       setProperty(_player, 'prefetch-playlist', 'yes');
@@ -69,16 +138,24 @@ class MediaKitPlayer extends AudioPlayerPlatform {
 
     _streamSubscriptions = [
       _player.stream.duration.listen((duration) {
+        if (!_acceptEvents || duration != _player.state.duration) return;
         if (_currentMedia?.extras?['overrideDuration'] != null) return;
 
         if (_setPosition != null && duration.inSeconds > 0) {
-          unawaited(_player.seek(_setPosition!));
+          final pending = _setPosition!;
+          final generation = _transitionGeneration;
+          unawaited(_serialize(() async {
+            if (generation == _transitionGeneration && _acceptEvents) {
+              await _player.seek(pending);
+            }
+          }));
           _setPosition = null;
         }
         _updateDuration(duration);
         _updatePlaybackEvent();
       }),
       _player.stream.position.listen((position) {
+        if (!_acceptEvents || position != _player.state.position) return;
         _position = position;
         final start = _currentMedia?.start;
         if (start != null) _position -= start;
@@ -86,6 +163,7 @@ class MediaKitPlayer extends AudioPlayerPlatform {
         _updatePlaybackEvent();
       }),
       _player.stream.buffering.listen((isBuffering) {
+        if (!_acceptEvents || isBuffering != _player.state.buffering) return;
         final start = _currentMedia?.start;
         if (!isBuffering && start != null && _bufferedPosition <= start) {
           // Not ready yet, will be triggered by _player.stream.buffer
@@ -112,6 +190,7 @@ class MediaKitPlayer extends AudioPlayerPlatform {
         _updatePlaybackEvent();
       }),
       _player.stream.buffer.listen((buffer) {
+        if (!_acceptEvents || buffer != _player.state.buffer) return;
         _bufferedPosition = buffer;
         // Detect ready for clipping audio source
         final start = _currentMedia?.start;
@@ -130,6 +209,7 @@ class MediaKitPlayer extends AudioPlayerPlatform {
         _dataController.add(PlayerDataMessage(volume: volume / 100.0));
       }),
       _player.stream.completed.listen((completed) {
+        if (!_acceptEvents || completed != _player.state.completed) return;
         _bufferedPosition = _position = Duration.zero;
         if (completed &&
             // is at the end of the [Playlist]
@@ -144,6 +224,7 @@ class MediaKitPlayer extends AudioPlayerPlatform {
         _updatePlaybackEvent();
       }),
       _player.stream.error.listen((error) {
+        if (_released) return;
         final errorUri = RegExp(r'Failed to open (.*)\.').firstMatch(error)?[1];
         if (errorUri == null || errorUri == _currentMedia?.uri) {
           _processingState = ProcessingStateMessage.idle;
@@ -156,15 +237,7 @@ class MediaKitPlayer extends AudioPlayerPlatform {
         }
         _logger.severe('ERROR OCCURRED: $error');
       }),
-      _player.stream.playlist.listen((playlist) {
-        if (_mutatingPlaylist > 0) return;
-        if (_currentIndex != playlist.index) {
-          _bufferedPosition = _position = Duration.zero;
-          _currentIndex = playlist.index;
-        }
-        _duration = _currentMedia?.extras?['overrideDuration'];
-        _updatePlaybackEvent();
-      }),
+      _player.stream.playlist.listen(_onPlaylist),
       _player.stream.playlistMode.listen((playlistMode) {
         _dataController.add(
             PlayerDataMessage(loopMode: _playlistModeToLoopMode(playlistMode)));
@@ -232,54 +305,64 @@ class MediaKitPlayer extends AudioPlayerPlatform {
 
   @override
   Future<LoadResponse> load(LoadRequest request) async {
-    _logger.finest('load(${request.toMap()})');
+    final generation = _beginTransition();
+    final source = ++_sourceGeneration;
+    _requestedIndex = null;
     _mediaOpened = false;
-    if (_loadCompleter != null && !_loadCompleter!.isCompleted) {
-      _loadCompleter!.complete(null);
-    }
-    final completer = Completer<Duration?>();
-    _loadCompleter = completer;
-    _currentIndex = request.initialIndex ?? 0;
-    _bufferedPosition = Duration.zero;
-    _position = Duration.zero;
+    final completer = _loadCompleter = Completer<Duration?>();
+    final index = _currentIndex = request.initialIndex ?? 0;
+    _position = _bufferedPosition = Duration.zero;
     _duration = null;
     _processingState = ProcessingStateMessage.loading;
     _errorCode = null;
     _errorMessage = null;
     _updatePlaybackEvent();
 
-    if (request.audioSourceMessage is ConcatenatingAudioSourceMessage) {
-      final audioSource =
-          request.audioSourceMessage as ConcatenatingAudioSourceMessage;
-      final playable = Playlist(
-          audioSource.children.map(_convertAudioSourceIntoMediaKit).toList(),
-          index: _currentIndex);
-
-      await _player.open(playable, play: _playing);
-    } else {
-      final playable =
-          _convertAudioSourceIntoMediaKit(request.audioSourceMessage);
-      _logger.finest('playable is ${playable.toString()}');
-      await _player.open(playable, play: _playing);
-    }
-    _mediaOpened = true;
-
-    if (request.initialPosition != null) {
-      _setPosition = _position = request.initialPosition!;
-    }
-
-    if (!_player.state.buffering && !completer.isCompleted) {
-      _processingState = ProcessingStateMessage.ready;
-      if (_duration == null) {
-        _updateDuration(_player.state.duration);
+    await _serialize(() async {
+      // A subsequent seek still needs this source. Only a load replaces it.
+      if (source != _sourceGeneration) return;
+      final message = request.audioSourceMessage;
+      final playable = message is ConcatenatingAudioSourceMessage
+          ? Playlist(
+              message.children.map(_convertAudioSourceIntoMediaKit).toList(),
+              index: index)
+          : _convertAudioSourceIntoMediaKit(message);
+      final play = _playing;
+      await _player.open(playable, play: play);
+      if (_released || source != _sourceGeneration) return;
+      _mediaOpened = true;
+      if (play != _playing) {
+        await (_playing ? _player.play() : _player.pause());
       }
-      completer.complete(_duration);
-    }
-
-    _updatePlaybackEvent();
+      if (generation != _transitionGeneration) return;
+      _position = request.initialPosition ?? Duration.zero;
+      if (_position > Duration.zero) {
+        final initial = _position + (_currentMedia?.start ?? Duration.zero);
+        if (_player.state.duration > Duration.zero) {
+          await _player.seek(initial);
+          if (generation != _transitionGeneration) return;
+        } else {
+          _setPosition = initial;
+        }
+      }
+      if (!_player.state.buffering && !completer.isCompleted) {
+        _processingState = ProcessingStateMessage.ready;
+        _updateDuration(_player.state.duration);
+        completer.complete(_duration);
+      }
+      _updatePlaybackEvent();
+    });
     final duration = await completer.future.timeout(
       const Duration(seconds: 10),
-      onTimeout: () => _duration,
+      onTimeout: () {
+        if (generation != _transitionGeneration) return null;
+        // just_audio also waits for a non-loading playback event.
+        if (_processingState == ProcessingStateMessage.loading) {
+          _processingState = ProcessingStateMessage.buffering;
+          _updatePlaybackEvent();
+        }
+        return _duration;
+      },
     );
     return LoadResponse(duration: duration);
   }
@@ -338,30 +421,63 @@ class MediaKitPlayer extends AudioPlayerPlatform {
 
   @override
   Future<SeekResponse> seek(SeekRequest request) async {
-    _logger.finest('seek(${request.toMap()})');
-    if (request.index != null) {
-      await _player.jump(request.index!);
-      if (!_playing) await _player.pause();
-    }
-
-    final position = request.position;
-    if (position != null) {
-      _position = position;
-
-      final start = _currentMedia?.start;
-      var nativePosition = position;
-      if (start != null) nativePosition += start;
-      if (_player.state.duration.inSeconds > 0) {
-        await _player.seek(nativePosition);
-      } else {
-        _setPosition = nativePosition;
+    final generation = _beginTransition();
+    // A position-only seek superseding a queued jump belongs to its target.
+    final index = _requestedIndex = request.index ?? _requestedIndex;
+    bool stale() => generation != _transitionGeneration;
+    await _serialize(() async {
+      if (stale()) return;
+      try {
+        if (index != null) {
+          final ack = _jumpAck = Completer<void>();
+          await _player.jump(index);
+          if (stale()) return;
+          if (!_playing) await _player.pause();
+          if (stale()) return;
+          // jump() sets playlist-pos. The playing file changes later.
+          if (_player.state.playlist.index != index ||
+              await playingIndex(_player) != index) {
+            await ack.future.timeout(const Duration(seconds: 10));
+          }
+          if (stale()) return;
+          _currentIndex = index;
+          _duration = _currentMedia?.extras?['overrideDuration'];
+          _bufferedPosition = Duration.zero;
+          _processingState = _player.state.buffering
+              ? ProcessingStateMessage.buffering
+              : ProcessingStateMessage.ready;
+        }
+        final position = request.position;
+        if (_processingState == ProcessingStateMessage.loading) {
+          _processingState = _player.state.buffering
+              ? ProcessingStateMessage.buffering
+              : ProcessingStateMessage.ready;
+        }
+        // Setting playlist-pos already starts a new file at zero. An extra
+        // seek before mpv finishes opening the demuxer fails on Windows.
+        if (position != null && (index == null || position != Duration.zero)) {
+          final nativePosition =
+              position + (_currentMedia?.start ?? Duration.zero);
+          if (nativePosition == Duration.zero ||
+              _player.state.duration > Duration.zero) {
+            await _player.seek(nativePosition);
+          } else {
+            _setPosition = nativePosition;
+          }
+        }
+        if (stale()) return;
+        _position = position ?? Duration.zero;
+        if (_duration == null && _player.state.duration > Duration.zero) {
+          _updateDuration(_player.state.duration);
+        }
+        _updatePlaybackEvent();
+      } finally {
+        if (!stale()) {
+          _jumpAck = null;
+          _requestedIndex = null;
+        }
       }
-    } else {
-      _position = Duration.zero;
-    }
-
-    // reset position on seek
-    _updatePlaybackEvent();
+    });
     return SeekResponse();
   }
 
@@ -431,6 +547,9 @@ class MediaKitPlayer extends AudioPlayerPlatform {
 
   Future<void> release() async {
     _logger.info('releasing player resources');
+    _released = true;
+    _beginTransition();
+    await _nativeTail;
     _mediaOpened = false;
     if (_loadCompleter != null && !_loadCompleter!.isCompleted) {
       _loadCompleter!.complete(null);

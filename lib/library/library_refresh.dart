@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lirvelo/ui/components/artwork_thumbnail.dart';
 
 typedef LibraryRefresh = ({int playlists, int backup});
 
@@ -15,6 +16,7 @@ class LibraryRefreshNotifier extends Notifier<LibraryRefresh> {
       state = (playlists: state.playlists + 1, backup: state.backup);
 
   void backupRestored() {
+    ArtworkThumbnail.clearCoverValidityCache();
     if (ref.mounted) {
       state = (playlists: state.playlists + 1, backup: state.backup + 1);
     }

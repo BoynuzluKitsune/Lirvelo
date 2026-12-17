@@ -2,25 +2,121 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:lirvelo/playback/lirvelo_audio_handler.dart';
 import 'package:lirvelo/playback/playback_backend.dart';
 import 'package:lirvelo/playback/queue_manager.dart';
+import 'package:lirvelo/playback/replay_gain_controller.dart';
 import 'package:lirvelo/src/rust/api/library.dart' as rust;
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Isolated ExoPlayer `AndroidLoadControl` constants for local flash/SD playback.
+/// Reduces Native Heap vs. just_audio's 50s default while keeping high-bitrate
+/// FLAC/WAV playback free of underruns.
+abstract final class LirveloAndroidAudioConfig {
+  static const Duration minBufferDuration = Duration(seconds: 15);
+  static const Duration maxBufferDuration = Duration(seconds: 30);
+  static const Duration bufferForPlaybackDuration = Duration(
+    milliseconds: 1000,
+  );
+  static const Duration bufferForPlaybackAfterRebufferDuration = Duration(
+    milliseconds: 2000,
+  );
+  static const int targetBufferBytes = 8 * 1024 * 1024; // 8 MiB
+  static const bool prioritizeTimeOverSizeThresholds = false;
+  static const Duration backBufferDuration = Duration.zero;
+
+  static AudioLoadConfiguration buildLocalLoadConfiguration() =>
+      const AudioLoadConfiguration(
+        androidLoadControl: AndroidLoadControl(
+          minBufferDuration: minBufferDuration,
+          maxBufferDuration: maxBufferDuration,
+          bufferForPlaybackDuration: bufferForPlaybackDuration,
+          bufferForPlaybackAfterRebufferDuration:
+              bufferForPlaybackAfterRebufferDuration,
+          targetBufferBytes: targetBufferBytes,
+          prioritizeTimeOverSizeThresholds: prioritizeTimeOverSizeThresholds,
+          backBufferDuration: backBufferDuration,
+        ),
+      );
+}
+
+/// Pure eligibility gate for ExoPlayer `AndroidAudioOffloadPreferences`.
+/// Offload is active only when explicitly opted-in on Android and no DSP,
+/// ReplayGain, or custom playback speed requires PCM processing.
+bool shouldEnableAudioOffload({
+  required bool experimentalAudioOffload,
+  required bool equalizerEnabled,
+  required ReplayGainMode replayGainMode,
+  required double replayGainPreAmpDb,
+  required double playbackSpeed,
+  bool isAndroid = true,
+  bool disableBuiltInDsp = false,
+}) {
+  if (!isAndroid || !experimentalAudioOffload || disableBuiltInDsp) {
+    return false;
+  }
+  if (equalizerEnabled) return false;
+  if (replayGainMode != ReplayGainMode.off) return false;
+  if (replayGainPreAmpDb.abs() > 0.001) return false;
+  if ((playbackSpeed - 1.0).abs() > 0.001) return false;
+  return true;
+}
+
+AndroidAudioOffloadPreferences buildAndroidAudioOffloadPreferences({
+  required bool enabled,
+}) => enabled
+    ? const AndroidAudioOffloadPreferences(
+        audioOffloadMode: AndroidAudioOffloadMode.enabled,
+        isGaplessSupportRequired: true,
+        isSpeedChangeSupportRequired: false,
+      )
+    : const AndroidAudioOffloadPreferences(
+        audioOffloadMode: AndroidAudioOffloadMode.disabled,
+      );
 
 class JustAudioBackend implements PlaybackBackend {
   JustAudioBackend._(this._handler);
 
   final LirveloAudioHandler _handler;
 
+  static Future<bool> _readInitialOffloadActive() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final rgIdx = (prefs.getInt('rg_mode') ?? ReplayGainMode.track.index)
+          .clamp(0, ReplayGainMode.values.length - 1);
+      return shouldEnableAudioOffload(
+        experimentalAudioOffload:
+            prefs.getBool('settings_experimental_audio_offload') ?? false,
+        equalizerEnabled: prefs.getBool('eq_enabled') ?? false,
+        replayGainMode: ReplayGainMode.values[rgIdx],
+        replayGainPreAmpDb: prefs.getDouble('rg_preamp') ?? 0.0,
+        playbackSpeed: prefs.getDouble('settings_playback_speed') ?? 1.0,
+        isAndroid: true,
+        disableBuiltInDsp: prefs.getBool('disable_built_in_dsp') ?? false,
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<JustAudioBackend> init({
     required String dbPath,
     required int Function() readSkipSeconds,
   }) async {
+    final loadConfig = Platform.isAndroid
+        ? LirveloAndroidAudioConfig.buildLocalLoadConfiguration()
+        : null;
+    final initialOffload = await _readInitialOffloadActive();
     final handler = Platform.isWindows
         ? LirveloAudioHandler(readSkipSeconds: readSkipSeconds)
         : await AudioService.init(
-            builder: () =>
-                LirveloAudioHandler(readSkipSeconds: readSkipSeconds),
+            builder: () => LirveloAudioHandler(
+              readSkipSeconds: readSkipSeconds,
+              audioLoadConfiguration: loadConfig,
+              androidAudioOffloadActive: initialOffload,
+            ),
             config: const AudioServiceConfig(
               androidNotificationChannelId: 'com.lirvelo.app.playback',
               androidNotificationChannelName: 'Lirvelo Playback Controls',
@@ -98,7 +194,8 @@ class JustAudioBackend implements PlaybackBackend {
   Future<void> removeFromQueue(int index) => _handler.removeFromQueue(index);
 
   @override
-  Future<void> clearQueueKeepingCurrent() => _handler.clearQueueKeepingCurrent();
+  Future<void> clearQueueKeepingCurrent() =>
+      _handler.clearQueueKeepingCurrent();
 
   @override
   Future<void> setShuffleMode(bool enabled) =>
@@ -140,6 +237,15 @@ class JustAudioBackend implements PlaybackBackend {
   );
 
   @override
+  void setWidgetProgressPolicy({
+    required bool active,
+    bool refreshNow = false,
+  }) => _handler.setWidgetProgressPolicy(
+    active: active,
+    refreshNow: refreshNow,
+  );
+
+  @override
   void setAutoContinueTrackFetcher(
     Future<List<rust.Track>> Function(Set<int> excludeIds)? fetcher,
   ) => _handler.setAutoContinueTrackFetcher(fetcher);
@@ -157,6 +263,10 @@ class JustAudioBackend implements PlaybackBackend {
   @override
   Future<void> setDspBypassed(bool bypassed) =>
       _handler.setDspBypassed(bypassed);
+
+  @override
+  Future<void> setAndroidAudioOffloadActive(bool enabled) =>
+      _handler.setAndroidAudioOffloadActive(enabled);
 
   @override
   void clearError() => _handler.clearError();

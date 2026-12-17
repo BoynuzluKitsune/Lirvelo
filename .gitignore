@@ -52,6 +52,7 @@ android/app/debug/
 android/app/release/
 
 # Built Binaries & Release Artifacts
+/dist/
 *.apk
 *.aab
 *.ipa

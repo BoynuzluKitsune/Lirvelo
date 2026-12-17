@@ -3,7 +3,7 @@
   <img src="assets/icon/logo.svg" width="104" height="104" alt="">
   <h1>Lirvelo</h1>
   <p><strong>Your music. Your space.</strong></p>
-  <p>An open-source, offline-first music player for your local collection on Android and Windows.</p>
+  <p>Offline-first music for Android and Windows desktop. One open-source Flutter and Rust codebase, zero telemetry.</p>
   <p>
     <strong><a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/latest">Download Android APK &amp; Windows EXE</a></strong>
   </p>
@@ -15,6 +15,21 @@
   <img src="docs/readme/screenshots/now-playing.png" width="216" alt="Now Playing screen with cover art and playback controls">
   <img src="docs/readme/screenshots/lyrics.png" width="216" alt="Time-synced lyrics with the current line highlighted">
 </p>
+
+## Download & Install
+
+Open [GitHub Releases](https://github.com/BoynuzluKitsune/Lirvelo/releases) and choose the files for the same release.
+
+- **Android 8+ (ARM64)** — Download `Lirvelo-v1.5.0-Android-arm64.apk` and open it to install. If you use F-Droid or IzzyOnDroid, search for `com.lirvelo.app` in your enabled repositories. Availability and update timing vary. Keep using the same source for updates because signing keys can differ.
+- **Windows 10/11 (x64)** — Download the single-file WPF wizard `Lirvelo-v1.5.0-Windows-x64-Setup.exe` and `SHA256SUMS.txt`. In PowerShell, run `Get-FileHash .\Lirvelo-v1.5.0-Windows-x64-Setup.exe -Algorithm SHA256` in the download folder. Compare the full hash with the matching filename in the checksum file.
+
+**Windows SmartScreen** may warn because this open-source installer is unsigned. Only choose **More info → Run anyway** if you trust the source and the hashes match. Stop if they differ.
+
+## New in [1.5.0](CHANGELOG.md)
+
+- **Windows desktop** brings libmpv playback, FFmpeg equalization, ReplayGain, Windows media controls (SMTC) and optional system tray playback.
+- **Five Now Playing themes** on mobile and desktop include a lyrics-first view and an animated ambient background.
+- **Android** gets five redesigned widgets in English and Turkish. Phase 1 and 2 optimizations reduce background work with smaller session writes, tuned playback buffers, memory cleanup and incremental MediaStore scans.
 
 ## Built for your local library
 
@@ -46,10 +61,10 @@ flutter doctor
 flutter doctor --android-licenses
 rustup target add --toolchain stable aarch64-linux-android
 flutter pub get
-flutter build apk --release --target-platform android-arm64
+flutter build apk --release --target-platform android-arm64 --split-per-abi
 ```
 
-Gradle builds the Rust library and writes the APK to `build/app/outputs/flutter-apk/app-release.apk`. If release signing is unconfigured, the local build uses the debug keystore. For Windows x64 builds and installer packaging, see [Windows build guide](docs/windows.md). See the [contributing guide](CONTRIBUTING.md) for checks and binding generation.
+Gradle builds the Rust library and writes the APK to `build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`. If release signing is unconfigured, the local build uses the debug keystore. For Windows x64 builds and installer packaging, see [Windows build guide](docs/windows.md). See the [contributing guide](CONTRIBUTING.md) for checks and binding generation.
 
 </details>
 

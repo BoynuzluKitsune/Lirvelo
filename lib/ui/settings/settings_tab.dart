@@ -1,4 +1,3 @@
-import 'package:lirvelo/ui/components/record_print.dart';
 import 'package:lirvelo/ui/components/motion_bottom_sheet.dart';
 import 'package:lirvelo/ui/components/motion_routes.dart';
 import 'package:lirvelo/core/online_consent.dart';
@@ -416,27 +415,14 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    strings.settingsTitle,
-                    style: tokens.displayStyle(
-                      fontSize: 31,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -1,
-                      color: tokens.textColor,
-                    ),
-                  ),
-                ),
-                ClipRect(
-                  child: Align(
-                    heightFactor: .54,
-                    alignment: Alignment.topCenter,
-                    child: RecordPrint(size: 82, label: tokens.accentColor),
-                  ),
-                ),
-              ],
+            Text(
+              strings.settingsTitle,
+              style: tokens.displayStyle(
+                fontSize: 31,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -1,
+                color: tokens.textColor,
+              ),
             ),
             const SizedBox(height: 14),
 

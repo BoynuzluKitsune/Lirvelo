@@ -35,11 +35,18 @@ class SleepTimerController extends Notifier<SleepTimerState> {
   Timer? _timer;
   DateTime? _endsAt;
   bool _expiring = false;
+  bool _inFadeWindow = false;
   int? _sleepTrackId;
   JustAudioBackend? _audio;
 
   @visibleForTesting
   DateTime? get endsAt => _endsAt;
+
+  @visibleForTesting
+  Duration? lastScheduledDelay;
+
+  @visibleForTesting
+  int tickCountForTest = 0;
 
   @visibleForTesting
   void onTick() => _handleTick();
@@ -49,17 +56,63 @@ class SleepTimerController extends Notifier<SleepTimerState> {
   @override
   SleepTimerState build() {
     ref.listen(appForegroundProvider, (previous, foreground) {
-      if (foreground) _handleTick();
+      if (_endsAt != null) {
+        _handleTick();
+      }
+    });
+    ref.listen(playbackControllerProvider, (_, _) {
+      if (state.isEndOfTrack) {
+        _handleTick();
+      }
     });
     ref.onDispose(() {
       _timer?.cancel();
+      _timer = null;
+      lastScheduledDelay = null;
       _audio?.onSleepTrackEnd = null;
       unawaited(_audio?.setSleepFadeGain(1));
     });
     return const SleepTimerState();
   }
 
+  void _resetFadeGainIfNeeded() {
+    if (_inFadeWindow) {
+      _inFadeWindow = false;
+      unawaited(_audio?.setSleepFadeGain(1));
+    }
+  }
+
+  void _scheduleNextTick(Duration delay) {
+    _timer?.cancel();
+    lastScheduledDelay = delay;
+    _timer = Timer(delay, _handleTick);
+  }
+
+  void _scheduleCountdownTick(int remainingMs) {
+    if (remainingMs <= _fadeWindowMs) {
+      _inFadeWindow = true;
+      _fade(remainingMs);
+      final fadeDelayMs = math.min(250, remainingMs).clamp(16, 250);
+      _scheduleNextTick(Duration(milliseconds: fadeDelayMs));
+      return;
+    }
+
+    _resetFadeGainIfNeeded();
+    final msUntilFade = remainingMs - _fadeWindowMs;
+    final isForeground = ref.read(appForegroundProvider);
+    if (!isForeground) {
+      _scheduleNextTick(Duration(milliseconds: msUntilFade));
+      return;
+    }
+
+    final msToNextSecond = remainingMs % 1000;
+    final coarseMs = msToNextSecond == 0 ? 1000 : msToNextSecond;
+    final delayMs = math.min(coarseMs, msUntilFade).clamp(50, 1000);
+    _scheduleNextTick(Duration(milliseconds: delayMs));
+  }
+
   void _handleTick() {
+    tickCountForTest++;
     final deadline = _endsAt;
     if (deadline != null) {
       final remainingMs = deadline.difference(_now()).inMilliseconds;
@@ -70,14 +123,23 @@ class SleepTimerController extends Notifier<SleepTimerState> {
         if (seconds != state.remainingSeconds) {
           state = SleepTimerState(remainingSeconds: seconds);
         }
-        _fade(remainingMs);
+        _scheduleCountdownTick(remainingMs);
       }
     } else if (state.isEndOfTrack) {
+      _timer?.cancel();
+      _timer = null;
+      lastScheduledDelay = null;
       final playback = ref.read(playbackControllerProvider).value;
       if (playback?.currentTrack?.id.toInt() != _sleepTrackId) {
         cancelTimer();
       } else if (playback != null && playback.duration > Duration.zero) {
-        _fade((playback.duration - playback.position).inMilliseconds);
+        final remainingMs = (playback.duration - playback.position).inMilliseconds;
+        if (remainingMs <= _fadeWindowMs) {
+          _inFadeWindow = true;
+          _fade(remainingMs);
+        } else {
+          _resetFadeGainIfNeeded();
+        }
       }
     }
   }
@@ -88,16 +150,15 @@ class SleepTimerController extends Notifier<SleepTimerState> {
     );
   }
 
-  void _startClock() {
+  void _attachAudioBackend() {
     _audio?.onSleepTrackEnd = null;
+    _inFadeWindow = false;
     unawaited(_audio?.setSleepFadeGain(1));
     final backend = ref.read(activePlaybackBackendProvider);
     _audio = backend is JustAudioBackend ? backend : null;
     _timer?.cancel();
-    _timer = Timer.periodic(
-      const Duration(milliseconds: 250),
-      (_) => _handleTick(),
-    );
+    _timer = null;
+    lastScheduledDelay = null;
   }
 
   void startTimer(int minutes) {
@@ -106,9 +167,10 @@ class SleepTimerController extends Notifier<SleepTimerState> {
       return;
     }
     final duration = Duration(minutes: minutes.clamp(1, 240));
-    _startClock();
+    _attachAudioBackend();
     _endsAt = _now().add(duration);
     state = SleepTimerState(remainingSeconds: duration.inSeconds);
+    _scheduleCountdownTick(duration.inMilliseconds);
   }
 
   void addMinutes(int minutes) {
@@ -123,7 +185,7 @@ class SleepTimerController extends Notifier<SleepTimerState> {
   }
 
   void setEndOfTrack() {
-    _startClock();
+    _attachAudioBackend();
     _endsAt = null;
     _sleepTrackId = ref
         .read(playbackControllerProvider)
@@ -133,12 +195,15 @@ class SleepTimerController extends Notifier<SleepTimerState> {
         .toInt();
     _audio?.onSleepTrackEnd = _expire;
     state = const SleepTimerState(isEndOfTrack: true);
+    _handleTick();
   }
 
   void cancelTimer() {
     _timer?.cancel();
     _timer = null;
+    lastScheduledDelay = null;
     _endsAt = null;
+    _inFadeWindow = false;
     _audio?.onSleepTrackEnd = null;
     unawaited(_audio?.setSleepFadeGain(1));
     state = const SleepTimerState();
@@ -148,7 +213,10 @@ class SleepTimerController extends Notifier<SleepTimerState> {
     if (_expiring || !state.isActive) return;
     _expiring = true;
     _timer?.cancel();
+    _timer = null;
+    lastScheduledDelay = null;
     _endsAt = null;
+    _inFadeWindow = false;
     _audio?.onSleepTrackEnd = null;
     state = const SleepTimerState();
     try {

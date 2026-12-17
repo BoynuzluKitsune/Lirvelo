@@ -119,6 +119,7 @@ class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
               {'outputPath': targetPath},
             );
       if (savedPath == null || savedPath.trim().isEmpty || !mounted) return;
+      ArtworkThumbnail.invalidateCoverPath(savedPath);
       try {
         await FileImage(File(savedPath)).evict();
       } catch (_) {}
@@ -158,6 +159,9 @@ class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
         coverUrl: coverToApply,
       );
 
+      ArtworkThumbnail.invalidateCoverPath(widget.track.coverPath);
+      ArtworkThumbnail.invalidateCoverPath(_pickedLocalCoverPath);
+      ArtworkThumbnail.invalidateCoverPath(updatedTrack.coverPath);
       if (_pickedLocalCoverPath != null) {
         try {
           await FileImage(File(_pickedLocalCoverPath!)).evict();

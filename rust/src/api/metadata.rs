@@ -15,7 +15,11 @@ use std::time::Duration;
 
 const MAX_COVER_DOWNLOAD_BYTES: u64 = 5 * 1024 * 1024; // 5 MiB
 const MAX_MB_SEARCH_RESPONSE_BYTES: u64 = 2 * 1024 * 1024; // 2 MiB
-const LIRVELO_USER_AGENT: &str = "Lirvelo/1.3.0 (https://github.com/BoynuzluKitsune/Lirvelo)";
+const LIRVELO_USER_AGENT: &str = concat!(
+    "Lirvelo/",
+    env!("CARGO_PKG_VERSION"),
+    " (https://github.com/BoynuzluKitsune/Lirvelo)"
+);
 static COVER_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 static MB_HTTP_CLIENT: OnceLock<Result<reqwest::blocking::Client, String>> = OnceLock::new();
 static COVER_HTTP_CLIENT: OnceLock<Result<reqwest::blocking::Client, String>> = OnceLock::new();

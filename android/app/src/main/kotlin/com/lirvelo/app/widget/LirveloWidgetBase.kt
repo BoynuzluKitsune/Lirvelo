@@ -63,6 +63,27 @@ abstract class LirveloWidgetBase : AppWidgetProvider() {
                 }
             }
         }
+        if (this is LirveloMicroPillWidget && appWidgetIds.isNotEmpty()) {
+            LirveloWidgetBridgePlugin.notifyWidgetTopologyChanged(appCtx, refreshProgress = true)
+        }
+    }
+
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        LirveloWidgetBridgePlugin.notifyWidgetTopologyChanged(
+            context,
+            refreshProgress = this is LirveloMicroPillWidget
+        )
+    }
+
+    override fun onDisabled(context: Context) {
+        super.onDisabled(context)
+        LirveloWidgetBridgePlugin.notifyWidgetTopologyChanged(context, refreshProgress = false)
+    }
+
+    override fun onDeleted(context: Context, appWidgetIds: IntArray) {
+        super.onDeleted(context, appWidgetIds)
+        LirveloWidgetBridgePlugin.notifyWidgetTopologyChanged(context, refreshProgress = false)
     }
 
     override fun onAppWidgetOptionsChanged(

@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Lirvelo</string>
     <string name="widget_tap_to_play">Tap to play</string>
-    <string name="widget_shuffle_action">Karıştır</string>
+    <string name="widget_shuffle_action">Shuffle</string>
     <string name="widget_up_next_label">Up Next</string>
     <string name="widget_queue_empty">Queue is empty</string>
     <string name="widget_playlists_empty">Create a playlist in Lirvelo</string>
@@ -11,9 +11,26 @@
     <string name="widget_cd_play_pause">Play or pause</string>
     <string name="widget_cd_next">Next track</string>
     <string name="widget_cd_shuffle">Toggle shuffle</string>
-    <string name="widget_desc_micro_pill">4x1 capsule bar with artwork, live playing wave, accent bar, and playback controls.</string>
-    <string name="widget_desc_studio_card">4x2 studio card with square cover, audio format badge, live playing wave, shuffle, and transport controls.</string>
-    <string name="widget_desc_cover_tile">2x2 artwork-first square tile with bottom controls and live playing indicator.</string>
-    <string name="widget_desc_up_next_desk">4x3 live queue desk with active track controls and next 3 tappable tracks.</string>
-    <string name="widget_desc_quick_mix_dock">4x2 quick dock with one-tap Shuffle card, Play/Pause, and 3 playlist shortcuts.</string>
+    <string name="widget_desc_micro_pill">See the cover and song progress. Play, pause or skip tracks.</string>
+    <string name="widget_desc_studio_card">See the cover and audio format. Control playback and shuffle.</string>
+    <string name="widget_desc_cover_tile">Show the album cover with compact playback controls.</string>
+    <string name="widget_desc_up_next_desk">Control playback and jump to any of the next three tracks.</string>
+    <string name="widget_desc_quick_mix_dock">Shuffle your library or start one of three playlists.</string>
+    <string name="widget_label_micro_pill">Lirvelo Micro Pill</string>
+    <string name="widget_label_studio_card">Lirvelo Studio Card</string>
+    <string name="widget_label_cover_tile">Lirvelo Cover Tile</string>
+    <string name="widget_label_up_next_desk">Lirvelo Up Next Desk</string>
+    <string name="widget_label_quick_mix_dock">Lirvelo Quick Mix Dock</string>
+    <string name="widget_sample_title">Blue Hour</string>
+    <string name="widget_sample_artist">Mira Sol</string>
+    <string name="widget_sample_title_1">Tides</string>
+    <string name="widget_sample_artist_1">Lena Park</string>
+    <string name="widget_sample_title_2">Night Drive</string>
+    <string name="widget_sample_artist_2">Deniz Ekin</string>
+    <string name="widget_sample_title_3">First Light</string>
+    <string name="widget_sample_artist_3">Nova Vale</string>
+    <string name="widget_sample_mix_1">Focus</string>
+    <string name="widget_sample_mix_2">Road Trip</string>
+    <string name="widget_sample_mix_3">Chill</string>
+    <string name="widget_sample_format">FLAC</string>
 </resources>

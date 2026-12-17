@@ -23,6 +23,7 @@ import 'package:lirvelo/ui/components/online_consent_dialog.dart';
 import 'package:lirvelo/ui/settings/backup_settings_screen.dart';
 import 'package:lirvelo/ui/settings/library_health_screen.dart';
 import 'package:lirvelo/ui/settings/lyrics_settings_screen.dart';
+import 'package:lirvelo/ui/settings/now_playing_style_picker.dart';
 import 'package:lirvelo/ui/settings/settings_widgets.dart';
 
 import 'desktop_brand.dart';
@@ -99,6 +100,7 @@ class _DesktopSettingsState extends ConsumerState<DesktopSettings> {
         strings.pureBlackTitle,
         strings.dynamicCoverThemeTitle,
         strings.nowPlayingBgTitle,
+        strings.nowPlayingStyleTitle,
         strings.densityTitle,
         strings.textScaleTitle,
         strings.startupTabTitle,
@@ -493,6 +495,44 @@ class _AppearanceSection extends ConsumerWidget {
               subtitle: strings.formatBadgesSubtitle,
               value: tokens.showFormatBadges,
               onChanged: ctrl.setShowFormatBadges,
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        _DesktopCard(
+          tokens: tokens,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    strings.nowPlayingStyleTitle,
+                    style: tokens.bodyStyle(
+                      color: tokens.textColor,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    strings.nowPlayingStyleSubtitle,
+                    style: tokens.bodyStyle(
+                      color: tokens.subtextColor,
+                      fontSize: 12,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  NowPlayingStylePicker(
+                    selected: settings.nowPlayingStyle,
+                    onSelected: settingsCtrl.setNowPlayingStyle,
+                    tokens: tokens,
+                    strings: strings,
+                    desktopShowcase: true,
+                  ),
+                ],
+              ),
             ),
           ],
         ),

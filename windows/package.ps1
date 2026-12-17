@@ -1,3 +1,4 @@
+param([string]$OutputDirectory = 'build/installer')
 $ErrorActionPreference = 'Stop'
 Set-Location "$PSScriptRoot/.."
 
@@ -10,6 +11,9 @@ foreach ($file in 'lirvelo.exe', 'rust_lib_lirvelo.dll', 'flutter_windows.dll', 
   if (!(Test-Path "$release/$file")) { throw "Missing $file" }
 }
 if (!(Get-ChildItem "$release/*mpv*.dll")) { throw 'Missing mpv runtime' }
+if ((Get-Item "$release/lirvelo.exe").VersionInfo.ProductVersion -ne $version) {
+  throw "Rebuild the Windows runner for v$version before packaging."
+}
 
 # Ship the x64 redistributable runtime app-local for clean Windows machines.
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
@@ -30,7 +34,8 @@ if (Test-Path 'THIRD_PARTY_LICENSES.md') { Copy-Item 'THIRD_PARTY_LICENSES.md' $
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (!(Test-Path $csc)) { throw "Missing .NET 4.8 C# compiler: $csc" }
 
-$outExe = "build/installer/Lirvelo-v$version-Windows-x64-Setup.exe"
+New-Item -ItemType Directory -Force -Path $OutputDirectory | Out-Null
+$outExe = Join-Path $OutputDirectory "Lirvelo-v$version-Windows-x64-Setup.exe"
 
 $wpfDir = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF'
 $versionSource = Join-Path $job 'AppVersion.cs'

@@ -26,7 +26,11 @@ const CIRCUIT_BREAKER_THRESHOLD: u32 = 3;
 pub(crate) const CIRCUIT_BREAKER_COOLDOWN_SECS: u64 = 5 * 60; // 5 minutes
 const MUSIXMATCH_TOKEN_TTL_SECS: u64 = 20 * 60;
 
-const LIRVELO_USER_AGENT: &str = "Lirvelo/1.3.0 (https://github.com/BoynuzluKitsune/Lirvelo)";
+const LIRVELO_USER_AGENT: &str = concat!(
+    "Lirvelo/",
+    env!("CARGO_PKG_VERSION"),
+    " (https://github.com/BoynuzluKitsune/Lirvelo)"
+);
 const BROWSER_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 const NETEASE_REFERER: &str = "https://music.163.com/";

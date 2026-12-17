@@ -36,6 +36,8 @@ const _kSidebarWidthPref = 'desktop_sidebar_width';
 const _kRightWidthPref = 'desktop_right_width';
 const _kPlaylistOrderPref = 'desktop_playlist_order';
 const _kDefaultSidebarWidth = 224.0;
+const _kRightOpenPref = 'desktop_right_open';
+const _kDockWidth = 1160.0;
 const _kDefaultRightWidth = 336.0;
 const _kSidebarCollapsedWidth = 58.0;
 const _kRightCollapsedWidth = 56.0;
@@ -69,6 +71,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   int _section = 0;
   final _searchFocus = FocusNode();
   bool? _panelOpenPreference;
+  bool _drawerOpen = false;
   DesktopRightTab _panelTab = DesktopRightTab.nowPlaying;
   double _sidebarWidth = _kDefaultSidebarWidth;
   double _rightWidth = _kDefaultRightWidth;
@@ -110,6 +113,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       final sw = prefs.getDouble(_kSidebarWidthPref);
       final rw = prefs.getDouble(_kRightWidthPref);
       setState(() {
+        _panelOpenPreference ??= prefs.getBool(_kRightOpenPref) ?? true;
         if (sw != null) {
           _sidebarWidth = sw < 136.0
               ? _kSidebarCollapsedWidth
@@ -349,15 +353,18 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     super.dispose();
   }
 
-  void _togglePanelTab(DesktopRightTab target, bool currentlyOpen) {
-    setState(() {
-      if (currentlyOpen && _panelTab == target) {
-        _panelOpenPreference = false;
-      } else {
-        _panelTab = target;
-        _panelOpenPreference = true;
-      }
-    });
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // A narrow window can explicitly open a drawer without forcing it on resize.
+    if (MediaQuery.sizeOf(context).width >= _kDockWidth) _drawerOpen = false;
+  }
+
+  Future<void> _savePanelOpen(bool open) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_kRightOpenPref, open);
+    } catch (_) {}
   }
 
   @override
@@ -371,29 +378,33 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
     final width = MediaQuery.sizeOf(context).width;
     final wideSidebar = width >= 920;
-    final dockRightPanel = width >= 1160;
-    final hasTrack = ref.watch(
-      playbackControllerProvider.select((a) => a.value?.currentTrack != null),
-    );
-    final panelOpen =
-        _panelOpenPreference ??
-        (dockRightPanel && hasTrack && widget.index == 0);
+    final dockRightPanel = width >= _kDockWidth;
+    final panelOpen = dockRightPanel
+        ? (_panelOpenPreference ?? true)
+        : _drawerOpen;
     final player = ref.read(playbackControllerProvider.notifier);
 
-    final showingCover =
-        panelOpen &&
-        _panelTab == DesktopRightTab.nowPlaying &&
-        (!dockRightPanel || _rightWidth >= 175);
-    void toggleCover() {
+    void setPanelOpen(bool open, [DesktopRightTab? tab]) {
       setState(() {
-        _panelTab = DesktopRightTab.nowPlaying;
-        _panelOpenPreference = !showingCover;
-        if (!showingCover && _rightWidth < 175) {
+        _panelOpenPreference = open;
+        _drawerOpen = !dockRightPanel && open;
+        if (tab != null) _panelTab = tab;
+        if (open && _rightWidth < 175) {
           _rightWidth = _kDefaultRightWidth;
           unawaited(_savePaneWidth(_kRightWidthPref, _rightWidth));
         }
       });
+      unawaited(_savePanelOpen(open));
     }
+
+    bool showing(DesktopRightTab tab) =>
+        panelOpen &&
+        _panelTab == tab &&
+        (!dockRightPanel || _rightWidth >= 175);
+    void togglePanelTab(DesktopRightTab tab) =>
+        setPanelOpen(!showing(tab), tab);
+    final showingCover = showing(DesktopRightTab.nowPlaying);
+    void toggleCover() => togglePanelTab(DesktopRightTab.nowPlaying);
 
     bool isTyping() =>
         _searchFocus.hasFocus ||
@@ -441,13 +452,13 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           LogicalKeyboardKey.keyQ,
           includeRepeats: false,
         ): () {
-          if (!isTyping()) _togglePanelTab(DesktopRightTab.queue, panelOpen);
+          if (!isTyping()) togglePanelTab(DesktopRightTab.queue);
         },
         const SingleActivator(
           LogicalKeyboardKey.keyL,
           includeRepeats: false,
         ): () {
-          if (!isTyping()) _togglePanelTab(DesktopRightTab.lyrics, panelOpen);
+          if (!isTyping()) togglePanelTab(DesktopRightTab.lyrics);
         },
         const SingleActivator(
           LogicalKeyboardKey.f11,
@@ -464,7 +475,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
           if (_nowPlayingOverlayOpen) {
             setState(() => _nowPlayingOverlayOpen = false);
           } else if (panelOpen && !dockRightPanel) {
-            setState(() => _panelOpenPreference = false);
+            setPanelOpen(false);
           }
         },
         const SingleActivator(LogicalKeyboardKey.mediaPlayPause):
@@ -519,6 +530,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                         children: [
                           // Left Sidebar (Floating Pane)
                           Container(
+                            key: const Key('desktop_left_sidebar'),
                             width: effectiveSidebarWidth,
                             color: tokens.backgroundColor,
                             padding: EdgeInsets.symmetric(
@@ -527,7 +539,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                             child: Column(
                               children: [
                                 SizedBox(
-                                  height: 58,
+                                  height: 46,
                                   child: Row(
                                     mainAxisAlignment: showExpandedSidebar
                                         ? MainAxisAlignment.spaceBetween
@@ -604,76 +616,44 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                     ],
                                   ),
                                 ),
-                                Expanded(
-                                  child: ListView(
-                                    primary: false,
-                                    padding: EdgeInsets.zero,
-                                    children: [
-                                      if (showExpandedSidebar)
-                                        Padding(
-                                          padding: const EdgeInsets.fromLTRB(
-                                            10,
-                                            6,
-                                            0,
-                                            6,
-                                          ),
-                                          child: Text(
-                                            strings.desktopNavCollection,
-                                            style: tokens.bodyStyle(
-                                              fontSize: 10,
-                                              letterSpacing: 1.4,
-                                              fontWeight: FontWeight.w700,
-                                              color: tokens.subtextColor,
-                                            ),
-                                          ),
-                                        ),
-                                      for (final (i, icon, title) in [
-                                        (
-                                          0,
-                                          Icons.music_note_rounded,
-                                          strings.desktopNavTracks,
-                                        ),
-                                        (
-                                          1,
-                                          Icons.album_outlined,
-                                          strings.desktopNavAlbums,
-                                        ),
-                                        (
-                                          2,
-                                          Icons.people_outline_rounded,
-                                          strings.desktopNavArtists,
-                                        ),
-                                        (
-                                          3,
-                                          Icons.folder_outlined,
-                                          strings.desktopNavFolders,
-                                        ),
-                                      ])
-                                        _SidebarLink(
-                                          icon: icon,
-                                          title: title,
-                                          active:
-                                              widget.index == 0 &&
-                                              _section == i,
-                                          wide: showExpandedSidebar,
-                                          tokens: tokens,
-                                          onTap: () {
-                                            setState(() => _section = i);
-                                            widget.select(0);
-                                          },
-                                        ),
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          vertical: 8,
-                                        ),
-                                        child: Divider(
-                                          color: tokens.borderColor.withValues(
-                                            alpha: 0.6,
-                                          ),
-                                          height: 1,
-                                        ),
-                                      ),
-                                      _SidebarLink(
+                                for (final (i, icon, title) in [
+                                  (
+                                    0,
+                                    Icons.music_note_rounded,
+                                    strings.desktopNavTracks,
+                                  ),
+                                  (
+                                    1,
+                                    Icons.album_outlined,
+                                    strings.desktopNavAlbums,
+                                  ),
+                                  (
+                                    2,
+                                    Icons.people_outline_rounded,
+                                    strings.desktopNavArtists,
+                                  ),
+                                  (
+                                    3,
+                                    Icons.folder_outlined,
+                                    strings.desktopNavFolders,
+                                  ),
+                                ])
+                                  _SidebarLink(
+                                    icon: icon,
+                                    title: title,
+                                    active: widget.index == 0 && _section == i,
+                                    wide: showExpandedSidebar,
+                                    tokens: tokens,
+                                    onTap: () {
+                                      setState(() => _section = i);
+                                      widget.select(0);
+                                    },
+                                  ),
+                                const SizedBox(height: 6),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: _SidebarLink(
                                         icon: Icons.queue_music_rounded,
                                         title: strings.tabPlaylists,
                                         active:
@@ -697,83 +677,57 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                           widget.select(1);
                                         },
                                       ),
-                                      if (showExpandedSidebar) ...[
-                                        Padding(
-                                          padding: const EdgeInsets.fromLTRB(
-                                            10,
-                                            12,
-                                            2,
-                                            4,
-                                          ),
-                                          child: Row(
-                                            children: [
-                                              Expanded(
-                                                child: Text(
-                                                  strings
-                                                      .desktopSidebarPlaylists,
-                                                  style: tokens.bodyStyle(
-                                                    fontSize: 10,
-                                                    letterSpacing: 1.4,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: tokens.subtextColor,
-                                                  ),
-                                                ),
-                                              ),
-                                              IconButton(
-                                                tooltip: strings
-                                                    .desktopCreatePlaylistTooltip,
-                                                onPressed: () => unawaited(
-                                                  _createSidebarPlaylist(
-                                                    strings,
-                                                  ),
-                                                ),
-                                                icon: Icon(
-                                                  Icons.add_rounded,
-                                                  size: 16,
-                                                  color: tokens.subtextColor,
-                                                ),
-                                                constraints:
-                                                    const BoxConstraints.tightFor(
-                                                      width: 24,
-                                                      height: 24,
-                                                    ),
-                                                padding: EdgeInsets.zero,
-                                              ),
-                                            ],
-                                          ),
+                                    ),
+                                    if (showExpandedSidebar)
+                                      IconButton(
+                                        tooltip: strings
+                                            .desktopCreatePlaylistTooltip,
+                                        onPressed: () => unawaited(
+                                          _createSidebarPlaylist(strings),
                                         ),
-                                        _SidebarLink(
-                                          icon: Icons.favorite_rounded,
-                                          iconColor:
-                                              tokens.secondaryAccentColor,
-                                          title: _favoritesCount > 0
-                                              ? '${strings.smartFavorites} ($_favoritesCount)'
-                                              : strings.smartFavorites,
-                                          active:
-                                              widget.index == 1 &&
-                                              ref
-                                                      .watch(
-                                                        desktopPlaylistNavProvider,
-                                                      )
-                                                      .type ==
-                                                  DesktopPlaylistTargetType
-                                                      .favorites,
-                                          wide: true,
-                                          tokens: tokens,
-                                          onTap: () {
-                                            ref
-                                                .read(
-                                                  desktopPlaylistNavProvider
-                                                      .notifier,
-                                                )
-                                                .openFavorites();
-                                            widget.select(1);
-                                          },
+                                        icon: Icon(
+                                          Icons.add_rounded,
+                                          size: 16,
+                                          color: tokens.subtextColor,
                                         ),
-                                        ReorderableListView.builder(
-                                          shrinkWrap: true,
-                                          physics:
-                                              const NeverScrollableScrollPhysics(),
+                                        constraints:
+                                            const BoxConstraints.tightFor(
+                                              width: 24,
+                                              height: 24,
+                                            ),
+                                        padding: EdgeInsets.zero,
+                                      ),
+                                  ],
+                                ),
+                                _SidebarLink(
+                                  icon: Icons.favorite_rounded,
+                                  iconColor: tokens.secondaryAccentColor,
+                                  title: _favoritesCount > 0
+                                      ? '${strings.smartFavorites} ($_favoritesCount)'
+                                      : strings.smartFavorites,
+                                  active:
+                                      widget.index == 1 &&
+                                      ref
+                                              .watch(desktopPlaylistNavProvider)
+                                              .type ==
+                                          DesktopPlaylistTargetType.favorites,
+                                  wide: showExpandedSidebar,
+                                  tokens: tokens,
+                                  onTap: () {
+                                    ref
+                                        .read(
+                                          desktopPlaylistNavProvider.notifier,
+                                        )
+                                        .openFavorites();
+                                    widget.select(1);
+                                  },
+                                ),
+                                const SizedBox(height: 6),
+                                Expanded(
+                                  child: showExpandedSidebar
+                                      ? ReorderableListView.builder(
+                                          primary: false,
+                                          padding: EdgeInsets.zero,
                                           buildDefaultDragHandles: false,
                                           itemCount: _sidebarPlaylists.length,
                                           onReorderItem:
@@ -824,96 +778,64 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                               },
                                             );
                                           },
-                                        ),
-                                      ] else ...[
-                                        _SidebarLink(
-                                          icon: Icons.favorite_rounded,
-                                          iconColor:
-                                              tokens.secondaryAccentColor,
-                                          title: strings.smartFavorites,
-                                          active:
-                                              widget.index == 1 &&
-                                              ref
-                                                      .watch(
-                                                        desktopPlaylistNavProvider,
+                                        )
+                                      : ListView(
+                                          primary: false,
+                                          padding: EdgeInsets.zero,
+                                          children: [
+                                            for (final pl in _sidebarPlaylists)
+                                              _CompactSidebarPlaylistButton(
+                                                playlist: pl,
+                                                coverPaths:
+                                                    _playlistCovers[pl.id
+                                                        .toInt()] ??
+                                                    const [],
+                                                customCoverPath: ref
+                                                    .watch(
+                                                      playlistCoversProvider,
+                                                    )
+                                                    .coverPathFor(
+                                                      pl.id.toInt(),
+                                                    ),
+                                                coverRevision: ref
+                                                    .watch(
+                                                      playlistCoversProvider,
+                                                    )
+                                                    .revisionFor(pl.id.toInt()),
+                                                active:
+                                                    widget.index == 1 &&
+                                                    ref
+                                                            .watch(
+                                                              desktopPlaylistNavProvider,
+                                                            )
+                                                            .type ==
+                                                        DesktopPlaylistTargetType
+                                                            .userPlaylist &&
+                                                    ref
+                                                            .watch(
+                                                              desktopPlaylistNavProvider,
+                                                            )
+                                                            .playlistId ==
+                                                        pl.id.toInt(),
+                                                tokens: tokens,
+                                                onTap: () {
+                                                  ref
+                                                      .read(
+                                                        desktopPlaylistNavProvider
+                                                            .notifier,
                                                       )
-                                                      .type ==
-                                                  DesktopPlaylistTargetType
-                                                      .favorites,
-                                          wide: false,
-                                          tokens: tokens,
-                                          onTap: () {
-                                            ref
-                                                .read(
-                                                  desktopPlaylistNavProvider
-                                                      .notifier,
-                                                )
-                                                .openFavorites();
-                                            widget.select(1);
-                                          },
+                                                      .openUserPlaylist(
+                                                        pl.id.toInt(),
+                                                        pl.name,
+                                                      );
+                                                  widget.select(1);
+                                                },
+                                              ),
+                                          ],
                                         ),
-                                        for (final pl in _sidebarPlaylists)
-                                          _CompactSidebarPlaylistButton(
-                                            playlist: pl,
-                                            coverPaths:
-                                                _playlistCovers[pl.id
-                                                    .toInt()] ??
-                                                const [],
-                                            customCoverPath: ref
-                                                .watch(playlistCoversProvider)
-                                                .coverPathFor(pl.id.toInt()),
-                                            coverRevision: ref
-                                                .watch(playlistCoversProvider)
-                                                .revisionFor(pl.id.toInt()),
-                                            active:
-                                                widget.index == 1 &&
-                                                ref
-                                                        .watch(
-                                                          desktopPlaylistNavProvider,
-                                                        )
-                                                        .type ==
-                                                    DesktopPlaylistTargetType
-                                                        .userPlaylist &&
-                                                ref
-                                                        .watch(
-                                                          desktopPlaylistNavProvider,
-                                                        )
-                                                        .playlistId ==
-                                                    pl.id.toInt(),
-                                            tokens: tokens,
-                                            onTap: () {
-                                              ref
-                                                  .read(
-                                                    desktopPlaylistNavProvider
-                                                        .notifier,
-                                                  )
-                                                  .openUserPlaylist(
-                                                    pl.id.toInt(),
-                                                    pl.name,
-                                                  );
-                                              widget.select(1);
-                                            },
-                                          ),
-                                      ],
-                                    ],
-                                  ),
                                 ),
-                                _SidebarLink(
-                                  icon: Icons.view_sidebar_outlined,
-                                  title: strings.desktopPlayingPanel,
-                                  active: showingCover,
-                                  wide: showExpandedSidebar,
-                                  tokens: tokens,
-                                  onTap: toggleCover,
-                                ),
-                                _SidebarLink(
-                                  icon: Icons.create_new_folder_outlined,
-                                  title: strings.desktopAddFolder,
-                                  active: false,
-                                  wide: showExpandedSidebar,
-                                  tokens: tokens,
-                                  onTap: _addFolder,
-                                ),
+                                const SizedBox(height: 6),
+
                                 _SidebarLink(
                                   icon: Icons.settings_outlined,
                                   title: strings.tabSettings,
@@ -1072,10 +994,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                                     ),
                                                   );
                                                 },
-                                                onClose: () => setState(
-                                                  () => _panelOpenPreference =
-                                                      false,
-                                                ),
+                                                onClose: () =>
+                                                    setPanelOpen(false),
                                               ),
                                             ),
                                           ],
@@ -1091,10 +1011,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                         children: [
                                           Positioned.fill(
                                             child: GestureDetector(
-                                              onTap: () => setState(
-                                                () => _panelOpenPreference =
-                                                    false,
-                                              ),
+                                              onTap: () => setPanelOpen(false),
                                               child: ColoredBox(
                                                 color: Colors.black.withValues(
                                                   alpha: 0.45,
@@ -1118,10 +1035,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                                 onSelectTab: (tab) => setState(
                                                   () => _panelTab = tab,
                                                 ),
-                                                onClose: () => setState(
-                                                  () => _panelOpenPreference =
-                                                      false,
-                                                ),
+                                                onClose: () =>
+                                                    setPanelOpen(false),
                                               ),
                                             ),
                                           ),
@@ -1151,9 +1066,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                         panelOpen: panelOpen,
                         activePanelTab: _panelTab,
                         onToggleQueue: () =>
-                            _togglePanelTab(DesktopRightTab.queue, panelOpen),
+                            togglePanelTab(DesktopRightTab.queue),
                         onToggleLyrics: () =>
-                            _togglePanelTab(DesktopRightTab.lyrics, panelOpen),
+                            togglePanelTab(DesktopRightTab.lyrics),
                       ),
                     ),
                   ],
@@ -1309,7 +1224,7 @@ class _SidebarLink extends StatelessWidget {
             hoverColor: tokens.elevatedSurfaceColor.withValues(alpha: 0.6),
             onTap: onTap,
             child: SizedBox(
-              height: 39,
+              height: 34,
               child: Row(
                 mainAxisAlignment: wide
                     ? MainAxisAlignment.start
@@ -1401,7 +1316,7 @@ class _SidebarPlaylistTileState extends State<_SidebarPlaylistTile> {
             hoverColor: tokens.elevatedSurfaceColor.withValues(alpha: 0.6),
             onTap: widget.onTap,
             child: SizedBox(
-              height: 36,
+              height: 32,
               child: Row(
                 children: [
                   const SizedBox(width: 8),

@@ -190,12 +190,14 @@ class DesktopArtwork extends StatelessWidget {
     required this.size,
     this.radius,
     this.seed,
+    this.cacheRevision = 0,
   });
 
   final String? coverPath;
   final double size;
   final double? radius;
   final String? seed;
+  final int cacheRevision;
 
   @override
   Widget build(BuildContext context) {
@@ -204,6 +206,7 @@ class DesktopArtwork extends StatelessWidget {
     if (coverPath != null && coverPath!.isNotEmpty) {
       return ArtworkThumbnail(
         coverPath: coverPath,
+        cacheRevision: cacheRevision,
         size: size,
         radius: effectiveRadius,
         tokens: tokens,

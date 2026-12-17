@@ -3,7 +3,8 @@
     android:id="@+id/sw_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:padding="4dp">
+    android:background="@drawable/lirvelo_w_pill_bg"
+    android:clipToOutline="true">
 
     <ImageView
         android:id="@+id/sw_bg"
@@ -26,14 +27,14 @@
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:paddingStart="10dp"
-            android:paddingTop="5dp"
+            android:paddingTop="2dp"
             android:paddingEnd="8dp"
-            android:paddingBottom="3dp">
+            android:paddingBottom="1dp">
 
             <ImageView
                 android:id="@+id/sw_cover"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
                 android:contentDescription="@string/widget_cd_cover"
                 android:scaleType="centerCrop"
                 android:src="@drawable/lirvelo_w_placeholder" />
@@ -118,7 +119,7 @@
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:text="@string/app_name"
-                        android:textColor="#ECF6FC"
+                        android:textColor="#F5F7FA"
                         android:textSize="13sp"
                         android:textStyle="bold" />
                 </LinearLayout>
@@ -130,7 +131,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="@string/widget_tap_to_play"
-                    android:textColor="#8EA7B8"
+                    android:textColor="#AEB8C7"
                     android:textSize="11sp" />
             </LinearLayout>
 
@@ -142,6 +143,7 @@
                 android:contentDescription="@string/widget_cd_prev"
                 android:padding="7dp"
                 android:scaleType="fitCenter"
+                android:tint="#F5F7FA"
                 android:src="@drawable/lirvelo_w_ic_prev" />
 
             <FrameLayout
@@ -165,6 +167,7 @@
                     android:contentDescription="@string/widget_cd_play_pause"
                     android:padding="7dp"
                     android:scaleType="fitCenter"
+                    android:tint="#14181F"
                     android:src="@drawable/lirvelo_w_ic_play" />
             </FrameLayout>
 
@@ -176,6 +179,7 @@
                 android:contentDescription="@string/widget_cd_next"
                 android:padding="7dp"
                 android:scaleType="fitCenter"
+                android:tint="#F5F7FA"
                 android:src="@drawable/lirvelo_w_ic_next" />
         </LinearLayout>
 

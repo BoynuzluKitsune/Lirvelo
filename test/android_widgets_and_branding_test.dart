@@ -1,8 +1,24 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lirvelo/l10n/app_strings.dart';
 
 void main() {
+  for (final language in AppLanguage.values) {
+    test('Android widget strings match AppStrings in ${language.name}', () {
+      final dir = language == AppLanguage.tr ? 'values-tr' : 'values';
+      final xml = File(
+        'android/app/src/main/res/$dir/strings.xml',
+      ).readAsStringSync();
+      final entries = RegExp(r'<string name="(widget_[^"]+)">([^<]+)</string>')
+          .allMatches(xml);
+      expect(
+        {for (final entry in entries) entry[1]!: entry[2]!},
+        AppStrings(language).androidWidgetStrings,
+      );
+    });
+  }
+
   final legacyBrand = String.fromCharCodes([109, 105, 117, 115, 105, 99]);
 
   group('Android 5-Widget Exact Count, Animations, Security & Lirvelo Branding', () {

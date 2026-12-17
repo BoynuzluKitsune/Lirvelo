@@ -3,7 +3,8 @@
     android:id="@+id/sw_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:padding="4dp">
+    android:background="@drawable/lirvelo_widget_preview_bg"
+    android:clipToOutline="true">
 
     <ImageView
         android:id="@+id/sw_bg"
@@ -38,6 +39,7 @@
                     android:layout_height="match_parent"
                     android:contentDescription="@null"
                     android:scaleType="fitXY"
+                    android:tint="#8CCBFF"
                     android:src="@drawable/lirvelo_w_row_bg" />
 
                 <LinearLayout
@@ -46,20 +48,21 @@
                     android:background="@drawable/lirvelo_w_ripple_rounded"
                     android:gravity="center"
                     android:orientation="vertical"
-                    android:padding="6dp">
+                    android:padding="2dp">
 
                     <ImageView
                         android:id="@+id/sw_quick_shuffle_icon"
-                        android:layout_width="22dp"
-                        android:layout_height="22dp"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
                         android:contentDescription="@string/widget_cd_shuffle"
+                        android:tint="#14181F"
                         android:src="@drawable/lirvelo_w_ic_shuffle" />
 
                     <TextView
                         android:id="@+id/sw_quick_shuffle_label"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
+                        android:layout_marginTop="1dp"
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:text="@string/widget_shuffle_action"
@@ -100,6 +103,7 @@
                         android:contentDescription="@string/widget_cd_play_pause"
                         android:padding="4dp"
                         android:scaleType="fitCenter"
+                        android:tint="#8CCBFF"
                         android:src="@drawable/lirvelo_w_ic_play" />
 
                     <FrameLayout
@@ -177,13 +181,14 @@
                 android:layout_height="match_parent"
                 android:gravity="center"
                 android:text="@string/widget_playlists_empty"
-                android:textColor="#8EA7B8"
+                android:textColor="#AEB8C7"
                 android:textSize="11.5sp"
-                android:visibility="gone" />
+                android:visibility="visible" />
 
             <!-- Playlist Row 0 -->
             <FrameLayout
                 android:id="@+id/sw_pl_row_0"
+                android:visibility="gone"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_marginBottom="4dp"
@@ -223,7 +228,7 @@
                         android:maxLines="1"
                         android:paddingStart="8dp"
                         android:paddingEnd="6dp"
-                        android:textColor="#ECF6FC"
+                        android:textColor="#F5F7FA"
                         android:textSize="12sp"
                         android:textStyle="bold" />
 
@@ -231,7 +236,7 @@
                         android:id="@+id/sw_pl_count_0"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:textColor="#8EA7B8"
+                        android:textColor="#AEB8C7"
                         android:textSize="10.5sp" />
                 </LinearLayout>
             </FrameLayout>
@@ -239,6 +244,7 @@
             <!-- Playlist Row 1 -->
             <FrameLayout
                 android:id="@+id/sw_pl_row_1"
+                android:visibility="gone"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_marginBottom="4dp"
@@ -278,7 +284,7 @@
                         android:maxLines="1"
                         android:paddingStart="8dp"
                         android:paddingEnd="6dp"
-                        android:textColor="#ECF6FC"
+                        android:textColor="#F5F7FA"
                         android:textSize="12sp"
                         android:textStyle="bold" />
 
@@ -286,7 +292,7 @@
                         android:id="@+id/sw_pl_count_1"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:textColor="#8EA7B8"
+                        android:textColor="#AEB8C7"
                         android:textSize="10.5sp" />
                 </LinearLayout>
             </FrameLayout>
@@ -294,6 +300,7 @@
             <!-- Playlist Row 2 -->
             <FrameLayout
                 android:id="@+id/sw_pl_row_2"
+                android:visibility="gone"
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_weight="1">
@@ -332,7 +339,7 @@
                         android:maxLines="1"
                         android:paddingStart="8dp"
                         android:paddingEnd="6dp"
-                        android:textColor="#ECF6FC"
+                        android:textColor="#F5F7FA"
                         android:textSize="12sp"
                         android:textStyle="bold" />
 
@@ -340,7 +347,7 @@
                         android:id="@+id/sw_pl_count_2"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:textColor="#8EA7B8"
+                        android:textColor="#AEB8C7"
                         android:textSize="10.5sp" />
                 </LinearLayout>
             </FrameLayout>

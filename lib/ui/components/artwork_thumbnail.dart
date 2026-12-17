@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -19,6 +20,8 @@ class ArtworkThumbnail extends StatelessWidget {
     this.cacheWidth,
     this.cacheRevision = 0,
     this.sleeveName,
+    this.filterQuality = FilterQuality.low,
+    this.preserveAspectDecode = false,
   });
 
   final String? coverPath;
@@ -30,21 +33,60 @@ class ArtworkThumbnail extends StatelessWidget {
   final int? cacheWidth;
   final int cacheRevision;
   final String? sleeveName;
+  final FilterQuality filterQuality;
+  final bool preserveAspectDecode;
 
   static String sleeveFor(String? album, String title) {
     final name = album?.trim();
     return name == null || name.isEmpty ? title : name;
   }
 
+  static const int maxCoverValidityCacheEntries = 2048;
+  static final LinkedHashMap<String, bool> _coverValidityCache =
+      LinkedHashMap<String, bool>();
+
+  @visibleForTesting
+  static int coverValidityDiskChecksForTest = 0;
+
+  @visibleForTesting
+  static int get coverValidityCacheLength => _coverValidityCache.length;
+
+  static void invalidateCoverPath(String? path) {
+    final trimmed = path?.trim();
+    if (trimmed == null || trimmed.isEmpty) return;
+    _coverValidityCache.remove(trimmed);
+  }
+
+  static void clearCoverValidityCache() {
+    _coverValidityCache.clear();
+  }
+
+  static void _putCoverValidity(String path, bool isValid) {
+    _coverValidityCache.remove(path);
+    if (_coverValidityCache.length >= maxCoverValidityCacheEntries) {
+      _coverValidityCache.remove(_coverValidityCache.keys.first);
+    }
+    _coverValidityCache[path] = isValid;
+  }
+
   static bool isValidCoverFile(String? path) {
     final trimmed = path?.trim();
     if (trimmed == null || trimmed.isEmpty) return false;
+    final cached = _coverValidityCache.remove(trimmed);
+    if (cached != null) {
+      _coverValidityCache[trimmed] = cached;
+      return cached;
+    }
+    coverValidityDiskChecksForTest++;
+    bool valid;
     try {
       final f = File(trimmed);
-      return f.existsSync() && f.lengthSync() > 0;
+      valid = f.existsSync() && f.lengthSync() > 0;
     } catch (_) {
-      return false;
+      valid = false;
     }
+    _putCoverValidity(trimmed, valid);
+    return valid;
   }
 
   @override
@@ -55,7 +97,9 @@ class ArtworkThumbnail extends StatelessWidget {
     final trimmedPath = coverPath?.trim();
     final hasValidCover = isValidCoverFile(trimmedPath);
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final decodeDim = cacheWidth ?? (size * dpr).ceil().clamp(64, 1024);
+    final decodeDim = preserveAspectDecode
+        ? (cacheWidth ?? (size * dpr).ceil().clamp(512, 1440))
+        : (cacheWidth ?? (size * dpr).ceil().clamp(64, 1024));
 
     final fallback = sleeveName != null
         ? DesktopSleeve(name: sleeveName!, size: size, radius: 0)
@@ -83,12 +127,17 @@ class ArtworkThumbnail extends StatelessWidget {
           ),
           child: hasValidCover
               ? Image(
-                  image: artworkImage(trimmedPath!, decodeDim, cacheRevision),
+                  image: preserveAspectDecode
+                      ? highResArtworkImage(trimmedPath!, decodeDim, cacheRevision)
+                      : artworkImage(trimmedPath!, decodeDim, cacheRevision),
                   key: ValueKey('art_${trimmedPath}_$cacheRevision'),
-                  filterQuality: FilterQuality.low,
+                  filterQuality: filterQuality,
                   fit: BoxFit.cover,
                   gaplessPlayback: false,
-                  errorBuilder: (_, _, _) => fallback,
+                  errorBuilder: (_, _, _) {
+                    _putCoverValidity(trimmedPath, false);
+                    return fallback;
+                  },
                 )
               : KeyedSubtree(
                   key: ValueKey(
@@ -106,6 +155,12 @@ class ArtworkThumbnail extends StatelessWidget {
 
 ImageProvider artworkImage(String path, int size, int revision) =>
     ResizeImage(_ArtworkFileImage(path, revision), width: size, height: size);
+
+ImageProvider highResArtworkImage(String path, int maxWidthPx, int revision) =>
+    ResizeImage(
+      _ArtworkFileImage(path, revision),
+      width: maxWidthPx.clamp(512, 1440),
+    );
 
 class _ArtworkFileImage extends FileImage {
   _ArtworkFileImage(String path, this.revision) : super(File(path));
@@ -132,6 +187,8 @@ class PlayerArtwork extends StatefulWidget {
     this.cacheRevision = 0,
     this.sleeveName,
     this.radius,
+    this.filterQuality = FilterQuality.low,
+    this.preserveAspectDecode = false,
   });
   final String? coverPath;
   final double size;
@@ -140,6 +197,8 @@ class PlayerArtwork extends StatefulWidget {
   final int cacheRevision;
   final String? sleeveName;
   final double? radius;
+  final FilterQuality filterQuality;
+  final bool preserveAspectDecode;
 
   @override
   State<PlayerArtwork> createState() => _PlayerArtworkState();
@@ -169,7 +228,9 @@ class _PlayerArtworkState extends State<PlayerArtwork> {
     final path = next.$1?.trim();
     if (path != null && path.isNotEmpty) {
       await precacheImage(
-        artworkImage(path, widget.cacheWidth, next.$2),
+        widget.preserveAspectDecode
+            ? highResArtworkImage(path, widget.cacheWidth, next.$2)
+            : artworkImage(path, widget.cacheWidth, next.$2),
         context,
         onError: (_, _) {},
       );
@@ -197,6 +258,8 @@ class _PlayerArtworkState extends State<PlayerArtwork> {
           cacheWidth: widget.cacheWidth,
           cacheRevision: _current.$2,
           radius: widget.radius,
+          filterQuality: widget.filterQuality,
+          preserveAspectDecode: widget.preserveAspectDecode,
         ),
       ),
     );

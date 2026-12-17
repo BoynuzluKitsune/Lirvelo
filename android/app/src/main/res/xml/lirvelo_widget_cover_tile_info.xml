@@ -7,7 +7,7 @@
     android:minResizeHeight="110dp"
     android:minResizeWidth="110dp"
     android:minWidth="120dp"
-    android:previewLayout="@layout/lirvelo_widget_cover_tile"
+    android:previewLayout="@layout/lirvelo_widget_cover_tile_preview"
     android:resizeMode="horizontal|vertical"
     android:targetCellHeight="2"
     android:targetCellWidth="2"

@@ -20,12 +20,32 @@ enum LyricsAlignment { left, center }
 
 enum NowPlayingSwipeUpAction { queue, lyrics }
 
+enum NowPlayingStyle {
+  classic,
+  fullBleed,
+  minimalFocus,
+  lyricsFirst,
+  ambientMesh;
+
+  static NowPlayingStyle decode(Object? raw) {
+    if (raw is String) {
+      for (final value in values) {
+        if (value.name == raw) return value;
+      }
+    } else if (raw is int && raw >= 0 && raw < values.length) {
+      return values[raw];
+    }
+    return classic;
+  }
+}
+
 class AppSettings {
   const AppSettings({
     this.listDensity = ListDensity.normal,
     this.textScale = AppTextScale.normal,
     this.coverCornerStyle = CoverCornerStyle.soft,
     this.nowPlayingBgEffect = NowPlayingBgEffect.subtle,
+    this.nowPlayingStyle = NowPlayingStyle.classic,
     this.pauseOnNoisy = true,
     this.interruptionBehavior = AudioInterruptionBehavior.duck,
     this.skipSeconds = 10,
@@ -40,6 +60,7 @@ class AppSettings {
     this.lyricsAutoScroll = true,
     this.japaneseTransliteration = true,
     this.disableBuiltInDsp = false,
+    this.experimentalAudioOffload = false,
     this.nowPlayingSwipeUpAction = NowPlayingSwipeUpAction.queue,
     this.minimizeToTrayOnClose = false,
     this.hasCompletedOnboarding = true,
@@ -50,6 +71,7 @@ class AppSettings {
   final AppTextScale textScale;
   final CoverCornerStyle coverCornerStyle;
   final NowPlayingBgEffect nowPlayingBgEffect;
+  final NowPlayingStyle nowPlayingStyle;
   final bool pauseOnNoisy;
   final AudioInterruptionBehavior interruptionBehavior;
   final int skipSeconds;
@@ -64,6 +86,7 @@ class AppSettings {
   final bool lyricsAutoScroll;
   final bool japaneseTransliteration;
   final bool disableBuiltInDsp;
+  final bool experimentalAudioOffload;
   final NowPlayingSwipeUpAction nowPlayingSwipeUpAction;
   final bool minimizeToTrayOnClose;
   final bool hasCompletedOnboarding;
@@ -110,6 +133,7 @@ class AppSettings {
     AppTextScale? textScale,
     CoverCornerStyle? coverCornerStyle,
     NowPlayingBgEffect? nowPlayingBgEffect,
+    NowPlayingStyle? nowPlayingStyle,
     bool? pauseOnNoisy,
     AudioInterruptionBehavior? interruptionBehavior,
     int? skipSeconds,
@@ -124,6 +148,7 @@ class AppSettings {
     bool? lyricsAutoScroll,
     bool? japaneseTransliteration,
     bool? disableBuiltInDsp,
+    bool? experimentalAudioOffload,
     NowPlayingSwipeUpAction? nowPlayingSwipeUpAction,
     bool? minimizeToTrayOnClose,
     bool? hasCompletedOnboarding,
@@ -134,6 +159,7 @@ class AppSettings {
       textScale: textScale ?? this.textScale,
       coverCornerStyle: coverCornerStyle ?? this.coverCornerStyle,
       nowPlayingBgEffect: nowPlayingBgEffect ?? this.nowPlayingBgEffect,
+      nowPlayingStyle: nowPlayingStyle ?? this.nowPlayingStyle,
       pauseOnNoisy: pauseOnNoisy ?? this.pauseOnNoisy,
       interruptionBehavior: interruptionBehavior ?? this.interruptionBehavior,
       skipSeconds: skipSeconds ?? this.skipSeconds,
@@ -149,6 +175,8 @@ class AppSettings {
       japaneseTransliteration:
           japaneseTransliteration ?? this.japaneseTransliteration,
       disableBuiltInDsp: disableBuiltInDsp ?? this.disableBuiltInDsp,
+      experimentalAudioOffload:
+          experimentalAudioOffload ?? this.experimentalAudioOffload,
       nowPlayingSwipeUpAction:
           nowPlayingSwipeUpAction ?? this.nowPlayingSwipeUpAction,
       minimizeToTrayOnClose:
@@ -164,6 +192,7 @@ class AppSettings {
     'textScale': textScale.index,
     'coverCornerStyle': coverCornerStyle.index,
     'nowPlayingBgEffect': nowPlayingBgEffect.index,
+    'nowPlayingStyle': nowPlayingStyle.name,
     'pauseOnNoisy': pauseOnNoisy,
     'interruptionBehavior': interruptionBehavior.index,
     'skipSeconds': skipSeconds,
@@ -180,6 +209,7 @@ class AppSettings {
     'lyricsAutoScroll': lyricsAutoScroll,
     'japaneseTransliteration': japaneseTransliteration,
     'disableBuiltInDsp': disableBuiltInDsp,
+    'experimentalAudioOffload': experimentalAudioOffload,
     'nowPlayingSwipeUpAction': nowPlayingSwipeUpAction.index,
   };
 }
@@ -194,6 +224,7 @@ class AppSettingsController extends Notifier<AppSettings> {
   static const _kTextScale = 'settings_text_scale';
   static const _kCoverCornerStyle = 'settings_cover_corner_style';
   static const _kNowPlayingBgEffect = 'settings_now_playing_bg_effect';
+  static const _kNowPlayingStyle = 'settings_now_playing_style';
   static const _kPauseOnNoisy = 'settings_pause_on_noisy';
   static const _kInterruptionBehavior = 'settings_interruption_behavior';
   static const _kSkipSeconds = 'settings_skip_seconds';
@@ -207,6 +238,8 @@ class AppSettingsController extends Notifier<AppSettings> {
   static const _kLyricsAutoScroll = 'settings_lyrics_auto_scroll';
   static const _kJapaneseTranslit = 'settings_japanese_translit';
   static const _kDisableBuiltInDsp = 'disable_built_in_dsp';
+  static const _kExperimentalAudioOffload =
+      'settings_experimental_audio_offload';
   static const _kNowPlayingSwipeUpAction = 'now_playing_swipe_up_action';
   static const _kMinimizeToTray = 'desktop_minimize_to_tray';
   static const _kOnboardingCompleted = 'settings_onboarding_completed';
@@ -246,6 +279,7 @@ class AppSettingsController extends Notifier<AppSettings> {
           NowPlayingBgEffect.values[(prefs.getInt(_kNowPlayingBgEffect) ??
                   NowPlayingBgEffect.subtle.index)
               .clamp(0, NowPlayingBgEffect.values.length - 1)],
+      nowPlayingStyle: NowPlayingStyle.decode(prefs.get(_kNowPlayingStyle)),
       pauseOnNoisy: prefs.getBool(_kPauseOnNoisy) ?? true,
       interruptionBehavior:
           AudioInterruptionBehavior.values[(prefs.getInt(
@@ -273,6 +307,8 @@ class AppSettingsController extends Notifier<AppSettings> {
       lyricsAutoScroll: prefs.getBool(_kLyricsAutoScroll) ?? true,
       japaneseTransliteration: prefs.getBool(_kJapaneseTranslit) ?? true,
       disableBuiltInDsp: prefs.getBool(_kDisableBuiltInDsp) ?? false,
+      experimentalAudioOffload:
+          prefs.getBool(_kExperimentalAudioOffload) ?? false,
       nowPlayingSwipeUpAction:
           NowPlayingSwipeUpAction.values[(prefs.getInt(
                     _kNowPlayingSwipeUpAction,
@@ -325,6 +361,12 @@ class AppSettingsController extends Notifier<AppSettings> {
     state = state.copyWith(nowPlayingBgEffect: effect);
     final prefs = await _ensurePrefs();
     await prefs.setInt(_kNowPlayingBgEffect, effect.index);
+  }
+
+  Future<void> setNowPlayingStyle(NowPlayingStyle style) async {
+    state = state.copyWith(nowPlayingStyle: style);
+    final prefs = await _ensurePrefs();
+    await prefs.setString(_kNowPlayingStyle, style.name);
   }
 
   Future<void> setPauseOnNoisy(bool value) async {
@@ -429,6 +471,12 @@ class AppSettingsController extends Notifier<AppSettings> {
     await prefs.setBool(_kDisableBuiltInDsp, value);
   }
 
+  Future<void> setExperimentalAudioOffload(bool value) async {
+    state = state.copyWith(experimentalAudioOffload: value);
+    final prefs = await _ensurePrefs();
+    await prefs.setBool(_kExperimentalAudioOffload, value);
+  }
+
   Future<void> setNowPlayingSwipeUpAction(
     NowPlayingSwipeUpAction action,
   ) async {
@@ -469,6 +517,9 @@ class AppSettingsController extends Notifier<AppSettings> {
           NowPlayingBgEffect.values.length - 1,
         )],
       );
+    }
+    if (map.containsKey('nowPlayingStyle')) {
+      await setNowPlayingStyle(NowPlayingStyle.decode(map['nowPlayingStyle']));
     }
     if (map['pauseOnNoisy'] is bool) {
       await setPauseOnNoisy(map['pauseOnNoisy'] as bool);
@@ -535,6 +586,11 @@ class AppSettingsController extends Notifier<AppSettings> {
     if (map['disableBuiltInDsp'] is bool) {
       await setDisableBuiltInDsp(map['disableBuiltInDsp'] as bool);
     }
+    if (map['experimentalAudioOffload'] is bool) {
+      await setExperimentalAudioOffload(
+        map['experimentalAudioOffload'] as bool,
+      );
+    }
     if (map['nowPlayingSwipeUpAction'] is int) {
       await setNowPlayingSwipeUpAction(
         NowPlayingSwipeUpAction.values[(map['nowPlayingSwipeUpAction'] as int)
@@ -560,6 +616,7 @@ class AppSettingsController extends Notifier<AppSettings> {
       prefs.remove(_kTextScale),
       prefs.remove(_kCoverCornerStyle),
       prefs.remove(_kNowPlayingBgEffect),
+      prefs.remove(_kNowPlayingStyle),
       prefs.remove(_kPauseOnNoisy),
       prefs.remove(_kInterruptionBehavior),
       prefs.remove(_kSkipSeconds),
@@ -573,6 +630,7 @@ class AppSettingsController extends Notifier<AppSettings> {
       prefs.remove(_kLyricsAutoScroll),
       prefs.remove(_kJapaneseTranslit),
       prefs.remove(_kDisableBuiltInDsp),
+      prefs.remove(_kExperimentalAudioOffload),
       prefs.remove(_kNowPlayingSwipeUpAction),
       prefs.remove(_kMinimizeToTray),
     ]);
