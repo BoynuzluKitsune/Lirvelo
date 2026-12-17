@@ -23,7 +23,7 @@ import 'package:lirvelo/ui/settings/settings_widgets.dart'
         SettingsGroupCard,
         SettingsSegmentedTile,
         kLirveloBuyMeACoffeeUrl,
-        openLirveloExternalUrl;
+        launchLirveloExternalUrlWithFeedback;
 import 'package:lirvelo/ui/settings/theme_gallery_screen.dart';
 
 class OnboardingScreen extends ConsumerStatefulWidget {
@@ -371,7 +371,11 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
                             onTap: () {
                               HapticFeedback.lightImpact();
                               unawaited(
-                                openLirveloExternalUrl(kLirveloBuyMeACoffeeUrl),
+                                launchLirveloExternalUrlWithFeedback(
+                                  context,
+                                  strings,
+                                  kLirveloBuyMeACoffeeUrl,
+                                ),
                               );
                             },
                             child: Padding(

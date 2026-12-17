@@ -204,7 +204,7 @@ void main() {
 
   group('Phase 3A: NowPlayingStyle persistence & backup compatibility', () {
     test(
-      'persists all 5 styles across restarts and resets to classic',
+      'persists all 5 styles across restarts and resets to ambientMesh',
       () async {
         for (final style in NowPlayingStyle.values) {
           SharedPreferences.setMockInitialValues({});
@@ -224,7 +224,7 @@ void main() {
           await c2.read(appSettingsProvider.notifier).resetToDefaults();
           expect(
             c2.read(appSettingsProvider).nowPlayingStyle,
-            NowPlayingStyle.classic,
+            NowPlayingStyle.ambientMesh,
           );
           c2.dispose();
         }
@@ -256,7 +256,7 @@ void main() {
         NowPlayingStyle.ambientMesh,
       );
 
-      // 2. Legacy backup without nowPlayingStyle remains valid & leaves/defaults classic
+      // 2. Legacy backup without nowPlayingStyle remains valid & leaves default ambientMesh or preserves saved classic
       SharedPreferences.setMockInitialValues({});
       final legacyContainer = ProviderContainer();
       addTearDown(legacyContainer.dispose);
@@ -265,6 +265,16 @@ void main() {
             jsonEncode({'skipSeconds': 15, 'playbackSpeed': 1.25}),
           );
       expect(legacySanitized.containsKey('nowPlayingStyle'), isFalse);
+      await legacyContainer
+          .read(appSettingsProvider.notifier)
+          .applyJson(legacySanitized);
+      expect(
+        legacyContainer.read(appSettingsProvider).nowPlayingStyle,
+        NowPlayingStyle.ambientMesh,
+      );
+      await legacyContainer
+          .read(appSettingsProvider.notifier)
+          .setNowPlayingStyle(NowPlayingStyle.classic);
       await legacyContainer
           .read(appSettingsProvider.notifier)
           .applyJson(legacySanitized);

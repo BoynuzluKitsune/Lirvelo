@@ -226,15 +226,17 @@ class _PlayerArtworkState extends State<PlayerArtwork> {
   Future<void> _load((String?, int, String?) next) async {
     final generation = ++_generation;
     final path = next.$1?.trim();
-    if (path != null && path.isNotEmpty) {
-      await precacheImage(
-        widget.preserveAspectDecode
-            ? highResArtworkImage(path, widget.cacheWidth, next.$2)
-            : artworkImage(path, widget.cacheWidth, next.$2),
-        context,
-        onError: (_, _) {},
-      );
+    if (path == null || path.isEmpty) {
+      if (mounted && generation == _generation) setState(() => _current = next);
+      return;
     }
+    await precacheImage(
+      widget.preserveAspectDecode
+          ? highResArtworkImage(path, widget.cacheWidth, next.$2)
+          : artworkImage(path, widget.cacheWidth, next.$2),
+      context,
+      onError: (_, _) {},
+    );
     if (mounted && generation == _generation) setState(() => _current = next);
   }
 

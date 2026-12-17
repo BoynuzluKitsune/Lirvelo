@@ -1960,11 +1960,7 @@ class _AboutSection extends ConsumerWidget {
     BuildContext context,
     AppStrings strings,
     String url,
-  ) async {
-    if (!await openLirveloExternalUrl(url) && context.mounted) {
-      LirveloToast.show(ToastMessage(content: Text(strings.openLinkFailed)));
-    }
-  }
+  ) => launchLirveloExternalUrlWithFeedback(context, strings, url);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

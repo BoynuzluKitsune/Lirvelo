@@ -258,6 +258,23 @@ class AppStrings {
   String get modeLatin => isTurkish ? 'Aa Latin' : 'Aa Latin';
   String get noLyricsSaved =>
       isTurkish ? 'Şarkı sözü bulunamadı' : 'No lyrics saved';
+  String get lyricsNotFoundTitle =>
+      isTurkish ? 'Şarkı sözü bulunamadı' : 'No lyrics found';
+  String get lyricsLoadingLabel =>
+      isTurkish ? 'Şarkı sözleri aranıyor...' : 'Searching for lyrics...';
+  String get lyricsLoadErrorTitle =>
+      isTurkish ? 'Şarkı sözleri yüklenemedi' : 'Couldn\'t load lyrics';
+  String get lyricsLoadErrorSubtitle => isTurkish
+      ? 'Çevrimdışı olabilirsiniz veya söz sağlayıcısı yanıt vermedi.'
+      : 'You may be offline or the lyrics provider did not respond.';
+  String get lyricsOnlineConsentTitle => isTurkish
+      ? 'Çevrimiçi söz araması kapalı'
+      : 'Online lyrics search is off';
+  String get lyricsOnlineConsentSubtitle => isTurkish
+      ? 'Çevrimiçi söz getirmek için izin verin veya menüden manuel ekleyin.'
+      : 'Allow online connections to fetch lyrics, or add them from the menu.';
+  String get lyricsActionsMenuTooltip =>
+      isTurkish ? 'Söz seçenekleri' : 'Lyrics options';
   String get retry => isTurkish ? 'Tekrar Dene' : 'Retry';
   String get searchLyrics => isTurkish ? 'Söz Ara' : 'Search Lyrics';
   String get retryLyrics => isTurkish ? 'Yeniden Dene' : 'Retry';
@@ -1203,6 +1220,10 @@ class AppStrings {
       isTurkish ? 'GitHub Deposu' : 'GitHub Repository';
   String get openLinkFailed =>
       isTurkish ? 'Bağlantı açılamadı' : 'Could not open link';
+  String get copyLinkAction =>
+      isTurkish ? 'Bağlantıyı Kopyala' : 'Copy Link';
+  String get linkCopied =>
+      isTurkish ? 'Bağlantı kopyalandı' : 'Link copied';
   String lyricsRomajiCycleTooltip(String modeLabel) =>
       isTurkish ? 'Okunuş: $modeLabel' : 'Transliteration: $modeLabel';
   String get onboardingSupportFootnote => isTurkish

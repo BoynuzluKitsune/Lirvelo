@@ -159,6 +159,11 @@ void _applyConsent(bool granted) {
   _onlineConsent.value = granted;
 }
 
+@visibleForTesting
+void setOnlineConsentForTest(bool granted) {
+  _onlineConsent.value = granted;
+}
+
 Future<void> loadOnlineConsent() async {
   try {
     final prefs = await SharedPreferences.getInstance();

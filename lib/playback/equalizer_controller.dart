@@ -132,6 +132,7 @@ class EqualizerController extends Notifier<EqualizerState> {
 
   Future<void>? _pendingIo;
   bool _prefsLoaded = false;
+  bool _hasPendingBandPersist = false;
 
   @visibleForTesting
   Future<void> waitForPendingIo() async {
@@ -308,14 +309,14 @@ class EqualizerController extends Notifier<EqualizerState> {
     }
   }
 
-  Future<void> _saveAndApply() async {
+  Future<void> _savePrefs(EqualizerState snapshot) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_kEnabledKey, state.enabled);
-      await prefs.setString(_kPresetKey, state.presetName);
+      await prefs.setBool(_kEnabledKey, snapshot.enabled);
+      await prefs.setString(_kPresetKey, snapshot.presetName);
       await prefs.setStringList(
         _kBandGainsKey,
-        state.bandGains.map((g) => g.toStringAsFixed(1)).toList(),
+        snapshot.bandGains.map((g) => g.toStringAsFixed(1)).toList(),
       );
     } catch (e, st) {
       appLog(
@@ -325,11 +326,14 @@ class EqualizerController extends Notifier<EqualizerState> {
         st,
       );
     }
+  }
+
+  Future<void> _applyToBackend(EqualizerState snapshot) async {
     try {
       final backend = ref.read(activePlaybackBackendProvider);
       await backend?.applyEqualizer(
-        enabled: state.enabled,
-        bandGainsDb: state.bandGains,
+        enabled: snapshot.enabled,
+        bandGainsDb: snapshot.bandGains,
       );
     } catch (e, st) {
       appLog(
@@ -341,7 +345,14 @@ class EqualizerController extends Notifier<EqualizerState> {
     }
   }
 
+  Future<void> _saveAndApply() async {
+    final snapshot = state;
+    await _savePrefs(snapshot);
+    await _applyToBackend(snapshot);
+  }
+
   void setEnabled(bool enabled) {
+    _hasPendingBandPersist = false;
     state = state.copyWith(enabled: enabled);
     _trackIo(_saveAndApply());
   }
@@ -356,24 +367,40 @@ class EqualizerController extends Notifier<EqualizerState> {
       minDb: state.minDecibels,
       maxDb: state.maxDecibels,
     );
+    _hasPendingBandPersist = false;
     state = state.copyWith(presetName: presetId, bandGains: adapted);
     _trackIo(_saveAndApply());
   }
 
-  void setBandGain(int index, double gainDb) {
+  void setBandGain(int index, double gainDb, {bool persist = true}) {
     if (index < 0 || index >= state.bandGains.length) return;
     final newGains = List<double>.from(state.bandGains);
     newGains[index] = gainDb
         .clamp(state.minDecibels, state.maxDecibels)
         .toDouble();
-    state = state.copyWith(
+    final updated = state.copyWith(
       presetName: presetCustom,
       bandGains: List<double>.unmodifiable(newGains),
     );
-    _trackIo(_saveAndApply());
+    state = updated;
+    if (persist) {
+      _hasPendingBandPersist = false;
+      _trackIo(_saveAndApply());
+    } else {
+      _hasPendingBandPersist = true;
+      _trackIo(_applyToBackend(updated));
+    }
+  }
+
+  void persistBandGains({bool force = false}) {
+    if (!force && !_hasPendingBandPersist) return;
+    _hasPendingBandPersist = false;
+    final snapshot = state;
+    _trackIo(_savePrefs(snapshot));
   }
 
   void resetFlat() {
+    _hasPendingBandPersist = false;
     state = state.copyWith(
       presetName: presetFlat,
       bandGains: List<double>.filled(

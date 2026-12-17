@@ -59,6 +59,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   bool _disposed = false;
   bool _initialized = false;
   bool _sessionRestored = false;
+  bool _notificationPermissionPrompted = false;
 
   static const Duration positionSaveCadence = Duration(seconds: 45);
 
@@ -157,6 +158,9 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
 
     _initialized = true;
     final current = _backend!.currentState;
+    if (current.currentTrack != null) {
+      _applyReplayGain();
+    }
     if (_sessionStore != null &&
         _sessionStore!.committedRevision > 0 &&
         current.queue.isNotEmpty) {
@@ -505,7 +509,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   void _applyReplayGain() {
     if (_disposed || _backend == null) return;
     try {
-      final track = state.value?.currentTrack;
+      final track = state.value?.currentTrack ?? _backend?.currentState.currentTrack;
       if (track == null) return;
 
       final rgState = ref.read(replayGainControllerProvider);
@@ -768,8 +772,14 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     }
   }
 
+  @protected
+  bool get supportsNotificationPermission => Platform.isAndroid;
+
   Future<void> requestNotificationPermission() async {
-    if (!Platform.isAndroid) return;
+    if (!supportsNotificationPermission || _notificationPermissionPrompted) {
+      return;
+    }
+    _notificationPermissionPrompted = true;
     try {
       await _nativeLibraryChannel.invokeMethod<String>(
         'requestNotificationPermission',

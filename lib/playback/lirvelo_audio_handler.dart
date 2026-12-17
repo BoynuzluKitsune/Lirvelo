@@ -53,9 +53,16 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     this._audioLoadConfiguration,
     bool androidAudioOffloadActive = false,
   }) : _ownsPlayer = true,
+       activateAudioSession = null,
+       initAudioSessionOverride = null,
        _androidOffloadActive = Platform.isAndroid && androidAudioOffloadActive {
     if (Platform.isAndroid) {
-      _player = _createAndroidPlayer(offloadEnabled: _androidOffloadActive);
+      final bundle = _buildAndroidPlayerBundle(
+        offloadEnabled: _androidOffloadActive,
+      );
+      _player = bundle.player;
+      _equalizer = bundle.equalizer;
+      _loudnessEnhancer = bundle.loudnessEnhancer;
     } else {
       _equalizer = null;
       _loudnessEnhancer = null;
@@ -65,57 +72,84 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
         handleAudioSessionActivation: true,
       );
     }
-    _init();
+    _ready = _init();
   }
 
   @visibleForTesting
-  LirveloAudioHandler.withPlayer(AudioPlayer player, {this._readSkipSeconds})
-    : _ownsPlayer = false,
-      _audioLoadConfiguration = null,
-      _androidOffloadActive = false {
+  LirveloAudioHandler.withPlayer(
+    AudioPlayer player, {
+    this._readSkipSeconds,
+    this.activateAudioSession,
+    this.initAudioSessionOverride,
+  }) : _ownsPlayer = false,
+       _audioLoadConfiguration = null,
+       _androidOffloadActive = false {
     _equalizer = null;
     _loudnessEnhancer = null;
     _player = player;
-    _init();
+    _ready = _init();
   }
 
   final bool _ownsPlayer;
   final AudioLoadConfiguration? _audioLoadConfiguration;
+  final Future<bool> Function()? activateAudioSession;
+  final Future<void> Function()? initAudioSessionOverride;
+  late final Future<void> _ready;
+  @visibleForTesting
+  Future<void> get readyForTest => _ready;
+  final Completer<void> _disposedSignal = Completer<void>();
   bool _androidOffloadActive;
-  Future<void>? _offloadSwitchInFlight;
   AndroidEqualizer? _equalizer;
   AndroidLoudnessEnhancer? _loudnessEnhancer;
   late AudioPlayer _player;
 
-  AudioPlayer _createAndroidPlayer({required bool offloadEnabled}) {
+  @visibleForTesting
+  Future<AudioPlayer> Function(bool offloadEnabled)? offloadPlayerFactoryForTest;
+
+  @visibleForTesting
+  bool? androidOffloadPlatformOverride;
+
+  bool get _supportsAndroidOffload =>
+      androidOffloadPlatformOverride ?? Platform.isAndroid;
+
+  ({
+    AudioPlayer player,
+    AndroidEqualizer? equalizer,
+    AndroidLoudnessEnhancer? loudnessEnhancer,
+  })
+  _buildAndroidPlayerBundle({required bool offloadEnabled}) {
     if (offloadEnabled) {
-      _equalizer = null;
-      _loudnessEnhancer = null;
-      return AudioPlayer(
+      return (
+        player: AudioPlayer(
+          handleInterruptions: false,
+          androidApplyAudioAttributes: true,
+          handleAudioSessionActivation: true,
+          audioLoadConfiguration: _audioLoadConfiguration,
+          androidAudioOffloadPreferences: const AndroidAudioOffloadPreferences(
+            audioOffloadMode: AndroidAudioOffloadMode.enabled,
+            isGaplessSupportRequired: true,
+            isSpeedChangeSupportRequired: false,
+          ),
+        ),
+        equalizer: null,
+        loudnessEnhancer: null,
+      );
+    }
+    final eq = AndroidEqualizer();
+    final loudness = AndroidLoudnessEnhancer();
+    return (
+      player: AudioPlayer(
+        audioPipeline: AudioPipeline(androidAudioEffects: [eq, loudness]),
         handleInterruptions: false,
         androidApplyAudioAttributes: true,
         handleAudioSessionActivation: true,
         audioLoadConfiguration: _audioLoadConfiguration,
         androidAudioOffloadPreferences: const AndroidAudioOffloadPreferences(
-          audioOffloadMode: AndroidAudioOffloadMode.enabled,
-          isGaplessSupportRequired: true,
-          isSpeedChangeSupportRequired: false,
+          audioOffloadMode: AndroidAudioOffloadMode.disabled,
         ),
-      );
-    }
-    final eq = AndroidEqualizer();
-    final loudness = AndroidLoudnessEnhancer();
-    _equalizer = eq;
-    _loudnessEnhancer = loudness;
-    return AudioPlayer(
-      audioPipeline: AudioPipeline(androidAudioEffects: [eq, loudness]),
-      handleInterruptions: false,
-      androidApplyAudioAttributes: true,
-      handleAudioSessionActivation: true,
-      audioLoadConfiguration: _audioLoadConfiguration,
-      androidAudioOffloadPreferences: const AndroidAudioOffloadPreferences(
-        audioOffloadMode: AndroidAudioOffloadMode.disabled,
       ),
+      equalizer: eq,
+      loudnessEnhancer: loudness,
     );
   }
 
@@ -153,16 +187,36 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
   // target may seek after an earlier native operation drains.
   int _skipGeneration = 0;
   int _queueGeneration = 0;
+  int? _requestedIndex;
+  bool _requestedUserInitiated = true;
+  int? _confirmedIndex;
+  int? _preJumpIndex;
+  int _confirmedQueueGeneration = 0;
+  bool _jumpWorkerScheduled = false;
+  final List<Completer<bool>> _pendingJumpWaiters = <Completer<bool>>[];
+  bool _wantsPlayback = false;
+  int _playIntentRevision = 0;
   Future<void> _transitionTail = Future.value();
+  static final Object _transitionZoneKey = Object();
 
-  Future<void> _serializeTransition(Future<void> Function() run) async {
+  int _setPlayIntent(bool wantsPlayback) {
+    _wantsPlayback = wantsPlayback;
+    return ++_playIntentRevision;
+  }
+
+  Future<T?> _serializeTransition<T>(Future<T> Function() run) async {
+    assert(
+      Zone.current[_transitionZoneKey] != true,
+      '_serializeTransition must never be awaited from inside itself',
+    );
     final before = _transitionTail;
     final done = Completer<void>();
     _transitionTail = done.future;
     _beginQueueSync();
     try {
       await before;
-      if (!_isDisposed) await run();
+      if (_isDisposed) return null;
+      return await runZoned(() => run(), zoneValues: {_transitionZoneKey: true});
     } finally {
       _endQueueSync(syncIfNeeded: false);
       done.complete();
@@ -183,6 +237,15 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
   bool _isHandlingCompletion = false;
   bool _isHandlingErrorSkip = false;
   int _consecutiveErrorCount = 0;
+  final Set<int> _failedTrackIds = <int>{};
+  PlayerException? _lastObservedPlayerError;
+  Timer? _idlePauseTimer;
+  @visibleForTesting
+  Duration idlePauseReleaseDuration = const Duration(minutes: 10);
+  @visibleForTesting
+  Duration seekTimeout = const Duration(seconds: 8);
+  @visibleForTesting
+  bool get hasActiveIdlePauseTimer => _idlePauseTimer?.isActive ?? false;
   bool _isDisposed = false;
   static const int mediaSessionQueueWindowMax = 50;
   static const int _mediaSessionWindowEdgeMargin = 10;
@@ -258,12 +321,21 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   Future<void> _init() async {
-    await _initAudioSession();
+    if (initAudioSessionOverride != null) {
+      try {
+        await initAudioSessionOverride!();
+      } catch (e, st) {
+        appLog('LirveloAudioHandler', 'initAudioSessionOverride failed: $e\n$st');
+      }
+    } else {
+      await _initAudioSession();
+    }
     if (_isDisposed) return;
 
     try {
       await _player.setShuffleModeEnabled(false);
     } catch (_) {}
+    if (_isDisposed) return;
 
     _attachPlayerSubscriptions();
   }
@@ -280,6 +352,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
           if (playerState.processingState == ProcessingState.ready &&
               playerState.playing) {
             _consecutiveErrorCount = 0;
+            _failedTrackIds.clear();
           }
 
           if (playerState.processingState == ProcessingState.completed) {
@@ -294,6 +367,11 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
 
           final wasPlaying = _currentState.isPlaying;
           final nowPlaying = _isEffectivelyPlaying;
+          if (wasPlaying && !nowPlaying && !_isSyncingQueue) {
+            _scheduleIdlePauseTimer();
+          } else if (nowPlaying) {
+            _cancelIdlePauseTimer();
+          }
           _updateState(
             isLoading: loading,
             forceWidgetSync: wasPlaying && !nowPlaying,
@@ -403,6 +481,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
 
     _errorSubscription = _player.errorStream.listen((error) {
       if (_isDisposed) return;
+      _lastObservedPlayerError = error;
       appLog(
         'LirveloAudioHandler',
         'Player errorStream: ${error.code} ${error.message}',
@@ -445,84 +524,143 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   Future<void> setAndroidAudioOffloadActive(bool enabled) async {
-    if (_isDisposed) return;
-    while (_offloadSwitchInFlight != null) {
-      await _offloadSwitchInFlight;
-    }
-    if (_isDisposed || _androidOffloadActive == enabled) return;
-    if (!Platform.isAndroid || !_ownsPlayer) {
-      _androidOffloadActive = enabled;
-      return;
-    }
-
-    final switchFuture = _switchAndroidOffloadInternal(enabled);
-    _offloadSwitchInFlight = switchFuture;
-    try {
-      await switchFuture;
-    } finally {
-      if (identical(_offloadSwitchInFlight, switchFuture)) {
-        _offloadSwitchInFlight = null;
-      }
-    }
-  }
-
-  Future<void> _switchAndroidOffloadInternal(bool enabled) async {
     while (_shuffleInProgress != null) {
       await _shuffleInProgress;
     }
     if (_isDisposed || _androidOffloadActive == enabled) return;
-
-    final wasPlaying = _isEffectivelyPlaying;
-    final position = _player.position;
-    final speed = _player.speed;
-    final effective = _queueManager.effectiveQueue;
-
-    _beginQueueSync();
-    try {
-      await _detachPlayerSubscriptions();
-      try {
-        await _player.stop();
-      } catch (_) {}
-      try {
-        await _player.dispose();
-      } catch (_) {}
-
+    if (!_supportsAndroidOffload ||
+        (!_ownsPlayer && offloadPlayerFactoryForTest == null)) {
       _androidOffloadActive = enabled;
-      _player = _createAndroidPlayer(offloadEnabled: enabled);
-      _attachPlayerSubscriptions();
-    } catch (e, st) {
-      appLog('LirveloAudioHandler', 'Offload mode switch failed: $e\n$st');
       return;
-    } finally {
-      _endQueueSync(syncIfNeeded: false);
+    }
+    await _serializeTransition(() => _switchAndroidOffloadUnlocked(enabled));
+  }
+
+  Future<void> _switchAndroidOffloadUnlocked(bool enabled) async {
+    if (_isDisposed || _androidOffloadActive == enabled) return;
+
+    final oldPlayer = _player;
+    final wasPlaying = _isEffectivelyPlaying;
+    final shouldResume = wasPlaying && _wantsPlayback;
+    final intentRev = _playIntentRevision;
+    final position = oldPlayer.position;
+    final speed = oldPlayer.speed.clamp(0.75, 2.0);
+    final effective = _queueManager.effectiveQueue;
+    final targetIdx = _queueManager.currentIndex;
+
+    AudioPlayer candidate;
+    AndroidEqualizer? candidateEq;
+    AndroidLoudnessEnhancer? candidateLoudness;
+    if (offloadPlayerFactoryForTest != null) {
+      candidate = await offloadPlayerFactoryForTest!(enabled);
+      candidateEq = null;
+      candidateLoudness = null;
+    } else {
+      final bundle = _buildAndroidPlayerBundle(offloadEnabled: enabled);
+      candidate = bundle.player;
+      candidateEq = bundle.equalizer;
+      candidateLoudness = bundle.loudnessEnhancer;
     }
 
-    if (effective.isNotEmpty) {
-      await _resyncPlayerPreservingPlayback(
-        forcePlay: wasPlaying,
-        waitForShuffle: false,
-      );
-      if (position > Duration.zero) {
-        try {
-          await _player.seek(position);
-        } catch (_) {}
+    try {
+      await candidate.setShuffleModeEnabled(false);
+      if (_isDisposed) {
+        await candidate.dispose();
+        return;
+      }
+      if (effective.isNotEmpty) {
+        final sources = effective
+            .map(_trackToAudioSource)
+            .toList(growable: false);
+        await candidate.setAudioSources(
+          sources,
+          preload: true,
+          initialIndex: targetIdx,
+          initialPosition: position,
+        );
+        if (_isDisposed) {
+          await candidate.dispose();
+          return;
+        }
+        await _applyLoopModeTo(candidate);
+      }
+      await candidate.setSpeed(speed);
+      await _applyEffectiveVolumeTo(candidate, candidateLoudness);
+      await _applyEqualizerTo(candidateEq);
+      if (_isDisposed) {
+        await candidate.dispose();
+        return;
+      }
+    } catch (e, st) {
+      appLog('LirveloAudioHandler', 'Offload mode switch failed: $e\n$st');
+      try {
+        await candidate.dispose();
+      } catch (_) {}
+      return;
+    }
+
+    await _detachPlayerSubscriptions();
+    try {
+      await oldPlayer.stop();
+    } catch (_) {}
+
+    _player = candidate;
+    _equalizer = candidateEq;
+    _loudnessEnhancer = candidateLoudness;
+    _androidOffloadActive = enabled;
+    _attachPlayerSubscriptions();
+
+    if (effective.isNotEmpty &&
+        shouldResume &&
+        _wantsPlayback &&
+        intentRev == _playIntentRevision) {
+      _firePlay(expectedRevision: intentRev);
+    }
+    try {
+      await oldPlayer.dispose();
+    } catch (_) {}
+
+    _updateAudioServicePlaybackState(
+      overridePosition: position,
+      overridePlaying: shouldResume && _wantsPlayback,
+    );
+    _updateState(
+      position: position,
+      isPlayingOverride: shouldResume && _wantsPlayback,
+      forceWidgetSync: true,
+    );
+  }
+
+  Future<bool> _activateAudioSession() async {
+    if (_isDisposed) return false;
+    if (activateAudioSession != null) {
+      try {
+        final granted = await activateAudioSession!();
+        return !_isDisposed && granted;
+      } catch (e) {
+        appLog('LirveloAudioHandler', 'AudioSession override warning: $e');
+        return false;
       }
     }
     try {
-      await _player.setSpeed(speed.clamp(0.75, 2.0));
-      await _applyEffectiveVolume();
-      await _applyEqualizerInternal();
-    } catch (e, st) {
-      appLog('LirveloAudioHandler', 'Offload DSP restore failed: $e\n$st');
+      final session = await AudioSession.instance;
+      if (_isDisposed) return false;
+      final granted = await session.setActive(true);
+      return !_isDisposed && granted;
+    } on MissingPluginException {
+      return !_isDisposed;
+    } catch (e) {
+      appLog('LirveloAudioHandler', 'AudioSession activate warning: $e');
+      return !_isDisposed;
     }
-    _updateAudioServicePlaybackState(overridePosition: position);
-    _updateState(position: position, forceWidgetSync: true);
   }
 
   Future<void> _initAudioSession() async {
     try {
       final session = await AudioSession.instance;
+      if (_isDisposed) return;
       await session.configure(const AudioSessionConfiguration.music());
+      if (_isDisposed) return;
 
       _interruptionSubscription = session.interruptionEventStream.listen((
         event,
@@ -532,10 +670,10 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
           final action = event.begin
               ? _interruption.onInterruptionBegin(
                   event.type,
-                  isPlaying: _player.playing,
+                  isPlaying: _player.playing || _wantsPlayback,
                 )
               : _interruption.onInterruptionEnd(event.type);
-          unawaited(_applyInterruptionAction(action));
+          unawaited(_applyInterruptionAction(action, event.type));
         } catch (e, st) {
           appLog('LirveloAudioHandler', 'interruption handler error: $e\n$st');
         }
@@ -545,8 +683,11 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
         if (_isDisposed) return;
         try {
           final action = _interruption.onBecomingNoisy(
-            isPlaying: _player.playing,
+            isPlaying: _player.playing || _wantsPlayback,
           );
+          if (_interruption.pauseOnNoisy) {
+            _setPlayIntent(false);
+          }
           unawaited(_applyInterruptionAction(action));
         } catch (e, st) {
           appLog('LirveloAudioHandler', 'becomingNoisy handler error: $e\n$st');
@@ -557,10 +698,40 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     }
   }
 
-  Future<void> _applyInterruptionAction(InterruptionAction action) async {
+  @visibleForTesting
+  Future<void> applyInterruptionForTest(AudioInterruptionEvent event) async {
+    if (_isDisposed) return;
+    final action = event.begin
+        ? _interruption.onInterruptionBegin(
+            event.type,
+            isPlaying: _player.playing || _wantsPlayback,
+          )
+        : _interruption.onInterruptionEnd(event.type);
+    await _applyInterruptionAction(action, event.type);
+  }
+
+  @visibleForTesting
+  Future<void> applyBecomingNoisyForTest() async {
+    if (_isDisposed) return;
+    final action = _interruption.onBecomingNoisy(
+      isPlaying: _player.playing || _wantsPlayback,
+    );
+    if (_interruption.pauseOnNoisy) {
+      _setPlayIntent(false);
+    }
+    await _applyInterruptionAction(action);
+  }
+
+  Future<void> _applyInterruptionAction(
+    InterruptionAction action, [
+    AudioInterruptionType? type,
+  ]) async {
     if (_isDisposed) return;
     switch (action) {
       case InterruptionAction.none:
+        if (type == AudioInterruptionType.unknown) {
+          _setPlayIntent(false);
+        }
         break;
       case InterruptionAction.duck:
       case InterruptionAction.unduck:
@@ -580,13 +751,16 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
 
   Future<void> _pauseForInterruption() async {
     if (_isDisposed) return;
+    // Preserve _wantsPlayback during transient focus loss so end-of-call resumes.
     try {
       await _player.pause();
     } catch (e, st) {
       appLog('LirveloAudioHandler', '_pauseForInterruption failed: $e\n$st');
     }
-    _updateAudioServicePlaybackState();
-    _updateState(forceWidgetSync: true);
+    if (_isDisposed) return;
+    _scheduleIdlePauseTimer();
+    _updateAudioServicePlaybackState(overridePlaying: false);
+    _updateState(isPlayingOverride: false, forceWidgetSync: true);
     _pushWidgetProgressIfNeeded(
       _player.position,
       _player.duration ?? _currentState.duration,
@@ -595,16 +769,23 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
   }
 
   Future<void> _resumeAfterInterruption() async {
-    if (_isDisposed) return;
+    if (_isDisposed || !_wantsPlayback) return;
+    final intentRev = _playIntentRevision;
     try {
-      try {
-        final session = await AudioSession.instance;
-        await session.setActive(true);
-      } catch (e) {
-        appLog('LirveloAudioHandler', 'AudioSession reactivate warning: $e');
+      final granted = await _activateAudioSession();
+      if (_isDisposed ||
+          !granted ||
+          !_wantsPlayback ||
+          intentRev != _playIntentRevision) {
+        return;
       }
       await _applyEffectiveVolume();
-      _firePlay();
+      if (_isDisposed ||
+          !_wantsPlayback ||
+          intentRev != _playIntentRevision) {
+        return;
+      }
+      _firePlay(expectedRevision: intentRev);
       _updateAudioServicePlaybackState();
       _updateState();
     } catch (e, st) {
@@ -617,42 +798,87 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
       await _shuffleInProgress;
     }
     if (_isDisposed || _isHandlingErrorSkip) return;
-    final formatted = _formatPlayerError(error);
-    final nextIdx = _queueManager.getNextIndex();
-    final canAutoContinue =
-        nextIdx == null &&
-        _autoContinue &&
-        _queueManager.repeatMode == RepeatMode.off;
-
-    if (_consecutiveErrorCount < 5 &&
-        _queueManager.effectiveQueue.length > 1 &&
-        (nextIdx != null || canAutoContinue)) {
-      _isHandlingErrorSkip = true;
-      _consecutiveErrorCount++;
-      appLog(
-        'LirveloAudioHandler',
-        'Skipping unreadable track (attempt $_consecutiveErrorCount/5): $formatted',
-      );
-      try {
-        if (nextIdx != null) {
-          await jumpToIndex(nextIdx);
-        } else if (canAutoContinue) {
-          await _handlePlaybackCompleted();
-        }
-      } catch (e, st) {
-        appLog('LirveloAudioHandler', '_skipAfterError failed: $e\n$st');
-        _reportError(formatted);
-      } finally {
-        _isHandlingErrorSkip = false;
-      }
-      return;
-    }
-
-    _reportError(formatted);
+    _isHandlingErrorSkip = true;
     try {
-      await _player.pause();
-    } catch (_) {}
-    _updateAudioServicePlaybackState();
+      final formatted = _formatPlayerError(error);
+      final effective = _queueManager.effectiveQueue;
+      int? failingId;
+      if (error is PlayerException &&
+          error.index != null &&
+          error.index! >= 0 &&
+          error.index! < effective.length) {
+        failingId = effective[error.index!].id.toInt();
+      } else {
+        failingId = _queueManager.currentTrack?.id.toInt();
+      }
+      if (failingId != null) {
+        _failedTrackIds.add(failingId);
+      }
+
+      while (!_isDisposed) {
+        final queueNow = _queueManager.effectiveQueue;
+        final allFailed =
+            queueNow.isEmpty ||
+            queueNow.every((t) => _failedTrackIds.contains(t.id.toInt()));
+        if (allFailed) break;
+
+        int? nextIdx = _queueManager.getNextIndex(ignoreRepeatOne: true);
+        if (nextIdx != null &&
+            _failedTrackIds.contains(queueNow[nextIdx].id.toInt())) {
+          final len = queueNow.length;
+          int? candidate;
+          for (var offset = 1; offset < len; offset++) {
+            final probe = (_queueManager.currentIndex + offset) % len;
+            if (probe == _queueManager.currentIndex) continue;
+            if (_queueManager.repeatMode == RepeatMode.off &&
+                probe < _queueManager.currentIndex) {
+              continue;
+            }
+            if (!_failedTrackIds.contains(queueNow[probe].id.toInt())) {
+              candidate = probe;
+              break;
+            }
+          }
+          nextIdx = candidate;
+        }
+
+        final canAutoContinue =
+            nextIdx == null &&
+            _autoContinue &&
+            _queueManager.repeatMode == RepeatMode.off;
+
+        if (_consecutiveErrorCount < 5 &&
+            queueNow.length > 1 &&
+            (nextIdx != null || canAutoContinue)) {
+          _consecutiveErrorCount++;
+          appLog(
+            'LirveloAudioHandler',
+            'Skipping unreadable track (attempt $_consecutiveErrorCount/5): $formatted',
+          );
+          if (nextIdx != null) {
+            final ok = await jumpToIndex(nextIdx, userInitiated: false);
+            if (ok || _isDisposed) return;
+            _failedTrackIds.add(queueNow[nextIdx].id.toInt());
+            continue;
+          } else if (canAutoContinue) {
+            await _handlePlaybackCompleted();
+            return;
+          }
+        }
+        break;
+      }
+
+      _setPlayIntent(false);
+      _reportError(formatted);
+      try {
+        await _player.pause();
+      } catch (_) {}
+      _scheduleIdlePauseTimer();
+      _updateAudioServicePlaybackState(overridePlaying: false);
+      _updateState(isPlayingOverride: false, forceWidgetSync: true);
+    } finally {
+      _isHandlingErrorSkip = false;
+    }
   }
 
   Future<void> _handlePlaybackCompleted() async {
@@ -669,9 +895,12 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
       }
       final mode = _queueManager.repeatMode;
       if (mode == RepeatMode.one) {
-        await _player.seek(Duration.zero);
+        final intentRev = _playIntentRevision;
+        await _safeSeek(Duration.zero);
         if (stale()) return;
-        _firePlay();
+        if (_wantsPlayback && intentRev == _playIntentRevision) {
+          _firePlay(expectedRevision: intentRev);
+        }
         _updateAudioServicePlaybackState(overridePosition: Duration.zero);
         _updateState(position: Duration.zero);
         _pushWidgetProgressIfNeeded(
@@ -682,11 +911,12 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
         return;
       }
       if (mode == RepeatMode.all && _queueManager.effectiveQueue.isNotEmpty) {
-        await jumpToIndex(0);
+        await jumpToIndex(0, userInitiated: false);
         if (_isDisposed || _skipGeneration != generation + 1) return;
-        if (_player.processingState == ProcessingState.completed ||
-            _player.processingState == ProcessingState.idle ||
-            !_player.playing) {
+        if (_wantsPlayback &&
+            (_player.processingState == ProcessingState.completed ||
+                _player.processingState == ProcessingState.idle ||
+                !_player.playing)) {
           await _resyncPlayerPreservingPlayback(forcePlay: true);
         }
         return;
@@ -701,6 +931,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
         if (nextBatch.isNotEmpty) {
           await _serializeTransition(() async {
             if (stale()) return;
+            final intentRev = _playIntentRevision;
             final firstNewIndex = _queueManager.effectiveQueue.length;
             _queueManager.addAllToQueue(nextBatch);
             try {
@@ -713,7 +944,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
               _queueManager.jumpToIndex(firstNewIndex);
               final nextTrack = _queueManager.currentTrack;
               _emitCurrentMediaItem(nextTrack);
-              await _player.seek(Duration.zero, index: firstNewIndex);
+              await _safeSeek(Duration.zero, index: firstNewIndex);
               if (stale()) return;
               await _applyEffectiveVolume();
             } catch (e, st) {
@@ -723,7 +954,9 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
                 'autoContinue transition failed: $e\n$st',
               );
               _queueManager.jumpToIndex(firstNewIndex);
-              await _resyncPlayerPreservingPlayback(forcePlay: true);
+              await _resyncPlayerPreservingPlayback(
+                forcePlay: _wantsPlayback && intentRev == _playIntentRevision,
+              );
               if (stale()) return;
               _syncAudioServiceQueue();
               _updateAudioServicePlaybackState(overridePosition: Duration.zero);
@@ -736,10 +969,14 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
               return;
             }
             if (stale()) return;
-            _firePlay();
+            if (_wantsPlayback && intentRev == _playIntentRevision) {
+              _firePlay(expectedRevision: intentRev);
+            }
             if (_player.processingState == ProcessingState.completed ||
                 _player.processingState == ProcessingState.idle) {
-              await _resyncPlayerPreservingPlayback(forcePlay: true);
+              await _resyncPlayerPreservingPlayback(
+                forcePlay: _wantsPlayback && intentRev == _playIntentRevision,
+              );
             }
             if (stale()) return;
             final nextTrack = _queueManager.currentTrack;
@@ -773,11 +1010,12 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
       }
       await _serializeTransition(() async {
         if (stale()) return;
+        _setPlayIntent(false);
         try {
           await _player.pause();
           if (stale()) return;
           if (_queueManager.effectiveQueue.isNotEmpty) {
-            await _player.seek(
+            await _safeSeek(
               Duration.zero,
               index: _queueManager.currentIndex,
             );
@@ -786,6 +1024,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
           appLog('LirveloAudioHandler', 'clean stop pause/seek failed: $e');
         }
         if (stale()) return;
+        _scheduleIdlePauseTimer();
         _updateAudioServicePlaybackState(
           overridePosition: Duration.zero,
           overridePlaying: false,
@@ -863,7 +1102,13 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     await _applyEffectiveVolume();
   }
 
-  Future<void> _applyEffectiveVolume() async {
+  Future<void> _applyEffectiveVolume() =>
+      _applyEffectiveVolumeTo(_player, _loudnessEnhancer);
+
+  Future<void> _applyEffectiveVolumeTo(
+    AudioPlayer player,
+    AndroidLoudnessEnhancer? enhancer,
+  ) async {
     if (_isDisposed) return;
     final duckFactor = _interruption.isDucked ? 0.25 : 1.0;
     final double effective;
@@ -881,7 +1126,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     }
 
     try {
-      await _player.setVolume(effective * _sleepFadeGain);
+      await player.setVolume(effective * _sleepFadeGain);
     } catch (e) {
       appLog('LirveloAudioHandler', 'setVolume failed: $e');
     }
@@ -890,7 +1135,6 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
       await _applyDesktopFilters();
       return;
     }
-    final enhancer = _loudnessEnhancer;
     if (enhancer == null) return;
     try {
       if (!_isMuted &&
@@ -977,8 +1221,93 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     }
   }
 
-  void _firePlay() {
+  void _scheduleIdlePauseTimer() {
+    _idlePauseTimer?.cancel();
     if (_isDisposed) return;
+    _idlePauseTimer = Timer(idlePauseReleaseDuration, _onIdlePauseTimeout);
+  }
+
+  void _cancelIdlePauseTimer() {
+    _idlePauseTimer?.cancel();
+    _idlePauseTimer = null;
+  }
+
+  void _onIdlePauseTimeout() {
+    _idlePauseTimer = null;
+    if (_isDisposed || _isEffectivelyPlaying || _isSyncingQueue) return;
+    // Keep queue, currentIndex, and position intact while transitioning
+    // AudioService to idle so Android stops the foreground service & WakeLock.
+    _updateAudioServicePlaybackState(
+      overridePosition: _player.position,
+      overridePlaying: false,
+      forceIdle: true,
+    );
+  }
+
+  Future<void> _safeSeek(Duration position, {int? index}) async {
+    if (_isDisposed) return;
+    final expectedIndex = index ?? _player.currentIndex ?? _queueManager.currentIndex;
+    final priorError = _lastObservedPlayerError;
+    final completer = Completer<void>();
+
+    late final Future<void> seekFuture;
+    try {
+      seekFuture = _player.seek(position, index: index);
+    } catch (e, st) {
+      completer.completeError(e, st);
+      return completer.future;
+    }
+
+    StreamSubscription<PlayerException>? errorSub;
+    Timer? timer;
+
+    errorSub = _player.errorStream.listen((err) {
+      if (completer.isCompleted) return;
+      if (identical(err, priorError)) return;
+      if (err.index != null && err.index != expectedIndex) return;
+      completer.completeError(err, StackTrace.current);
+    }, onError: (Object _) {});
+
+    timer = Timer(seekTimeout, () {
+      if (!completer.isCompleted) {
+        completer.completeError(
+          TimeoutException('Seek timed out', seekTimeout),
+          StackTrace.current,
+        );
+      }
+    });
+
+    unawaited(
+      _disposedSignal.future.then((_) {
+        if (!completer.isCompleted) completer.complete();
+      }),
+    );
+
+    unawaited(
+      seekFuture.then(
+        (_) {
+          if (!completer.isCompleted) completer.complete();
+        },
+        onError: (Object e, StackTrace st) {
+          if (!completer.isCompleted) completer.completeError(e, st);
+        },
+      ),
+    );
+
+    try {
+      await completer.future;
+    } finally {
+      timer.cancel();
+      await errorSub.cancel();
+    }
+  }
+
+  void _firePlay({int? expectedRevision}) {
+    if (_isDisposed || !_wantsPlayback) return;
+    if (expectedRevision != null && expectedRevision != _playIntentRevision) {
+      return;
+    }
+    _cancelIdlePauseTimer();
     unawaited(
       _player.play().catchError((Object e, StackTrace st) {
         appLog('LirveloAudioHandler', 'async play failed: $e\n$st');
@@ -991,6 +1320,8 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     // Both streams can deliver an older snapshot after the seek future.
     if (_isDisposed ||
         _isSyncingQueue ||
+        _requestedIndex != null ||
+        _jumpWorkerScheduled ||
         index == null ||
         index != _player.currentIndex) {
       return;
@@ -999,9 +1330,27 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
       final effective = _queueManager.effectiveQueue;
       if (index < 0 || index >= effective.length) return;
 
+      if (_confirmedIndex != null &&
+          _confirmedQueueGeneration == _queueGeneration &&
+          index != _confirmedIndex) {
+        final isRepeatAllWrap =
+            _queueManager.repeatMode == RepeatMode.all &&
+            index == 0 &&
+            _confirmedIndex == effective.length - 1;
+        final isStalePreJump = _preJumpIndex != null && index == _preJumpIndex;
+        final isBackwardsRegression =
+            index < _confirmedIndex! && !isRepeatAllWrap;
+        if (isStalePreJump || isBackwardsRegression) {
+          return;
+        }
+      }
+      _preJumpIndex = null;
+
       final prevIndex = _queueManager.currentIndex;
       final prevTrackId = _queueManager.currentTrack?.id.toInt();
       _queueManager.jumpToIndex(index);
+      _confirmedIndex = index;
+      _confirmedQueueGeneration = _queueGeneration;
       final track = _queueManager.currentTrack;
       final trackId = track?.id.toInt();
       final indexChanged = index != prevIndex;
@@ -1013,7 +1362,8 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
       if (!indexChanged &&
           !trackChanged &&
           _lastEmittedIndex == index &&
-          _lastEmittedTrackId == trackId) {
+          _lastEmittedTrackId == trackId &&
+          _confirmedIndex == index) {
         return;
       }
       _lastEmittedIndex = index;
@@ -1330,18 +1680,21 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     Duration? overridePosition,
     bool? overridePlaying,
     bool allowIdle = false,
+    bool forceIdle = false,
   }) {
     if (_isDisposed) return;
-    final playing = overridePlaying ?? _isEffectivelyPlaying;
+    final playing = forceIdle ? false : (overridePlaying ?? _isEffectivelyPlaying);
     final processingState = _player.processingState;
     final queueLength = _queueManager.length;
     final safeQueueIdx = _windowIndexForRealIndex(_queueManager.currentIndex);
 
     // Never report AudioProcessingState.idle while a queue is active unless
-    // explicitly stopped — otherwise audio_service invokes AudioService._stop()
-    // which tears down foreground service & WakeLock mid-transition.
+    // explicitly stopped or idle-timed-out — otherwise audio_service invokes
+    // AudioService._stop() which tears down foreground service & WakeLock mid-transition.
     final AudioProcessingState mappedProcessingState;
-    if (processingState == ProcessingState.completed && !playing) {
+    if (forceIdle) {
+      mappedProcessingState = AudioProcessingState.idle;
+    } else if (processingState == ProcessingState.completed && !playing) {
       mappedProcessingState = AudioProcessingState.ready;
     } else if (processingState == ProcessingState.idle &&
         !allowIdle &&
@@ -1470,8 +1823,18 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
 
     final queueGeneration = ++_queueGeneration;
     final generation = ++_skipGeneration;
-    bool replaced() => _isDisposed || queueGeneration != _queueGeneration;
+    _requestedIndex = null;
+    _requestedUserInitiated = false;
+    _confirmedIndex = null;
+    _preJumpIndex = null;
+    _confirmedQueueGeneration = queueGeneration;
+    _failedTrackIds.clear();
+    _consecutiveErrorCount = 0;
     _recordedPlayForCurrentTrack = false;
+    final intentRev = _setPlayIntent(
+      validTracks.isEmpty ? false : playImmediately,
+    );
+
     if (preserveOrderWhenShuffled && (shuffle ?? false)) {
       _queueManager.setQueue(
         validTracks,
@@ -1489,122 +1852,191 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
       );
     }
 
-    final effective = _queueManager.effectiveQueue;
     await _serializeTransition(() async {
-      if (replaced()) return;
-      try {
-        if (effective.isEmpty) {
-          try {
-            await _player.stop();
-          } catch (_) {}
-          if (replaced()) return;
-          _syncAudioServiceQueue(force: true);
-          _emitCurrentMediaItem(null);
-          _updateAudioServicePlaybackState(
-            overridePosition: Duration.zero,
-            allowIdle: true,
-          );
-          _updateState(
-            clearCurrentTrack: true,
-            currentIndex: 0,
-            position: Duration.zero,
-            duration: Duration.zero,
-            isLoading: false,
-            forceWidgetSync: true,
-          );
-          return;
-        }
-
-        final targetTrack = _queueManager.currentTrack;
-        if (targetTrack != null &&
-            !await _validateTrackFile(targetTrack) &&
-            !replaced() &&
-            generation == _skipGeneration) {
-          _reportError('Audio file not found: ${targetTrack.title}');
-        }
-
-        if (replaced()) return;
-        final audioSources = effective
-            .map(_trackToAudioSource)
-            .toList(growable: false);
-        _syncAudioServiceQueue();
-        if (generation == _skipGeneration) {
-          _emitCurrentMediaItem(targetTrack);
-
-          _updateState(
-            currentTrack: targetTrack,
-            currentIndex: _queueManager.currentIndex,
-            position: initialPosition,
-            duration:
-                targetTrack?.durationMs != null && targetTrack!.durationMs! > 0
-                ? Duration(milliseconds: targetTrack.durationMs!.toInt())
-                : Duration.zero,
-            isLoading: true,
-            clearError: true,
-          );
-        }
-        await _player.setShuffleModeEnabled(false);
-        if (replaced()) return;
-        await _player.setAudioSources(
-          audioSources,
-          preload: true,
-          initialIndex: _queueManager.currentIndex,
-          initialPosition: initialPosition,
-        );
-        if (replaced()) return;
-        await _applyLoopMode();
-        await _applyEffectiveVolume();
-      } catch (e, st) {
-        if (replaced()) return;
-        appLog('LirveloAudioHandler', 'setQueue failed: $e\n$st');
-        _reportError(_formatPlayerError(e));
-        _updateAudioServicePlaybackState();
-        return;
-      }
-      if (replaced() || generation != _skipGeneration) return;
-      final current = _queueManager.currentTrack;
-      final playerDur =
-          (_player.duration != null && _player.duration! > Duration.zero)
-          ? _player.duration
-          : null;
-      _lastEmittedIndex = _queueManager.currentIndex;
-      _lastEmittedTrackId = current?.id.toInt();
-      _emitCurrentMediaItem(current, resolvedDuration: playerDur);
-
-      if (playImmediately) {
-        await play();
-      } else {
-        await pause();
-      }
-      if (replaced() || generation != _skipGeneration) return;
-      _updateAudioServicePlaybackState(overridePosition: initialPosition);
-      _updateState(
-        currentTrack: current,
-        currentIndex: _queueManager.currentIndex,
-        position: initialPosition,
-        duration: playerDur,
-        isLoading: false,
-        forceWidgetSync: true,
+      await _setQueueUnlocked(
+        validTracks: validTracks,
+        initialIndex: initialIndex,
+        shuffle: shuffle,
+        pickRandomStart: pickRandomStart,
+        preserveOrderWhenShuffled: preserveOrderWhenShuffled,
+        queueGeneration: queueGeneration,
+        generation: generation,
+        initialPosition: initialPosition,
+        playImmediately: playImmediately,
+        intentRev: intentRev,
       );
     });
+  }
+
+  Future<void> _setQueueUnlocked({
+    required List<rust.Track> validTracks,
+    required int initialIndex,
+    required bool? shuffle,
+    required bool pickRandomStart,
+    required bool preserveOrderWhenShuffled,
+    required int queueGeneration,
+    required int generation,
+    required Duration initialPosition,
+    required bool playImmediately,
+    required int intentRev,
+  }) async {
+    bool replaced() => _isDisposed || queueGeneration != _queueGeneration;
+    if (replaced()) return;
+    final effective = _queueManager.effectiveQueue;
+    final setQueueIndex = _queueManager.currentIndex;
+    try {
+      if (effective.isEmpty) {
+        _setPlayIntent(false);
+        _cancelIdlePauseTimer();
+        try {
+          await _player.stop();
+        } catch (_) {}
+        if (replaced()) return;
+        _syncAudioServiceQueue(force: true);
+        _emitCurrentMediaItem(null);
+        _updateAudioServicePlaybackState(
+          overridePosition: Duration.zero,
+          overridePlaying: false,
+          allowIdle: true,
+        );
+        _updateState(
+          clearCurrentTrack: true,
+          currentIndex: 0,
+          position: Duration.zero,
+          duration: Duration.zero,
+          isLoading: false,
+          isPlayingOverride: false,
+          forceWidgetSync: true,
+        );
+        return;
+      }
+
+      final targetTrack = _queueManager.currentTrack;
+      if (targetTrack != null &&
+          !await _validateTrackFile(targetTrack) &&
+          !replaced() &&
+          generation == _skipGeneration) {
+        _reportError('Audio file not found: ${targetTrack.title}');
+      }
+
+      if (replaced()) return;
+      final audioSources = effective
+          .map(_trackToAudioSource)
+          .toList(growable: false);
+      _syncAudioServiceQueue();
+      if (generation == _skipGeneration) {
+        _emitCurrentMediaItem(targetTrack);
+
+        _updateState(
+          currentTrack: targetTrack,
+          currentIndex: _queueManager.currentIndex,
+          position: initialPosition,
+          duration:
+              targetTrack?.durationMs != null && targetTrack!.durationMs! > 0
+              ? Duration(milliseconds: targetTrack.durationMs!.toInt())
+              : Duration.zero,
+          isLoading: true,
+          clearError: true,
+        );
+      }
+      await _player.setShuffleModeEnabled(false);
+      if (replaced()) return;
+      await _player.setAudioSources(
+        audioSources,
+        preload: true,
+        initialIndex: setQueueIndex,
+        initialPosition: initialPosition,
+      );
+      if (replaced()) return;
+      await _applyLoopMode();
+      await _applyEffectiveVolume();
+    } catch (e, st) {
+      if (replaced()) return;
+      appLog('LirveloAudioHandler', 'setQueue failed: $e\n$st');
+      _reportError(_formatPlayerError(e));
+      _updateAudioServicePlaybackState();
+      return;
+    }
+    if (replaced() || generation != _skipGeneration) return;
+    _confirmedIndex = setQueueIndex;
+    _confirmedQueueGeneration = queueGeneration;
+    final current = _queueManager.currentTrack;
+    final playerDur =
+        (_player.duration != null && _player.duration! > Duration.zero)
+        ? _player.duration
+        : null;
+    _lastEmittedIndex = _queueManager.currentIndex;
+    _lastEmittedTrackId = current?.id.toInt();
+    _emitCurrentMediaItem(current, resolvedDuration: playerDur);
+
+    final shouldPlayNow =
+        playImmediately && _wantsPlayback && intentRev == _playIntentRevision;
+    if (shouldPlayNow) {
+      await _playInternal(expectedRevision: intentRev);
+    } else if (!_wantsPlayback) {
+      try {
+        await _player.pause();
+      } catch (_) {}
+      _scheduleIdlePauseTimer();
+    }
+    if (replaced() || generation != _skipGeneration) return;
+    _updateAudioServicePlaybackState(
+      overridePosition: initialPosition,
+      overridePlaying: shouldPlayNow && _wantsPlayback,
+    );
+    _updateState(
+      currentTrack: current,
+      currentIndex: _queueManager.currentIndex,
+      position: initialPosition,
+      duration: playerDur,
+      isLoading: false,
+      isPlayingOverride: shouldPlayNow && _wantsPlayback ? null : false,
+      forceWidgetSync: true,
+    );
   }
 
   @override
   Future<void> play() async {
     if (_isDisposed) return;
+    _failedTrackIds.clear();
+    _consecutiveErrorCount = 0;
     _interruption.onManualPlay();
+    final intentRev = _setPlayIntent(true);
+    await _playInternal(expectedRevision: intentRev);
+  }
+
+  Future<void> _playInternal({required int expectedRevision}) async {
+    if (_isDisposed || !_wantsPlayback || expectedRevision != _playIntentRevision) {
+      return;
+    }
     try {
-      try {
-        final session = await AudioSession.instance;
-        await session.setActive(true);
-      } catch (e) {
-        appLog('LirveloAudioHandler', 'AudioSession activate warning: $e');
+      final granted = await _activateAudioSession();
+      if (_isDisposed ||
+          !_wantsPlayback ||
+          expectedRevision != _playIntentRevision) {
+        return;
+      }
+      if (!granted) {
+        _setPlayIntent(false);
+        _updateAudioServicePlaybackState(overridePlaying: false);
+        _updateState(isPlayingOverride: false);
+        return;
       }
       if (_player.processingState == ProcessingState.completed) {
-        await _player.seek(Duration.zero, index: _queueManager.currentIndex);
+        await _safeSeek(Duration.zero, index: _queueManager.currentIndex);
+        if (_isDisposed ||
+            !_wantsPlayback ||
+            expectedRevision != _playIntentRevision) {
+          return;
+        }
       }
       await _applyEffectiveVolume();
-      _firePlay();
+      if (_isDisposed ||
+          !_wantsPlayback ||
+          expectedRevision != _playIntentRevision) {
+        return;
+      }
+      _firePlay(expectedRevision: expectedRevision);
       _updateAudioServicePlaybackState();
       _updateState();
     } catch (e, st) {
@@ -1616,14 +2048,17 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> pause() async {
     if (_isDisposed) return;
+    _setPlayIntent(false);
     _interruption.onManualPause();
     try {
       await _player.pause();
     } catch (e, st) {
       appLog('LirveloAudioHandler', 'pause failed: $e\n$st');
     }
-    _updateAudioServicePlaybackState();
-    _updateState(forceWidgetSync: true);
+    if (_isDisposed) return;
+    _scheduleIdlePauseTimer();
+    _updateAudioServicePlaybackState(overridePlaying: false);
+    _updateState(isPlayingOverride: false, forceWidgetSync: true);
     _pushWidgetProgressIfNeeded(
       _player.position,
       _player.duration ?? _currentState.duration,
@@ -1634,6 +2069,8 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> stop() async {
     if (_isDisposed) return;
+    _setPlayIntent(false);
+    _cancelIdlePauseTimer();
     _skipGeneration++;
     _queueGeneration++;
     _interruption.onManualStop();
@@ -1642,11 +2079,17 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     } catch (e, st) {
       appLog('LirveloAudioHandler', 'stop failed: $e\n$st');
     }
+    if (_isDisposed) return;
     _updateAudioServicePlaybackState(
       overridePosition: Duration.zero,
+      overridePlaying: false,
       allowIdle: true,
     );
-    _updateState(isLoading: false, forceWidgetSync: true);
+    _updateState(
+      isLoading: false,
+      isPlayingOverride: false,
+      forceWidgetSync: true,
+    );
     await super.stop();
   }
 
@@ -1664,15 +2107,35 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     final clamped = position < Duration.zero
         ? Duration.zero
         : (total > Duration.zero && position > total ? total : position);
-    try {
-      await _player.seek(clamped);
-      _updateState(position: clamped, isPositionTick: true);
-      _updateAudioServicePlaybackState(overridePosition: clamped);
-      _pushWidgetProgressIfNeeded(clamped, total, immediate: true);
-    } catch (e, st) {
-      appLog('LirveloAudioHandler', 'seek failed: $e\n$st');
-      _reportError(_formatPlayerError(e));
-    }
+    final qGen = _queueGeneration;
+    final skipGen = _skipGeneration;
+    _updateState(position: clamped, isPositionTick: true);
+    await _serializeTransition(() async {
+      if (_isDisposed ||
+          qGen != _queueGeneration ||
+          skipGen != _skipGeneration) {
+        return;
+      }
+      try {
+        await _safeSeek(clamped);
+        if (_isDisposed ||
+            qGen != _queueGeneration ||
+            skipGen != _skipGeneration) {
+          return;
+        }
+        _updateState(position: clamped, isPositionTick: true);
+        _updateAudioServicePlaybackState(overridePosition: clamped);
+        _pushWidgetProgressIfNeeded(clamped, total, immediate: true);
+      } catch (e, st) {
+        if (_isDisposed ||
+            qGen != _queueGeneration ||
+            skipGen != _skipGeneration) {
+          return;
+        }
+        appLog('LirveloAudioHandler', 'seek failed: $e\n$st');
+        _reportError(_formatPlayerError(e));
+      }
+    });
   }
 
   final int Function()? _readSkipSeconds;
@@ -1695,28 +2158,48 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
       await _shuffleInProgress;
     }
     if (_isDisposed || track.path.trim().isEmpty) return;
-    if (_queueManager.effectiveQueue.isEmpty) {
+    if (!_isSyncingQueue && _queueManager.effectiveQueue.isEmpty) {
       await setQueue([track], initialIndex: 0, playImmediately: true);
       return;
     }
 
-    final insertIdx = (_queueManager.currentIndex + 1).clamp(
-      0,
-      _queueManager.effectiveQueue.length,
-    );
-    _queueManager.playNext(track);
-    _beginQueueSync();
-    try {
-      await _player.insertAudioSource(insertIdx, _trackToAudioSource(track));
-    } catch (e, st) {
-      appLog('LirveloAudioHandler', 'insertAudioSource failed: $e\n$st');
-      await _resyncPlayerPreservingPlayback();
-    } finally {
-      _endQueueSync();
-    }
-    _syncAudioServiceQueue();
-    _updateAudioServicePlaybackState();
-    _updateState();
+    await _serializeTransition(() async {
+      if (_isDisposed) return;
+      if (_queueManager.effectiveQueue.isEmpty) {
+        final qGen = ++_queueGeneration;
+        final sGen = ++_skipGeneration;
+        final intentRev = _setPlayIntent(true);
+        await _setQueueUnlocked(
+          validTracks: [track],
+          initialIndex: 0,
+          shuffle: null,
+          pickRandomStart: false,
+          preserveOrderWhenShuffled: false,
+          queueGeneration: qGen,
+          generation: sGen,
+          initialPosition: Duration.zero,
+          playImmediately: true,
+          intentRev: intentRev,
+        );
+        return;
+      }
+
+      final insertIdx = (_queueManager.currentIndex + 1).clamp(
+        0,
+        _queueManager.effectiveQueue.length,
+      );
+      _queueManager.playNext(track);
+      try {
+        await _player.insertAudioSource(insertIdx, _trackToAudioSource(track));
+      } catch (e, st) {
+        appLog('LirveloAudioHandler', 'insertAudioSource failed: $e\n$st');
+        await _resyncPlayerPreservingPlayback();
+      }
+      if (_isDisposed) return;
+      _syncAudioServiceQueue();
+      _updateAudioServicePlaybackState();
+      _updateState();
+    });
   }
 
   Future<void> addToQueueTrack(rust.Track track) async {
@@ -1724,24 +2207,44 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
       await _shuffleInProgress;
     }
     if (_isDisposed || track.path.trim().isEmpty) return;
-    if (_queueManager.effectiveQueue.isEmpty) {
+    if (!_isSyncingQueue && _queueManager.effectiveQueue.isEmpty) {
       await setQueue([track], initialIndex: 0, playImmediately: true);
       return;
     }
 
-    _queueManager.addToQueue(track);
-    _beginQueueSync();
-    try {
-      await _player.addAudioSource(_trackToAudioSource(track));
-    } catch (e, st) {
-      appLog('LirveloAudioHandler', 'addAudioSource failed: $e\n$st');
-      await _resyncPlayerPreservingPlayback();
-    } finally {
-      _endQueueSync();
-    }
-    _syncAudioServiceQueue();
-    _updateAudioServicePlaybackState();
-    _updateState();
+    await _serializeTransition(() async {
+      if (_isDisposed) return;
+      if (_queueManager.effectiveQueue.isEmpty) {
+        final qGen = ++_queueGeneration;
+        final sGen = ++_skipGeneration;
+        final intentRev = _setPlayIntent(true);
+        await _setQueueUnlocked(
+          validTracks: [track],
+          initialIndex: 0,
+          shuffle: null,
+          pickRandomStart: false,
+          preserveOrderWhenShuffled: false,
+          queueGeneration: qGen,
+          generation: sGen,
+          initialPosition: Duration.zero,
+          playImmediately: true,
+          intentRev: intentRev,
+        );
+        return;
+      }
+
+      _queueManager.addToQueue(track);
+      try {
+        await _player.addAudioSource(_trackToAudioSource(track));
+      } catch (e, st) {
+        appLog('LirveloAudioHandler', 'addAudioSource failed: $e\n$st');
+        await _resyncPlayerPreservingPlayback();
+      }
+      if (_isDisposed) return;
+      _syncAudioServiceQueue();
+      _updateAudioServicePlaybackState();
+      _updateState();
+    });
   }
 
   Future<void> addAllToQueue(List<rust.Track> tracks) async {
@@ -1753,55 +2256,77 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
         .where((t) => t.path.trim().isNotEmpty)
         .toList(growable: false);
     if (valid.isEmpty) return;
-    if (_queueManager.effectiveQueue.isEmpty) {
+    if (!_isSyncingQueue && _queueManager.effectiveQueue.isEmpty) {
       await setQueue(valid, initialIndex: 0, playImmediately: true);
       return;
     }
 
-    _queueManager.addAllToQueue(valid);
-    _beginQueueSync();
-    try {
-      await _player.addAudioSources(
-        valid.map(_trackToAudioSource).toList(growable: false),
-      );
-    } catch (e, st) {
-      appLog('LirveloAudioHandler', 'addAudioSources failed: $e\n$st');
-      await _resyncPlayerPreservingPlayback();
-    } finally {
-      _endQueueSync();
-    }
-    _syncAudioServiceQueue();
-    _updateAudioServicePlaybackState();
-    _updateState();
+    await _serializeTransition(() async {
+      if (_isDisposed) return;
+      if (_queueManager.effectiveQueue.isEmpty) {
+        final qGen = ++_queueGeneration;
+        final sGen = ++_skipGeneration;
+        final intentRev = _setPlayIntent(true);
+        await _setQueueUnlocked(
+          validTracks: valid,
+          initialIndex: 0,
+          shuffle: null,
+          pickRandomStart: false,
+          preserveOrderWhenShuffled: false,
+          queueGeneration: qGen,
+          generation: sGen,
+          initialPosition: Duration.zero,
+          playImmediately: true,
+          intentRev: intentRev,
+        );
+        return;
+      }
+
+      _queueManager.addAllToQueue(valid);
+      try {
+        await _player.addAudioSources(
+          valid.map(_trackToAudioSource).toList(growable: false),
+        );
+      } catch (e, st) {
+        appLog('LirveloAudioHandler', 'addAudioSources failed: $e\n$st');
+        await _resyncPlayerPreservingPlayback();
+      }
+      if (_isDisposed) return;
+      _syncAudioServiceQueue();
+      _updateAudioServicePlaybackState();
+      _updateState();
+    });
   }
 
   Future<void> reorderQueue(int oldIndex, int newIndex) async {
     while (_shuffleInProgress != null) {
       await _shuffleInProgress;
     }
-    if (_isDisposed) return;
-    final length = _queueManager.effectiveQueue.length;
-    if (oldIndex < 0 ||
-        oldIndex >= length ||
-        newIndex < 0 ||
-        newIndex >= length) {
-      return;
-    }
-    if (oldIndex == newIndex) return;
+    if (_isDisposed || oldIndex == newIndex) return;
 
-    _queueManager.reorderQueue(oldIndex, newIndex);
-    _beginQueueSync();
-    try {
-      await _player.moveAudioSource(oldIndex, newIndex);
-    } catch (e, st) {
-      appLog('LirveloAudioHandler', 'moveAudioSource failed: $e\n$st');
-      await _resyncPlayerPreservingPlayback();
-    } finally {
-      _endQueueSync();
-    }
-    _syncAudioServiceQueue();
-    _updateAudioServicePlaybackState();
-    _updateState();
+    await _serializeTransition(() async {
+      if (_isDisposed) return;
+      final length = _queueManager.effectiveQueue.length;
+      if (oldIndex < 0 ||
+          oldIndex >= length ||
+          newIndex < 0 ||
+          newIndex >= length ||
+          oldIndex == newIndex) {
+        return;
+      }
+
+      _queueManager.reorderQueue(oldIndex, newIndex);
+      try {
+        await _player.moveAudioSource(oldIndex, newIndex);
+      } catch (e, st) {
+        appLog('LirveloAudioHandler', 'moveAudioSource failed: $e\n$st');
+        await _resyncPlayerPreservingPlayback();
+      }
+      if (_isDisposed) return;
+      _syncAudioServiceQueue();
+      _updateAudioServicePlaybackState();
+      _updateState();
+    });
   }
 
   Future<void> removeFromQueue(int index) async {
@@ -1809,79 +2334,89 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
       await _shuffleInProgress;
     }
     if (_isDisposed) return;
-    final length = _queueManager.effectiveQueue.length;
-    if (index < 0 || index >= length) return;
 
-    final wasRemovingCurrent = index == _queueManager.currentIndex;
-    _queueManager.removeFromQueue(index);
+    await _serializeTransition(() async {
+      if (_isDisposed) return;
+      final length = _queueManager.effectiveQueue.length;
+      if (index < 0 || index >= length) return;
 
-    if (_queueManager.effectiveQueue.isEmpty) {
-      try {
-        await _player.stop();
-      } catch (_) {}
-      _syncAudioServiceQueue(force: true);
-      _emitCurrentMediaItem(null);
-      _updateAudioServicePlaybackState(
-        overridePosition: Duration.zero,
-        allowIdle: true,
-      );
-      _updateState(
-        clearCurrentTrack: true,
-        currentIndex: 0,
-        position: Duration.zero,
-        duration: Duration.zero,
-        forceWidgetSync: true,
-      );
-      return;
-    }
+      final wasRemovingCurrent = index == _queueManager.currentIndex;
+      _queueManager.removeFromQueue(index);
 
-    _beginQueueSync();
-    try {
-      await _player.removeAudioSourceAt(index);
-      if (wasRemovingCurrent) {
-        _recordedPlayForCurrentTrack = false;
-        _emitCurrentMediaItem(_queueManager.currentTrack);
+      if (_queueManager.effectiveQueue.isEmpty) {
+        _setPlayIntent(false);
+        _cancelIdlePauseTimer();
+        try {
+          await _player.stop();
+        } catch (_) {}
+        if (_isDisposed) return;
+        _syncAudioServiceQueue(force: true);
+        _emitCurrentMediaItem(null);
+        _updateAudioServicePlaybackState(
+          overridePosition: Duration.zero,
+          overridePlaying: false,
+          allowIdle: true,
+        );
+        _updateState(
+          clearCurrentTrack: true,
+          currentIndex: 0,
+          position: Duration.zero,
+          duration: Duration.zero,
+          isPlayingOverride: false,
+          forceWidgetSync: true,
+        );
+        return;
       }
-    } catch (e, st) {
-      appLog('LirveloAudioHandler', 'removeAudioSourceAt failed: $e\n$st');
-      await _resyncPlayerPreservingPlayback();
-    } finally {
-      _endQueueSync();
-    }
 
-    _syncAudioServiceQueue();
-    _updateAudioServicePlaybackState();
-    _updateState();
+      try {
+        await _player.removeAudioSourceAt(index);
+        if (wasRemovingCurrent) {
+          _recordedPlayForCurrentTrack = false;
+          _emitCurrentMediaItem(_queueManager.currentTrack);
+        }
+      } catch (e, st) {
+        appLog('LirveloAudioHandler', 'removeAudioSourceAt failed: $e\n$st');
+        await _resyncPlayerPreservingPlayback();
+      }
+      if (_isDisposed) return;
+      _syncAudioServiceQueue();
+      _updateAudioServicePlaybackState();
+      _updateState();
+    });
   }
 
   Future<void> clearQueueKeepingCurrent() async {
     while (_shuffleInProgress != null) {
       await _shuffleInProgress;
     }
-    if (_isDisposed || _queueManager.effectiveQueue.length <= 1) return;
+    if (_isDisposed) return;
 
-    final cur = _queueManager.currentIndex;
-    final len = _queueManager.effectiveQueue.length;
-    _queueManager.keepOnlyCurrent();
+    await _serializeTransition(() async {
+      if (_isDisposed || _queueManager.effectiveQueue.length <= 1) return;
 
-    _beginQueueSync();
-    try {
-      if (cur + 1 < len) {
-        await _player.removeAudioSourceRange(cur + 1, len);
+      final cur = _queueManager.currentIndex;
+      final len = _queueManager.effectiveQueue.length;
+      _queueManager.keepOnlyCurrent();
+
+      try {
+        if (cur + 1 < len) {
+          await _player.removeAudioSourceRange(cur + 1, len);
+        }
+        if (cur > 0) {
+          await _player.removeAudioSourceRange(0, cur);
+        }
+      } catch (e, st) {
+        appLog(
+          'LirveloAudioHandler',
+          'clearQueueKeepingCurrent failed: $e\n$st',
+        );
+        await _resyncPlayerPreservingPlayback();
       }
-      if (cur > 0) {
-        await _player.removeAudioSourceRange(0, cur);
-      }
-    } catch (e, st) {
-      appLog('LirveloAudioHandler', 'clearQueueKeepingCurrent failed: $e\n$st');
-      await _resyncPlayerPreservingPlayback();
-    } finally {
-      _endQueueSync();
-    }
-
-    _syncAudioServiceQueue();
-    _updateAudioServicePlaybackState();
-    _updateState();
+      if (_isDisposed) return;
+      _syncAudioServiceQueue();
+      _updateAudioServicePlaybackState();
+      _updateState();
+    });
   }
 
   Future<void> _resyncPlayerPreservingPlayback({
@@ -1922,7 +2457,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     } finally {
       _endQueueSync(syncIfNeeded: false);
     }
-    if (wasPlaying) {
+    if (wasPlaying && _wantsPlayback) {
       _firePlay();
     }
   }
@@ -1968,7 +2503,10 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
       await _shuffleInProgress;
     }
     if (_isDisposed) return;
-    if (!_isSyncingQueue && _player.position.inSeconds > 3) {
+    if (!_isSyncingQueue &&
+        _requestedIndex == null &&
+        _currentState.position.inSeconds > 3 &&
+        _player.position.inSeconds > 3) {
       await seek(Duration.zero);
       return;
     }
@@ -1980,14 +2518,214 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     await jumpToIndex(prevIdx);
   }
 
-  Future<void> jumpToIndex(int index) async {
+  Future<void> _waitUntilNotLoading(int skipGen, int queueGen) async {
+    if (_player.processingState != ProcessingState.loading) return;
+    final done = Completer<void>();
+    final sub = _player.processingStateStream.listen((state) {
+      if (state != ProcessingState.loading && !done.isCompleted) {
+        done.complete();
+      }
+    }, onError: (Object _) {});
+    final timer = Timer(seekTimeout, () {
+      if (!done.isCompleted) done.complete();
+    });
+    final poll = Timer.periodic(const Duration(milliseconds: 10), (_) {
+      if (_isDisposed ||
+          skipGen != _skipGeneration ||
+          queueGen != _queueGeneration) {
+        if (!done.isCompleted) done.complete();
+      }
+    });
+    unawaited(
+      _disposedSignal.future.then((_) {
+        if (!done.isCompleted) done.complete();
+      }),
+    );
+    try {
+      await done.future;
+    } finally {
+      timer.cancel();
+      poll.cancel();
+      await sub.cancel();
+    }
+  }
+
+  Future<void> _waitForBackendIndex(
+    int targetIndex,
+    int skipGen,
+    int queueGen,
+  ) async {
+    if (_player.currentIndex == targetIndex) return;
+    final done = Completer<void>();
+    final sub = _player.currentIndexStream.listen((idx) {
+      if (idx == targetIndex && !done.isCompleted) {
+        done.complete();
+      }
+    }, onError: (Object _) {});
+    final timer = Timer(const Duration(milliseconds: 250), () {
+      if (!done.isCompleted) done.complete();
+    });
+    unawaited(
+      _disposedSignal.future.then((_) {
+        if (!done.isCompleted) done.complete();
+      }),
+    );
+    try {
+      await done.future;
+    } finally {
+      timer.cancel();
+      await sub.cancel();
+    }
+  }
+
+  Future<void> _drainRequestedJumps() async {
+    var lastResult = true;
+    try {
+      while (!_isDisposed && _requestedIndex != null) {
+        final targetIndex = _requestedIndex!;
+        final generation = _skipGeneration;
+        final queueGen = _queueGeneration;
+        final userInitiated = _requestedUserInitiated;
+        final intentRev = _playIntentRevision;
+        final shouldStartPlayback = userInitiated ? true : _wantsPlayback;
+        final effective = _queueManager.effectiveQueue;
+        if (targetIndex < 0 || targetIndex >= effective.length) {
+          _requestedIndex = null;
+          _requestedUserInitiated = false;
+          lastResult = false;
+          break;
+        }
+        final targetTrack = effective[targetIndex];
+        try {
+          await _waitUntilNotLoading(generation, queueGen);
+          if (_isDisposed || queueGen != _queueGeneration) {
+            lastResult = false;
+            break;
+          }
+          if (generation != _skipGeneration) continue;
+
+          await _safeSeek(Duration.zero, index: targetIndex);
+          if (_isDisposed || queueGen != _queueGeneration) {
+            lastResult = false;
+            break;
+          }
+          if (generation != _skipGeneration) continue;
+
+          await _waitForBackendIndex(targetIndex, generation, queueGen);
+          if (_isDisposed || queueGen != _queueGeneration) {
+            lastResult = false;
+            break;
+          }
+          if (generation != _skipGeneration) continue;
+
+          if (_player.currentIndex != targetIndex &&
+              _player.audioSources.isNotEmpty) {
+            await _safeSeek(Duration.zero, index: targetIndex);
+            if (_isDisposed || queueGen != _queueGeneration) {
+              lastResult = false;
+              break;
+            }
+            if (generation != _skipGeneration) continue;
+            await _waitForBackendIndex(targetIndex, generation, queueGen);
+            if (_isDisposed || queueGen != _queueGeneration) {
+              lastResult = false;
+              break;
+            }
+            if (generation != _skipGeneration) continue;
+          }
+
+          _preJumpIndex = _confirmedIndex;
+          _confirmedIndex = targetIndex;
+          _confirmedQueueGeneration = queueGen;
+          _requestedIndex = null;
+          _requestedUserInitiated = false;
+
+          if (shouldStartPlayback &&
+              _wantsPlayback &&
+              intentRev == _playIntentRevision &&
+              !_player.playing) {
+            final granted = await _activateAudioSession();
+            if (_isDisposed || queueGen != _queueGeneration) {
+              lastResult = false;
+              break;
+            }
+            if (generation != _skipGeneration) continue;
+            if (granted && _wantsPlayback && intentRev == _playIntentRevision) {
+              await _applyEffectiveVolume();
+              if (_isDisposed || queueGen != _queueGeneration) {
+                lastResult = false;
+                break;
+              }
+              if (generation != _skipGeneration) continue;
+              _firePlay(expectedRevision: intentRev);
+            }
+          }
+
+          if (generation != _skipGeneration || queueGen != _queueGeneration) {
+            continue;
+          }
+          final duration = _player.duration;
+          final resolved = duration != null && duration > Duration.zero
+              ? duration
+              : _currentState.duration;
+          _emitCurrentMediaItem(targetTrack, resolvedDuration: resolved);
+          _updateAudioServicePlaybackState(overridePosition: Duration.zero);
+          _updateState(
+            currentTrack: targetTrack,
+            currentIndex: targetIndex,
+            position: Duration.zero,
+            duration: resolved,
+            isLoading: false,
+          );
+          lastResult = true;
+        } catch (e, st) {
+          if (_isDisposed || queueGen != _queueGeneration) {
+            lastResult = false;
+            break;
+          }
+          if (generation != _skipGeneration) {
+            appLog('LirveloAudioHandler', 'coalesced jump superseded: $e');
+            continue;
+          }
+          _requestedIndex = null;
+          _requestedUserInitiated = false;
+          appLog('LirveloAudioHandler', 'jumpToIndex failed: $e\n$st');
+          if (userInitiated) {
+            _reportError(_formatPlayerError(e));
+          }
+          lastResult = false;
+          break;
+        }
+      }
+    } finally {
+      _jumpWorkerScheduled = false;
+      final waiters = List<Completer<bool>>.of(_pendingJumpWaiters);
+      _pendingJumpWaiters.clear();
+      for (final w in waiters) {
+        if (!w.isCompleted) w.complete(lastResult);
+      }
+      if (!_isDisposed && _requestedIndex != null) {
+        _jumpWorkerScheduled = true;
+        unawaited(_serializeTransition(_drainRequestedJumps));
+      }
+    }
+  }
+
+  Future<bool> jumpToIndex(int index, {bool userInitiated = true}) async {
     while (_shuffleInProgress != null) {
       await _shuffleInProgress;
     }
-    if (_isDisposed) return;
-    if (!_queueManager.jumpToIndex(index)) return;
-    final generation = ++_skipGeneration;
-    bool stale() => _isDisposed || generation != _skipGeneration;
+    if (_isDisposed) return false;
+    if (!_queueManager.jumpToIndex(index)) return false;
+    ++_skipGeneration;
+    _requestedIndex = index;
+    _requestedUserInitiated =
+        userInitiated || (_jumpWorkerScheduled && _requestedUserInitiated);
+    if (userInitiated) {
+      _failedTrackIds.clear();
+      _consecutiveErrorCount = 0;
+      _setPlayIntent(true);
+    }
     _recordedPlayForCurrentTrack = false;
     final track = _queueManager.currentTrack;
     _lastEmittedIndex = index;
@@ -2005,33 +2743,13 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
       forceWidgetSync: true,
     );
     _updateAudioServicePlaybackState(overridePosition: Duration.zero);
-    await _serializeTransition(() async {
-      if (stale()) return;
-      try {
-        await _player.seek(Duration.zero, index: index);
-        if (stale()) return;
-        if (!_player.playing) {
-          await _applyEffectiveVolume();
-          if (stale()) return;
-          _firePlay();
-        }
-        final duration = _player.duration;
-        final resolved = duration != null && duration > Duration.zero
-            ? duration
-            : _currentState.duration;
-        _emitCurrentMediaItem(track, resolvedDuration: resolved);
-        _updateAudioServicePlaybackState(overridePosition: Duration.zero);
-        _updateState(
-          position: Duration.zero,
-          duration: resolved,
-          isLoading: false,
-        );
-      } catch (e, st) {
-        if (stale()) return;
-        appLog('LirveloAudioHandler', 'jumpToIndex failed: $e\n$st');
-        _reportError(_formatPlayerError(e));
-      }
-    });
+    final waiter = Completer<bool>();
+    _pendingJumpWaiters.add(waiter);
+    if (!_jumpWorkerScheduled) {
+      _jumpWorkerScheduled = true;
+      unawaited(_serializeTransition(_drainRequestedJumps));
+    }
+    return waiter.future;
   }
 
   @override
@@ -2218,14 +2936,16 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     await setQueueRepeatMode(mode);
   }
 
-  Future<void> _applyLoopMode() async {
+  Future<void> _applyLoopMode() => _applyLoopModeTo(_player);
+
+  Future<void> _applyLoopModeTo(AudioPlayer player) async {
     final loopMode = switch (_queueManager.repeatMode) {
       RepeatMode.off => LoopMode.off,
       RepeatMode.all => LoopMode.all,
       RepeatMode.one => LoopMode.one,
     };
     try {
-      await _player.setLoopMode(loopMode);
+      await player.setLoopMode(loopMode);
     } catch (e) {
       appLog('LirveloAudioHandler', 'setLoopMode failed: $e');
     }
@@ -2331,9 +3051,10 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     await _applyEqualizerInternal();
   }
 
-  Future<void> _applyEqualizerInternal() async {
+  Future<void> _applyEqualizerInternal() => _applyEqualizerTo(_equalizer);
+
+  Future<void> _applyEqualizerTo(AndroidEqualizer? eq) async {
     if (Platform.isWindows && !_isDisposed) return _applyDesktopFilters();
-    final eq = _equalizer;
     if (_isDisposed || eq == null) return;
     try {
       if (_dspBypassed || !_eqEnabled) {
@@ -2391,8 +3112,15 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> dispose() async {
     if (_isDisposed) return;
     _isDisposed = true;
+    _setPlayIntent(false);
+    _cancelIdlePauseTimer();
     _desktopFilterDebounce?.cancel();
-    await _offloadSwitchInFlight;
+    if (!_disposedSignal.isCompleted) {
+      _disposedSignal.complete();
+    }
+    try {
+      await _ready;
+    } catch (_) {}
     await _interruptionSubscription?.cancel();
     await _noisySubscription?.cancel();
     await _detachPlayerSubscriptions();

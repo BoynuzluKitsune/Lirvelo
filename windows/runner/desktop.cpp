@@ -7,6 +7,8 @@
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Media.h>
 #include <SystemMediaTransportControlsInterop.h>
+#include <algorithm>
+#include <cctype>
 
 namespace {
 using namespace winrt::Windows::Media;
@@ -65,6 +67,55 @@ void ShowPlayer(HWND window) {
 
 void Dispatch(const char* action) {
   if (channel) channel->InvokeMethod(action, nullptr);
+}
+
+bool IsAllowedExternalUrl(const std::string& raw_url) {
+  if (raw_url.empty() || raw_url.size() > 4096) return false;
+  for (unsigned char ch : raw_url) {
+    if (ch < 0x20 || ch == 0x7f || ch == '\\') return false;
+  }
+  constexpr const char kHttpsPrefix[] = "https://";
+  if (raw_url.size() <= sizeof(kHttpsPrefix) - 1) return false;
+  for (size_t i = 0; i < sizeof(kHttpsPrefix) - 1; ++i) {
+    if (std::tolower(static_cast<unsigned char>(raw_url[i])) != kHttpsPrefix[i]) {
+      return false;
+    }
+  }
+  const size_t auth_start = sizeof(kHttpsPrefix) - 1;
+  const size_t path_start = raw_url.find_first_of("/?#", auth_start);
+  const std::string authority = path_start == std::string::npos
+      ? raw_url.substr(auth_start)
+      : raw_url.substr(auth_start, path_start - auth_start);
+  if (authority.empty() ||
+      authority.find('@') != std::string::npos ||
+      authority.find(':') != std::string::npos) {
+    return false;
+  }
+  std::string host = authority;
+  std::transform(host.begin(), host.end(), host.begin(), [](unsigned char c) {
+    return static_cast<char>(std::tolower(c));
+  });
+
+  if (path_start == std::string::npos || raw_url[path_start] != '/') {
+    return false;
+  }
+  const size_t query_or_frag = raw_url.find_first_of("?#", path_start);
+  const std::string path = query_or_frag == std::string::npos
+      ? raw_url.substr(path_start)
+      : raw_url.substr(path_start, query_or_frag - path_start);
+  if (path.find("..") != std::string::npos) return false;
+
+  if (host == "github.com") {
+    return path == "/BoynuzluKitsune/Lirvelo" ||
+           path == "/BoynuzluKitsune/Lirvelo/" ||
+           path.rfind("/BoynuzluKitsune/Lirvelo/", 0) == 0 ||
+           path == "/sponsors/BoynuzluKitsune" ||
+           path == "/sponsors/BoynuzluKitsune/";
+  }
+  if (host == "buymeacoffee.com") {
+    return path == "/kitsunerei" || path == "/kitsunerei/";
+  }
+  return false;
 }
 
 void HandleDesktopCall(const flutter::MethodCall<Value>& call,
@@ -127,6 +178,31 @@ void HandleDesktopCall(const flutter::MethodCall<Value>& call,
       result->Success(Value(winrt::to_string(winrt::hstring(guid))));
     } else {
       result->Success();
+    }
+    return;
+  }
+  if (call.method_name() == "openExternalUrl" && call.arguments()) {
+    const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+    std::string url;
+    if (args) {
+      const auto it = args->find(Value("url"));
+      if (it != args->end()) {
+        if (const auto* s = std::get_if<std::string>(&it->second)) {
+          url = *s;
+        }
+      }
+    }
+    if (!IsAllowedExternalUrl(url)) {
+      result->Error("invalid_url", "URL is not in Lirvelo's HTTPS allowlist");
+      return;
+    }
+    const auto wide = winrt::to_hstring(url);
+    const HINSTANCE shell_res = ShellExecuteW(
+        nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(shell_res) > 32) {
+      result->Success(Value(true));
+    } else {
+      result->Error("launch_failed", "Failed to open external URL");
     }
     return;
   }

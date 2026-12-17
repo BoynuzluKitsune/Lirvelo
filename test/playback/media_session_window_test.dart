@@ -402,4 +402,177 @@ void main() {
     expect(item.id, '42');
     expect(item.artUri, Uri.file(missingCover));
   });
+
+  test('RED: stale currentIndexStream after seek and skip during setQueue or loading never lag 1 track behind', () async {
+    final player = _DelayedPlayer();
+    player.releaseFirst.complete();
+    final handler = LirveloAudioHandler.withPlayer(player);
+    addTearDown(handler.dispose);
+
+    final tracks = List.generate(
+      30,
+      (i) => _track(
+        i,
+        p.join(tempDir.path, '$i.flac'),
+        coverPath: p.join(tempDir.path, '$i.png'),
+      ),
+    );
+    await File(tracks.first.path).create();
+    await handler.setQueue(tracks, initialIndex: 10, playImmediately: false);
+
+    // 1. Simulate just_audio's async addStream lag: _player.currentIndex is still 10
+    // when currentIndexStream delivers 10 right after jumpToIndex(11) completes.
+    await handler.jumpToIndex(11);
+    player._index = 10;
+    player.indices.add(10);
+    await Future<void>.delayed(Duration.zero);
+    expect(handler.currentState.currentIndex, 11);
+    expect(handler.currentState.currentTrack?.id, 11);
+    expect(handler.mediaItem.value?.id, '11');
+
+    // 2. Skip during setQueue resolves relative to the new initialIndex (0 -> 2).
+    final qFut = handler.setQueue(tracks, initialIndex: 0, playImmediately: false);
+    final n1 = handler.skipToNext();
+    final n2 = handler.skipToNext();
+    await Future.wait([qFut, n1, n2]);
+    await Future<void>.delayed(Duration.zero);
+    expect(handler.currentState.currentIndex, 2);
+    expect(handler.currentState.currentTrack?.id, 2);
+    expect(handler.mediaItem.value?.id, '2');
+  });
+
+  test('stress matrix: 20/50/100 rapid Next/Previous bursts, 0..100ms intervals, shuffle/repeat/duplicates/loading/pause', () async {
+    final player = _DelayedPlayer();
+    player.releaseFirst.complete();
+    final handler = LirveloAudioHandler.withPlayer(player);
+    addTearDown(handler.dispose);
+
+    // 120 tracks with intentional duplicate track IDs (id = i % 40) to verify queue-entry identity.
+    final tracks = List.generate(
+      120,
+      (i) => _track(
+        i % 40,
+        p.join(tempDir.path, '${i % 40}.flac'),
+        coverPath: p.join(tempDir.path, '${i % 40}.png'),
+      ),
+    );
+    await File(tracks.first.path).create();
+    await handler.setQueue(tracks, initialIndex: 0, playImmediately: false);
+
+    Future<void> verifyConverged(int expectedIdx) async {
+      await Future<void>.delayed(Duration.zero);
+      final expectedTrack = handler.currentState.queue[expectedIdx];
+      expect(player.currentIndex, expectedIdx);
+      expect(handler.currentState.currentIndex, expectedIdx);
+      expect(handler.currentState.currentTrack?.id, expectedTrack.id);
+      expect(handler.mediaItem.value?.id, '${expectedTrack.id}');
+      // Emit delayed stale stream events and verify convergence holds.
+      final staleIdx = expectedIdx > 0 ? expectedIdx - 1 : 20;
+      player._index = staleIdx;
+      player.indices.add(staleIdx);
+      await Future<void>.delayed(Duration.zero);
+      expect(handler.currentState.currentIndex, expectedIdx);
+      player._index = expectedIdx;
+    }
+
+    // 20 consecutive Next across 0, 5, 15, 30, 50, 100 ms intervals (and 20 Previous back).
+    for (final interval in [0, 5, 15, 30, 50, 100]) {
+      await handler.jumpToIndex(0);
+      final nextFuts = <Future<void>>[];
+      for (var i = 0; i < 20; i++) {
+        nextFuts.add(handler.skipToNext());
+        if (interval > 0 && interval <= 15) {
+          await Future<void>.delayed(Duration(milliseconds: interval));
+        } else if (interval > 15) {
+          await Future<void>.delayed(Duration(milliseconds: interval ~/ 3));
+        }
+      }
+      await Future.wait(nextFuts);
+      await verifyConverged(20);
+
+      final prevFuts = <Future<void>>[];
+      for (var i = 0; i < 20; i++) {
+        prevFuts.add(handler.skipToPrevious());
+      }
+      await Future.wait(prevFuts);
+      await verifyConverged(0);
+    }
+
+    // 50 rapid mixed Next/Previous + 100 rapid inputs across repeated bursts.
+    await handler.jumpToIndex(10);
+    final mixed = <Future<void>>[];
+    for (var i = 0; i < 35; i++) {
+      mixed.add(handler.skipToNext());
+    }
+    for (var i = 0; i < 15; i++) {
+      mixed.add(handler.skipToPrevious());
+    }
+    await Future.wait(mixed);
+    await verifyConverged(30); // 10 + 35 - 15
+
+    await handler.jumpToIndex(5);
+    final callsBefore100 = player.calls.length;
+    final hundred = <Future<void>>[];
+    for (var i = 0; i < 60; i++) {
+      hundred.add(handler.skipToNext());
+    }
+    for (var i = 0; i < 20; i++) {
+      hundred.add(handler.skipToPrevious());
+    }
+    for (var i = 0; i < 20; i++) {
+      hundred.add(handler.skipToNext());
+    }
+    await Future.wait(hundred);
+    await verifyConverged(65); // 5 + 60 - 20 + 20
+    expect(player.calls.length - callsBefore100, lessThan(20));
+
+    // RepeatMode.all wrap & RepeatMode.one skip-override
+    await handler.setQueueRepeatMode(RepeatMode.all);
+    await handler.jumpToIndex(118);
+    await Future.wait([
+      handler.skipToNext(),
+      handler.skipToNext(),
+      handler.skipToNext(),
+    ]);
+    await verifyConverged(1);
+
+    await handler.setQueueRepeatMode(RepeatMode.one);
+    await Future.wait([
+      handler.skipToNext(),
+      handler.skipToNext(),
+    ]);
+    await verifyConverged(3);
+
+    // Shuffle on/off keeps queue-entry alignment
+    await handler.setQueueShuffleMode(true);
+    await Future.wait([
+      handler.skipToNext(),
+      handler.skipToNext(),
+      handler.skipToPrevious(),
+    ]);
+    final afterShuffleIdx = handler.currentState.currentIndex;
+    expect(player.currentIndex, afterShuffleIdx);
+    await handler.setQueueShuffleMode(false);
+
+    // Previous when position > 3s: single click restarts, double click goes to previous track
+    await handler.jumpToIndex(15);
+    player._position = const Duration(seconds: 6);
+    await handler.seek(const Duration(seconds: 6));
+    await handler.skipToPrevious();
+    expect(handler.currentState.currentIndex, 15);
+    player._position = const Duration(seconds: 6);
+    await handler.seek(const Duration(seconds: 6));
+    await Future.wait([handler.skipToPrevious(), handler.skipToPrevious()]);
+    await verifyConverged(14);
+
+    // Skip burst immediately followed by pause
+    await Future.wait([
+      handler.skipToNext(),
+      handler.skipToNext(),
+      handler.pause(),
+    ]);
+    await verifyConverged(16);
+    expect(handler.currentState.isPlaying, isFalse);
+    expect(player.playing, isFalse);
+  });
 }

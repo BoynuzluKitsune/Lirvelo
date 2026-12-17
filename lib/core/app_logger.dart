@@ -10,14 +10,16 @@ class AppLogger {
   static final List<String> _recentErrors = <String>[];
 
   static final RegExp _uriPathPattern = RegExp(
-    r'file://\S+',
+    r'''file://[^\r\n"']+''',
     caseSensitive: false,
   );
   static final RegExp _unixPathPattern = RegExp(
-    r'/(?:storage|data|sdcard|mnt|emulated|Users|home|tmp|var)/\S+',
+    r'''/(?:storage|data|sdcard|mnt|emulated|Users|home|tmp|var)/[^\r\n"']+''',
     caseSensitive: false,
   );
-  static final RegExp _windowsPathPattern = RegExp(r'[A-Za-z]:\\[^\s,;]+');
+  static final RegExp _windowsPathPattern = RegExp(
+    r'''[A-Za-z]:[\\/][^\r\n"']+''',
+  );
   static final RegExp _whitespacePattern = RegExp(r'\s+');
 
   /// Strips filesystem paths, URIs, and newlines so diagnostic lines contain
@@ -35,10 +37,11 @@ class AppLogger {
   }
 
   static void recordDiagnostic(String tag, String message, [Object? error]) {
-    final raw = error != null
-        ? '[$tag] $message (${error.runtimeType})'
-        : '[$tag] $message';
-    final clean = sanitizeDiagnosticLine(raw);
+    final base = sanitizeDiagnosticLine('[$tag] $message');
+    if (base.isEmpty) return;
+    final clean = error != null
+        ? sanitizeDiagnosticLine('$base (${error.runtimeType})')
+        : base;
     if (clean.isEmpty) return;
     if (_recentErrors.length >= _maxEntries) {
       _recentErrors.removeAt(0);

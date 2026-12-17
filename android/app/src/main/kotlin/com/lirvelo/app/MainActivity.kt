@@ -26,6 +26,40 @@ import java.io.FileOutputStream
 import java.util.Locale
 import java.util.UUID
 
+internal class MainActivityChannelOwnership {
+    private var activeOwner: Any? = null
+
+    @Synchronized
+    fun attach(owner: Any) {
+        activeOwner = owner
+    }
+
+    @Synchronized
+    fun detachIfOwned(owner: Any, clearHandler: () -> Unit): Boolean {
+        if (activeOwner !== owner) return false
+        activeOwner = null
+        clearHandler()
+        return true
+    }
+
+    companion object {
+        val shared = MainActivityChannelOwnership()
+
+        fun failAndClearPendingResult(
+            pending: MethodChannel.Result?,
+            clear: () -> Unit
+        ) {
+            clear()
+            if (pending != null) {
+                try {
+                    pending.error("activity_destroyed", null, null)
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+}
+
 class MainActivity : AudioServiceActivity() {
     private val channelName = "com.lirvelo.app/library"
     private val audioRequestCode = 7301
@@ -41,6 +75,9 @@ class MainActivity : AudioServiceActivity() {
     private var pendingPlaylistResult: MethodChannel.Result? = null
     private var pendingCoverOutputPath: String? = null
     private val allowedCoverDirs = setOf("playlist_covers", "track_covers")
+    private val pendingScanStore = PendingScanCommitStore()
+    private var libraryChannel: MethodChannel? = null
+    private val channelOwnerToken = Any()
 
     private val audioPermission: String
         get() = if (Build.VERSION.SDK_INT >= 33) {
@@ -57,6 +94,8 @@ class MainActivity : AudioServiceActivity() {
         LirveloWidgetBridgePlugin.ensureAttached(flutterEngine)
 
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+        libraryChannel = channel
+        MainActivityChannelOwnership.shared.attach(channelOwnerToken)
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "pickPlaylistFile" -> launchPlaylistPicker(result)
@@ -148,11 +187,57 @@ class MainActivity : AudioServiceActivity() {
                         }
                     }.start()
                 }
+                "commitScan" -> {
+                    val scanId = call.argument<String>("scanId")
+                    val toCommit = pendingScanStore.commit(scanId)
+                    if (toCommit != null) {
+                        MediaStoreIncrementalScanner.saveState(this, toCommit)
+                        result.success(true)
+                    } else {
+                        result.success(false)
+                    }
+                }
+                "discardScan" -> {
+                    val scanId = call.argument<String>("scanId")
+                    result.success(pendingScanStore.discard(scanId))
+                }
                 else -> result.notImplemented()
             }
         }
 
         handleWidgetIntent(intent)
+    }
+
+    private fun cleanupActivityResources() {
+        val channel = libraryChannel
+        libraryChannel = null
+        MainActivityChannelOwnership.shared.detachIfOwned(channelOwnerToken) {
+            channel?.setMethodCallHandler(null)
+        }
+        MainActivityChannelOwnership.failAndClearPendingResult(pendingAudioResult) {
+            pendingAudioResult = null
+        }
+        MainActivityChannelOwnership.failAndClearPendingResult(pendingNotifResult) {
+            pendingNotifResult = null
+        }
+        MainActivityChannelOwnership.failAndClearPendingResult(pendingCoverResult) {
+            pendingCoverResult = null
+            pendingCoverOutputPath = null
+        }
+        MainActivityChannelOwnership.failAndClearPendingResult(pendingPlaylistResult) {
+            pendingPlaylistResult = null
+        }
+        pendingScanStore.clearAll()
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        cleanupActivityResources()
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onDestroy() {
+        cleanupActivityResources()
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -558,15 +643,31 @@ class MainActivity : AudioServiceActivity() {
             emptyMap()
         }
 
-        val currentGeneration = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val currentVolumes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && perVolumeUris.isNotEmpty()) {
             try {
-                MediaStore.getGeneration(this, MediaStore.VOLUME_EXTERNAL)
+                val collected = linkedMapOf<String, MediaStoreVolumeState>()
+                var allValid = true
+                for (name in perVolumeUris.keys) {
+                    val version = MediaStore.getVersion(this, name)
+                    val generation = MediaStore.getGeneration(this, name)
+                    if (version.isBlank() || generation <= 0L) {
+                        allValid = false
+                        break
+                    }
+                    collected[name] = MediaStoreVolumeState(
+                        volumeName = name,
+                        version = version,
+                        generation = generation
+                    )
+                }
+                if (allValid) collected else emptyMap()
             } catch (_: Exception) {
-                -1L
+                emptyMap()
             }
         } else {
-            -1L
+            emptyMap()
         }
+        val currentGeneration = currentVolumes.values.maxOfOrNull { it.generation } ?: -1L
 
         val savedState = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             MediaStoreIncrementalScanner.loadState(this)
@@ -575,7 +676,7 @@ class MainActivity : AudioServiceActivity() {
         }
         val scanDecision = MediaStoreIncrementalScanner.decideScanMode(
             sdkInt = Build.VERSION.SDK_INT,
-            currentGeneration = currentGeneration,
+            currentVolumes = currentVolumes,
             savedState = savedState,
             excludedSignature = excludedFoldersSignature,
             forceFull = forceFull
@@ -585,7 +686,8 @@ class MainActivity : AudioServiceActivity() {
             savedState != null &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
             perVolumeUris.isNotEmpty() &&
-            perVolumeUris.values.none { it == null }
+            perVolumeUris.values.none { it == null } &&
+            currentVolumes.keys == perVolumeUris.keys
         ) {
             val currentIds = HashSet<Long>(savedState.entries.size + 64)
             val changedEntries = mutableListOf<MediaStoreTrackEntry>()
@@ -594,6 +696,12 @@ class MainActivity : AudioServiceActivity() {
 
             for ((name, scope) in perVolumeUris) {
                 if (!incrementalOk || scope == null || !isMounted(scope)) {
+                    incrementalOk = false
+                    break
+                }
+                val curVol = currentVolumes[name]
+                val savedVol = savedState.volumes[name]
+                if (curVol == null || savedVol == null) {
                     incrementalOk = false
                     break
                 }
@@ -613,9 +721,9 @@ class MainActivity : AudioServiceActivity() {
                 }
 
                 var deltaOk = true
-                if (idsOk && currentGeneration > savedState.generation) {
+                if (idsOk && curVol.generation > savedVol.generation) {
                     val deltaSelection = "$selection AND ${MediaStore.MediaColumns.GENERATION_MODIFIED} > ?"
-                    val deltaArgs = arrayOf(savedState.generation.toString())
+                    val deltaArgs = arrayOf(savedVol.generation.toString())
                     deltaOk = try {
                         contentResolver.query(volUri, projection, deltaSelection, deltaArgs, null)?.use { c ->
                             val iCol = c.getColumnIndexOrThrow(idCol)
@@ -650,15 +758,14 @@ class MainActivity : AudioServiceActivity() {
                     savedEntries = savedState.entries,
                     changedEntries = changedEntries,
                     currentMediaStoreIds = currentIds,
-                    currentGeneration = currentGeneration,
-                    savedGeneration = savedState.generation
+                    currentVolumes = currentVolumes,
+                    savedVolumes = savedState.volumes
                 )
                 if (reconciled != null) {
-                    MediaStoreIncrementalScanner.saveState(
-                        this,
+                    val scanId = pendingScanStore.stage(
                         MediaStoreScanState(
                             schemaVersion = MediaStoreIncrementalScanner.CURRENT_SCHEMA_VERSION,
-                            generation = currentGeneration,
+                            volumes = currentVolumes,
                             excludedSignature = excludedFoldersSignature,
                             entries = reconciled.entries
                         )
@@ -674,6 +781,7 @@ class MainActivity : AudioServiceActivity() {
                             "incrementalNoop" to true,
                             "scanMode" to "incremental_noop",
                             "generation" to currentGeneration,
+                            "scanId" to scanId,
                         )
                     }
                     val mergedFiles = reconciled.entries.values.map { entry ->
@@ -688,6 +796,7 @@ class MainActivity : AudioServiceActivity() {
                         "changedCount" to reconciled.changedCount,
                         "deletedCount" to reconciled.deletedPaths.size,
                         "generation" to currentGeneration,
+                        "scanId" to scanId,
                     )
                 }
             }
@@ -766,27 +875,29 @@ class MainActivity : AudioServiceActivity() {
         }
 
         val permissionGranted = hasPermission()
+        var stagedScanId: String? = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             if (permissionGranted &&
                 !usedFallback &&
                 completedVolumes.isNotEmpty() &&
                 completedVolumes.values.all { it } &&
-                currentGeneration > 0L
+                currentVolumes.isNotEmpty() &&
+                perVolumeUris.keys == currentVolumes.keys
             ) {
-                MediaStoreIncrementalScanner.saveState(
-                    this,
+                stagedScanId = pendingScanStore.stage(
                     MediaStoreScanState(
                         schemaVersion = MediaStoreIncrementalScanner.CURRENT_SCHEMA_VERSION,
-                        generation = currentGeneration,
+                        volumes = currentVolumes,
                         excludedSignature = excludedFoldersSignature,
                         entries = fullEntries
                     )
                 )
             } else {
+                pendingScanStore.clearAll()
                 MediaStoreIncrementalScanner.clearState(this)
             }
         }
-        return mapOf(
+        val resultMap = mutableMapOf<String, Any>(
             "files" to files,
             "volumes" to completedVolumes.map { (scope, completed) ->
                 mapOf("scope" to scope, "completed" to (completed && permissionGranted))
@@ -796,6 +907,10 @@ class MainActivity : AudioServiceActivity() {
             "scanMode" to "full",
             "generation" to currentGeneration,
         )
+        if (stagedScanId != null) {
+            resultMap["scanId"] = stagedScanId
+        }
+        return resultMap
     }
 
     private fun collectAudioFilesRecursively(

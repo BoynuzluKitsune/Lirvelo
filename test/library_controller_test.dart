@@ -13,15 +13,34 @@ class _FakeLibraryController extends LibraryController {
     this.permissionToReturn = 'granted',
     this.queryAudioHandler,
     this.scanPathsHandler,
+    this.loadFromDatabaseHandler,
+    this.availableCountToReturn = 1,
   });
 
   String permissionToReturn;
   Future<Map<Object?, Object?>> Function()? queryAudioHandler;
   Stream<String> Function(List<rust.MediaPath>, List<rust.ScanVolume>)?
   scanPathsHandler;
+  Future<LibraryState> Function(LibraryState current)? loadFromDatabaseHandler;
+  int availableCountToReturn;
+  final List<String> committedScanIds = [];
+  final List<String> discardedScanIds = [];
 
   @override
   Future<void> ensureDatabase() async {}
+
+  @override
+  Future<int> countAvailableTracks() async => availableCountToReturn;
+
+  @override
+  Future<void> invokeCommitScan(String scanId) async {
+    committedScanIds.add(scanId);
+  }
+
+  @override
+  Future<void> invokeDiscardScan(String scanId) async {
+    discardedScanIds.add(scanId);
+  }
 
   @override
   Future<String> fetchPermissionStatus() async => permissionToReturn;
@@ -47,7 +66,12 @@ class _FakeLibraryController extends LibraryController {
   }
 
   @override
-  Future<LibraryState> loadFromDatabase(LibraryState current) async => current;
+  Future<LibraryState> loadFromDatabase(LibraryState current) async {
+    if (loadFromDatabaseHandler != null) {
+      return loadFromDatabaseHandler!(current);
+    }
+    return current;
+  }
 }
 
 void main() {
@@ -224,5 +248,262 @@ void main() {
       expect(done.found, 417);
       expect(observed.any((e) => e.$1 && e.$2 == 148 && e.$3 == 420), isTrue);
     });
+  });
+
+  group('Phase A v1.5.1 scan integrity & race fixes', () {
+    rust.Track fakeTrack(int id, String title) => rust.Track(
+      id: id,
+      path: '/storage/emulated/0/Music/$title.flac',
+      title: title,
+      fileModified: 100,
+      addedAt: 100,
+      playCount: 0,
+    );
+
+    test(
+      'empty search + incrementalNoop preserves available tracks and never calls scanPaths',
+      () async {
+        var scanPathsCalled = false;
+        final fake = _FakeLibraryController(
+          availableCountToReturn: 5,
+          queryAudioHandler: () async => {
+            'files': const [],
+            'volumes': const [
+              {'scope': '/storage/emulated/0', 'completed': true},
+            ],
+            'permissionGranted': true,
+            'incrementalNoop': true,
+            'scanId': 'noop-scan-1',
+          },
+          scanPathsHandler: (_, _) {
+            scanPathsCalled = true;
+            return const Stream.empty();
+          },
+        );
+        final container = ProviderContainer(
+          overrides: [libraryProvider.overrideWith(() => fake)],
+        );
+        addTearDown(container.dispose);
+
+        await container.read(libraryProvider.future);
+        // Empty search leaves state.tracks empty even though DB has 5 available tracks.
+        await container.read(libraryProvider.notifier).search('zzzz_no_match');
+        expect(container.read(libraryProvider).value!.tracks, isEmpty);
+
+        await container.read(libraryProvider.notifier).scan();
+
+        final done = container.read(libraryProvider).value!;
+        expect(done.scanning, isFalse);
+        expect(done.error, isNull);
+        expect(scanPathsCalled, isFalse);
+        expect(fake.committedScanIds, ['noop-scan-1']);
+        expect(fake.discardedScanIds, isEmpty);
+      },
+    );
+
+    test(
+      'DB with 0 available tracks forces full scan instead of incrementalNoop empty list',
+      () async {
+        var queryCalls = 0;
+        List<rust.MediaPath> scannedPaths = const [];
+        final fake = _FakeLibraryController(
+          availableCountToReturn: 0,
+          queryAudioHandler: () async {
+            queryCalls++;
+            if (queryCalls == 1) {
+              return {
+                'files': const [],
+                'volumes': const [],
+                'permissionGranted': true,
+                'incrementalNoop': true,
+                'scanId': 'noop-stale-1',
+              };
+            }
+            return {
+              'files': [
+                {
+                  'path': '/storage/emulated/0/Music/recovered.flac',
+                  'fileModified': 200,
+                },
+              ],
+              'volumes': const [
+                {'scope': '/storage/emulated/0', 'completed': true},
+              ],
+              'permissionGranted': true,
+              'incrementalNoop': false,
+              'scanId': 'full-scan-2',
+            };
+          },
+          scanPathsHandler: (paths, _) {
+            scannedPaths = paths;
+            return Stream.value(
+              jsonEncode({
+                'processed': 1,
+                'total': 1,
+                'indexed': 1,
+                'skipped': 0,
+                'unreadable': 0,
+                'finished': true,
+              }),
+            );
+          },
+        );
+        final container = ProviderContainer(
+          overrides: [libraryProvider.overrideWith(() => fake)],
+        );
+        addTearDown(container.dispose);
+
+        await container.read(libraryProvider.future);
+        await container.read(libraryProvider.notifier).scan();
+
+        expect(queryCalls, 2);
+        expect(scannedPaths.map((e) => e.path).toList(), [
+          '/storage/emulated/0/Music/recovered.flac',
+        ]);
+        expect(fake.discardedScanIds, ['noop-stale-1']);
+        expect(fake.committedScanIds, ['full-scan-2']);
+      },
+    );
+
+    test(
+      'errored, unfinished, or disposed scan calls discardScan and never commitScan',
+      () async {
+        // 1. Stream error -> discardScan
+        final errFake = _FakeLibraryController(
+          queryAudioHandler: () async => {
+            'files': [
+              {'path': '/storage/emulated/0/Music/a.flac', 'fileModified': 100},
+            ],
+            'volumes': const [],
+            'permissionGranted': true,
+            'scanId': 'err-scan',
+          },
+          scanPathsHandler: (_, _) => Stream.error(StateError('boom')),
+        );
+        final c1 = ProviderContainer(
+          overrides: [libraryProvider.overrideWith(() => errFake)],
+        );
+        addTearDown(c1.dispose);
+        await c1.read(libraryProvider.future);
+        await c1.read(libraryProvider.notifier).scan();
+        expect(errFake.committedScanIds, isEmpty);
+        expect(errFake.discardedScanIds, ['err-scan']);
+
+        // 2. Stream ends without finished == true -> discardScan
+        final unfinishedFake = _FakeLibraryController(
+          queryAudioHandler: () async => {
+            'files': [
+              {'path': '/storage/emulated/0/Music/a.flac', 'fileModified': 100},
+            ],
+            'volumes': const [],
+            'permissionGranted': true,
+            'scanId': 'unfinished-scan',
+          },
+          scanPathsHandler: (_, _) => Stream.value(
+            jsonEncode({
+              'processed': 1,
+              'total': 1,
+              'indexed': 1,
+              'finished': false,
+            }),
+          ),
+        );
+        final c2 = ProviderContainer(
+          overrides: [libraryProvider.overrideWith(() => unfinishedFake)],
+        );
+        addTearDown(c2.dispose);
+        await c2.read(libraryProvider.future);
+        await c2.read(libraryProvider.notifier).scan();
+        expect(unfinishedFake.committedScanIds, isEmpty);
+        expect(unfinishedFake.discardedScanIds, ['unfinished-scan']);
+
+        // 3. Disposed mid-scan -> discardScan
+        final gate = StreamController<String>();
+        final disposeFake = _FakeLibraryController(
+          queryAudioHandler: () async => {
+            'files': [
+              {'path': '/storage/emulated/0/Music/a.flac', 'fileModified': 100},
+            ],
+            'volumes': const [],
+            'permissionGranted': true,
+            'scanId': 'dispose-scan',
+          },
+          scanPathsHandler: (_, _) => gate.stream,
+        );
+        final c3 = ProviderContainer(
+          overrides: [libraryProvider.overrideWith(() => disposeFake)],
+        );
+        await c3.read(libraryProvider.future);
+        final scanFuture = c3.read(libraryProvider.notifier).scan();
+        await Future<void>.delayed(Duration.zero);
+        c3.dispose();
+        await gate.close();
+        await scanFuture;
+        expect(disposeFake.committedScanIds, isEmpty);
+        expect(disposeFake.discardedScanIds, contains('dispose-scan'));
+      },
+    );
+
+    test(
+      'search completing during post-scan DB reload preserves newer search results',
+      () async {
+        final reloadGate = Completer<void>();
+        var scanReloadStarted = false;
+        final fake = _FakeLibraryController(
+          queryAudioHandler: () async => {
+            'files': [
+              {'path': '/storage/emulated/0/Music/a.flac', 'fileModified': 100},
+            ],
+            'volumes': const [
+              {'scope': '/storage/emulated/0', 'completed': true},
+            ],
+            'permissionGranted': true,
+            'scanId': 'race-scan',
+          },
+          scanPathsHandler: (_, _) => Stream.value(
+            jsonEncode({
+              'processed': 1,
+              'total': 1,
+              'indexed': 1,
+              'finished': true,
+            }),
+          ),
+          loadFromDatabaseHandler: (current) async {
+            if (current.query == 'jazz') {
+              return current.copyWith(tracks: [fakeTrack(99, 'Jazz Track')]);
+            }
+            if (current.scanDurationMs > 0 || scanReloadStarted) {
+              scanReloadStarted = true;
+              await reloadGate.future;
+              return current.copyWith(tracks: [fakeTrack(1, 'Stale Full List')]);
+            }
+            return current;
+          },
+        );
+        final container = ProviderContainer(
+          overrides: [libraryProvider.overrideWith(() => fake)],
+        );
+        addTearDown(container.dispose);
+
+        await container.read(libraryProvider.future);
+        final scanFuture = container.read(libraryProvider.notifier).scan();
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+
+        // User searches while post-scan DB reload is in flight.
+        await container.read(libraryProvider.notifier).search('jazz');
+        expect(
+          container.read(libraryProvider).value!.tracks.map((t) => t.title),
+          ['Jazz Track'],
+        );
+
+        reloadGate.complete();
+        await scanFuture;
+
+        final finalState = container.read(libraryProvider).value!;
+        expect(finalState.scanning, isFalse);
+        expect(finalState.query, 'jazz');
+        expect(finalState.tracks.map((t) => t.title).toList(), ['Jazz Track']);
+      },
+    );
   });
 }

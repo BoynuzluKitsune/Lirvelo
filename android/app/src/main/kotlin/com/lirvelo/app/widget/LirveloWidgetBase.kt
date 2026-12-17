@@ -35,6 +35,50 @@ abstract class LirveloWidgetBase : AppWidgetProvider() {
         appWidgetIds: IntArray
     ) {
         val appCtx = context.applicationContext
+        val idsCopy = appWidgetIds.copyOf()
+        val pending: PendingResult? = try {
+            goAsync()
+        } catch (_: Throwable) {
+            null
+        }
+        dispatchUpdateAsync(pending) {
+            performUpdateBlocking(appCtx, appWidgetManager, idsCopy)
+        }
+    }
+
+    internal fun dispatchUpdateAsync(
+        pending: PendingResult?,
+        finishPending: (() -> Unit)? = pending?.let { { it.finish() } },
+        executor: java.util.concurrent.Executor = LirveloWidgetUpdater.widgetExecutor,
+        work: () -> Unit
+    ) {
+        try {
+            executor.execute {
+                try {
+                    work()
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Async widget onUpdate failed", t)
+                } finally {
+                    try {
+                        finishPending?.invoke()
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to dispatch async widget onUpdate", t)
+            try {
+                finishPending?.invoke()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun performUpdateBlocking(
+        appCtx: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray
+    ) {
         val snapshot = try {
             LirveloWidgetStore.read(appCtx)
         } catch (e: Exception) {

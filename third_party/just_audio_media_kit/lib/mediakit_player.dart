@@ -47,6 +47,30 @@ class MediaKitPlayer extends AudioPlayerPlatform {
   int? _requestedIndex;
   Completer<void>? _jumpAck;
   bool _released = false;
+  Duration jumpAckTimeout = const Duration(seconds: 10);
+
+  bool _matchesExpectedMedia(String? filename, Media? media) {
+    if (filename == null || filename.isEmpty || media == null) return true;
+    String baseName(String raw) {
+      final decoded = Uri.tryParse(raw)?.path ?? raw;
+      final normalized = decoded.replaceAll('\\', '/');
+      final idx = normalized.lastIndexOf('/');
+      return (idx >= 0 ? normalized.substring(idx + 1) : normalized)
+          .toLowerCase();
+    }
+    return baseName(filename) == baseName(media.uri);
+  }
+
+  Future<bool> _isNativeConfirmed(int index) async {
+    if (_released || !_mediaOpened || _mutatingPlaylist > 0) return false;
+    final medias = _player.state.playlist.medias;
+    if (index < 0 || index >= medias.length) return false;
+    if (_player.state.playlist.index != index) return false;
+    final actual = await playingIndex(_player);
+    if (actual != index) return false;
+    final filename = await playingFilename(_player);
+    return _matchesExpectedMedia(filename, medias[index]);
+  }
 
   bool get _acceptEvents =>
       !_released &&
@@ -84,16 +108,16 @@ class MediaKitPlayer extends AudioPlayerPlatform {
       return;
     }
     final generation = _transitionGeneration;
-    final int? actual;
+    final bool confirmed;
     try {
-      actual = await playingIndex(_player);
+      confirmed = await _isNativeConfirmed(index);
     } catch (error) {
       if (!_released) _logger.warning('Cannot verify playing index', error);
       return;
     }
     if (generation != _transitionGeneration ||
         _mutatingPlaylist > 0 ||
-        actual != index ||
+        !confirmed ||
         _player.state.playlist.index != index ||
         snapshot.medias[index].uri != _currentMedia?.uri) {
       return;
@@ -429,17 +453,30 @@ class MediaKitPlayer extends AudioPlayerPlatform {
       if (stale()) return;
       try {
         if (index != null) {
-          final ack = _jumpAck = Completer<void>();
-          await _player.jump(index);
-          if (stale()) return;
-          if (!_playing) await _player.pause();
-          if (stale()) return;
-          // jump() sets playlist-pos. The playing file changes later.
-          if (_player.state.playlist.index != index ||
-              await playingIndex(_player) != index) {
-            await ack.future.timeout(const Duration(seconds: 10));
+          var confirmed = false;
+          for (var attempt = 0; attempt < 2; attempt++) {
+            final ack = _jumpAck = Completer<void>();
+            await _player.jump(index);
+            if (stale()) return;
+            if (!_playing) await _player.pause();
+            if (stale()) return;
+            // jump() sets playlist-pos. The playing file changes later.
+            if (await _isNativeConfirmed(index)) {
+              confirmed = true;
+              break;
+            }
+            if (stale()) return;
+            await ack.future.timeout(jumpAckTimeout, onTimeout: () {});
+            if (stale()) return;
+            if (await _isNativeConfirmed(index)) {
+              confirmed = true;
+              break;
+            }
+            if (stale()) return;
           }
-          if (stale()) return;
+          if (!confirmed) {
+            throw StateError('Native player failed to confirm index $index');
+          }
           _currentIndex = index;
           _duration = _currentMedia?.extras?['overrideDuration'];
           _bufferedPosition = Duration.zero;

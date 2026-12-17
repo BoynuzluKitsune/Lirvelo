@@ -406,9 +406,17 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     final showingCover = showing(DesktopRightTab.nowPlaying);
     void toggleCover() => togglePanelTab(DesktopRightTab.nowPlaying);
 
-    bool isTyping() =>
-        _searchFocus.hasFocus ||
-        FocusManager.instance.primaryFocus?.context?.widget is EditableText;
+    bool isTyping() {
+      if (ModalRoute.of(context)?.isCurrent == false) return true;
+      if (_searchFocus.hasFocus) return true;
+      final focusCtx = FocusManager.instance.primaryFocus?.context;
+      if (focusCtx == null) return false;
+      if (focusCtx.widget is EditableText || focusCtx.widget is Slider) {
+        return true;
+      }
+      return focusCtx.findAncestorWidgetOfExactType<EditableText>() != null ||
+          focusCtx.findAncestorWidgetOfExactType<Slider>() != null;
+    }
 
     final showExpandedSidebar = wideSidebar && _sidebarWidth >= 136.0;
     final effectiveSidebarWidth = wideSidebar

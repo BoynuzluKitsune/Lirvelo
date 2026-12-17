@@ -677,6 +677,18 @@ pub fn initialize_database(db_path: String) -> Result<(), String> {
     get_connection(&db_path).map(|_| ())
 }
 
+pub fn count_available_tracks(db_path: String) -> Result<u32, String> {
+    let conn = get_connection(&db_path)?;
+    let count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM tracks WHERE unavailable = 0",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(count.max(0) as u32)
+}
+
 fn add_track_availability(conn: &Connection) -> Result<(), String> {
     // Early v11 databases already have the sort columns but lack availability.
     let exists: bool = conn
@@ -3968,6 +3980,96 @@ mod tests {
             "BENCH_2C_SQLITE_MAINT: samples=20 median_us={median_us} max_us={max_us} concurrent_reads={total_reads}"
         );
         assert!(max_us < 100_000, "idle maintenance took {max_us}us");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn count_available_tracks_excludes_unavailable_and_counts_available_rows() {
+        let dir = std::env::temp_dir().join(format!(
+            "lirvelo-count-avail-{}",
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("lib.db");
+        let db_str = db_path.to_string_lossy().to_string();
+        initialize_database(db_str.clone()).unwrap();
+
+        {
+            let conn = get_connection(&db_str).unwrap();
+            conn.execute(
+                "INSERT INTO tracks (path, title, file_modified, file_size, added_at, unreadable, unavailable, search_text, norm_artist, norm_album)
+                 VALUES ('/a.flac', 'A', 1, 100, 1, 0, 0, 'a', '', '')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO tracks (path, title, file_modified, file_size, added_at, unreadable, unavailable, search_text, norm_artist, norm_album)
+                 VALUES ('/b.flac', 'B', 1, 100, 1, 1, 0, 'b', '', '')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO tracks (path, title, file_modified, file_size, added_at, unreadable, unavailable, search_text, norm_artist, norm_album)
+                 VALUES ('/c.flac', 'C', 1, 100, 1, 0, 1, 'c', '', '')",
+                [],
+            )
+            .unwrap();
+        }
+
+        assert_eq!(count_available_tracks(db_str.clone()).unwrap(), 2);
+
+        {
+            let conn = get_connection(&db_str).unwrap();
+            conn.execute("UPDATE tracks SET unavailable = 1", [])
+                .unwrap();
+        }
+        assert_eq!(count_available_tracks(db_str).unwrap(), 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn empty_full_scan_marks_existing_tracks_unavailable() {
+        let dir = std::env::temp_dir().join(format!(
+            "lirvelo-empty-full-scan-{}",
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("lib.db");
+        let db_str = db_path.to_string_lossy().to_string();
+        let covers_dir = dir.join("covers");
+        initialize_database(db_str.clone()).unwrap();
+
+        {
+            let conn = get_connection(&db_str).unwrap();
+            conn.execute(
+                "INSERT INTO tracks (path, title, file_modified, file_size, added_at, unreadable, unavailable, search_text, norm_artist, norm_album)
+                 VALUES ('/storage/emulated/0/Music/gone.flac', 'Gone', 1, 100, 1, 0, 0, 'gone', '', '')",
+                [],
+            )
+            .unwrap();
+        }
+        assert_eq!(count_available_tracks(db_str.clone()).unwrap(), 1);
+
+        let conn = get_connection(&db_str).unwrap();
+        let volumes = vec![ScanVolume {
+            scope: "/storage/emulated/0".to_string(),
+            completed: true,
+        }];
+        run_incremental_scan(&conn, &covers_dir, Vec::new(), &volumes, |_| {}).unwrap();
+        drop(conn);
+
+        assert_eq!(count_available_tracks(db_str.clone()).unwrap(), 0);
+        let conn = get_connection(&db_str).unwrap();
+        let row_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(row_count, 1);
         let _ = fs::remove_dir_all(&dir);
     }
 }

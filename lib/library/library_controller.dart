@@ -133,6 +133,7 @@ class LibraryController extends AsyncNotifier<LibraryState> {
   bool _scanInFlight = false;
   bool _scanForceFull = false;
   String _scanExcludedSignature = '';
+  String? _activeScanId;
 
   bool get isScanInFlight => _scanInFlight;
 
@@ -190,6 +191,44 @@ class LibraryController extends AsyncNotifier<LibraryState> {
   }
 
   @protected
+  Future<int> countAvailableTracks() async {
+    await ensureDatabase();
+    return rust.countAvailableTracks(dbPath: _dbPath!);
+  }
+
+  @protected
+  Future<void> invokeCommitScan(String scanId) async {
+    if (defaultTargetPlatform == TargetPlatform.windows || scanId.isEmpty) {
+      return;
+    }
+    try {
+      await _nativeLibraryChannel.invokeMethod<void>('commitScan', {
+        'scanId': scanId,
+      });
+    } on MissingPluginException {
+      // Ignored in tests/platforms without native scanner.
+    } on PlatformException catch (e) {
+      appLog('LibraryController', 'commitScan failed', e.code);
+    }
+  }
+
+  @protected
+  Future<void> invokeDiscardScan(String scanId) async {
+    if (defaultTargetPlatform == TargetPlatform.windows || scanId.isEmpty) {
+      return;
+    }
+    try {
+      await _nativeLibraryChannel.invokeMethod<void>('discardScan', {
+        'scanId': scanId,
+      });
+    } on MissingPluginException {
+      // Ignored in tests/platforms without native scanner.
+    } on PlatformException catch (e) {
+      appLog('LibraryController', 'discardScan failed', e.code);
+    }
+  }
+
+  @protected
   Stream<String> invokeScanPaths({
     required String dbPath,
     required String cacheDir,
@@ -234,6 +273,13 @@ class LibraryController extends AsyncNotifier<LibraryState> {
 
   @override
   Future<LibraryState> build() async {
+    ref.onDispose(() {
+      final id = _activeScanId;
+      _activeScanId = null;
+      if (id != null) {
+        unawaited(invokeDiscardScan(id));
+      }
+    });
     ref.listen(libraryRefreshProvider.select((event) => event.backup), (_, _) {
       final loaded = state.value;
       if (loaded?.permission == 'granted') {
@@ -383,10 +429,30 @@ class LibraryController extends AsyncNotifier<LibraryState> {
     final stopwatch = Stopwatch()..start();
     final current = state.value ?? const LibraryState();
     var baseline = current;
+    String? pendingScanId;
+
+    String? extractScanId(Map<Object?, Object?> snap) {
+      final raw = snap['scanId'];
+      if (raw is String) {
+        final trimmed = raw.trim();
+        if (trimmed.isNotEmpty) return trimmed;
+      }
+      return null;
+    }
+
+    Future<void> discardPendingScan() async {
+      final id = pendingScanId ?? _activeScanId;
+      pendingScanId = null;
+      _activeScanId = null;
+      if (id != null) {
+        await invokeDiscardScan(id);
+      }
+    }
 
     try {
       if (current.permission != 'granted') {
         final refreshed = await fetchPermissionStatus();
+        if (!ref.mounted) return;
         if (refreshed != 'granted') {
           _scanInFlight = false;
           await requestPermission();
@@ -410,27 +476,89 @@ class LibraryController extends AsyncNotifier<LibraryState> {
         ),
       );
       await ensureDatabase();
+      if (!ref.mounted) return;
       const reportTiming = bool.fromEnvironment('LIRVELO_SCAN_TIMING');
       final channelTimer = reportTiming ? (Stopwatch()..start()) : null;
-      final snapshot = await invokeQueryAudio();
-      if (snapshot['incrementalNoop'] == true &&
-          !forceFull &&
-          current.tracks.isNotEmpty &&
-          snapshot['permissionGranted'] == true) {
-        stopwatch.stop();
-        final durationMs = stopwatch.elapsedMilliseconds;
-        state = AsyncData(
-          (state.value ?? baseline).copyWith(
-            scanning: false,
-            scanDurationMs: durationMs,
-            clearError: true,
-          ),
-        );
-        appLog(
-          'LibraryController',
-          'incremental scan no-op in ${durationMs}ms',
-        );
+      var snapshot = await invokeQueryAudio();
+      if (!ref.mounted) {
+        final id = extractScanId(snapshot);
+        if (id != null) await invokeDiscardScan(id);
         return;
+      }
+      pendingScanId = extractScanId(snapshot);
+      _activeScanId = pendingScanId;
+
+      if (snapshot['incrementalNoop'] == true) {
+        if (!forceFull && snapshot['permissionGranted'] == true) {
+          final availableCount = await countAvailableTracks();
+          if (!ref.mounted) {
+            await discardPendingScan();
+            return;
+          }
+          if (availableCount > 0) {
+            final id = pendingScanId;
+            pendingScanId = null;
+            _activeScanId = null;
+            if (id != null) {
+              await invokeCommitScan(id);
+            }
+            stopwatch.stop();
+            final durationMs = stopwatch.elapsedMilliseconds;
+            if (ref.mounted) {
+              state = AsyncData(
+                (state.value ?? baseline).copyWith(
+                  scanning: false,
+                  scanDurationMs: durationMs,
+                  clearError: true,
+                ),
+              );
+            }
+            appLog(
+              'LibraryController',
+              'incremental scan no-op in ${durationMs}ms',
+            );
+            return;
+          }
+          // DB has 0 available tracks: discard no-op state and force a full scan.
+          await discardPendingScan();
+          _scanForceFull = true;
+          snapshot = await invokeQueryAudio();
+          if (!ref.mounted) {
+            final id = extractScanId(snapshot);
+            if (id != null) await invokeDiscardScan(id);
+            return;
+          }
+          pendingScanId = extractScanId(snapshot);
+          _activeScanId = pendingScanId;
+          if (snapshot['incrementalNoop'] == true) {
+            await discardPendingScan();
+            stopwatch.stop();
+            if (ref.mounted) {
+              state = AsyncData(
+                (state.value ?? baseline).copyWith(
+                  scanning: false,
+                  scanDurationMs: stopwatch.elapsedMilliseconds,
+                ),
+              );
+            }
+            return;
+          }
+        } else {
+          await discardPendingScan();
+          stopwatch.stop();
+          if (ref.mounted) {
+            state = AsyncData(
+              (state.value ?? baseline).copyWith(
+                scanning: false,
+                scanDurationMs: stopwatch.elapsedMilliseconds,
+                permission: snapshot['permissionGranted'] == false
+                    ? 'denied'
+                    : null,
+              ),
+            );
+          }
+          return;
+        }
       }
       if (channelTimer != null) {
         final nativeUs = snapshot['nativeQueryUs'];
@@ -491,14 +619,23 @@ class LibraryController extends AsyncNotifier<LibraryState> {
         ),
       );
 
+      var sawFinishedWithoutError = false;
+      String? streamError;
       await for (final raw in invokeScanPaths(
         dbPath: _dbPath ?? '',
         cacheDir: _cacheDir ?? '',
         paths: paths,
         volumes: validSnapshot ? volumes : const [],
       )) {
+        if (!ref.mounted) break;
         final decoded = jsonDecode(raw);
         if (decoded is! Map<String, dynamic>) continue;
+        final eventError = decoded['error'] as String?;
+        if (eventError != null && eventError.isNotEmpty) {
+          streamError = eventError;
+          sawFinishedWithoutError = false;
+          continue;
+        }
         final now = state.value ?? baseline;
         final nextTotal =
             (decoded['total_count'] as num?)?.toInt() ??
@@ -518,6 +655,9 @@ class LibraryController extends AsyncNotifier<LibraryState> {
             (decoded['found_count'] as num?)?.toInt() ??
             (nextIndexed + nextSkipped - nextUnreadable).clamp(0, nextTotal);
         final finished = decoded['finished'] as bool? ?? false;
+        if (finished) {
+          sawFinishedWithoutError = true;
+        }
 
         state = AsyncData(
           now.copyWith(
@@ -532,11 +672,31 @@ class LibraryController extends AsyncNotifier<LibraryState> {
         );
       }
 
+      if (!ref.mounted) {
+        await discardPendingScan();
+        return;
+      }
+      if (streamError != null) {
+        await discardPendingScan();
+        throw StateError(streamError);
+      }
+      if (sawFinishedWithoutError) {
+        final id = pendingScanId;
+        pendingScanId = null;
+        _activeScanId = null;
+        if (id != null) {
+          await invokeCommitScan(id);
+        }
+      } else {
+        await discardPendingScan();
+      }
+
       stopwatch.stop();
       ArtworkThumbnail.clearCoverValidityCache();
       final latest = state.value ?? baseline;
       final durationMs = stopwatch.elapsedMilliseconds;
       final refreshTimer = reportTiming ? (Stopwatch()..start()) : null;
+      final searchRevBeforeReload = _searchRevision;
       final reloaded = await loadFromDatabase(
         latest.copyWith(
           scanning: false,
@@ -544,16 +704,30 @@ class LibraryController extends AsyncNotifier<LibraryState> {
           permission: snapshot['permissionGranted'] == false ? 'denied' : null,
         ),
       );
-      state = AsyncData(
-        reloaded.copyWith(
-          error:
-              snapshot['permissionGranted'] != false &&
-                  paths.isEmpty &&
-                  reloaded.tracks.isEmpty
-              ? ref.read(stringsProvider).noMusicFound
-              : null,
-        ),
-      );
+      if (!ref.mounted) return;
+      if (_searchRevision != searchRevBeforeReload) {
+        // A newer search completed or started while reloading; preserve its results.
+        state = AsyncData(
+          (state.value ?? latest).copyWith(
+            scanning: false,
+            scanDurationMs: durationMs,
+            permission: snapshot['permissionGranted'] == false
+                ? 'denied'
+                : null,
+          ),
+        );
+      } else {
+        state = AsyncData(
+          reloaded.copyWith(
+            error:
+                snapshot['permissionGranted'] != false &&
+                    paths.isEmpty &&
+                    reloaded.tracks.isEmpty
+                ? ref.read(stringsProvider).noMusicFound
+                : null,
+          ),
+        );
+      }
       if (refreshTimer != null) {
         debugPrint(
           'scan_timing flutter_refresh_us=${refreshTimer.elapsedMicroseconds}',
@@ -565,25 +739,34 @@ class LibraryController extends AsyncNotifier<LibraryState> {
             '${latest.unreadable} unreadable in ${durationMs}ms (${latest.total} files)',
       );
     } on PlatformException catch (e) {
+      await discardPendingScan();
       appLog('LibraryController', 'scan platform error', e.code);
-      final isPermError =
-          e.code == 'permission_denied' || e.code == 'permission_revoked';
-      state = AsyncData(
-        (state.value ?? baseline).copyWith(
-          scanning: false,
-          permission: isPermError ? 'denied' : null,
-          error: e.message ?? e.code,
-        ),
-      );
+      if (ref.mounted) {
+        final isPermError =
+            e.code == 'permission_denied' || e.code == 'permission_revoked';
+        state = AsyncData(
+          (state.value ?? baseline).copyWith(
+            scanning: false,
+            permission: isPermError ? 'denied' : null,
+            error: e.message ?? e.code,
+          ),
+        );
+      }
     } catch (e, st) {
+      await discardPendingScan();
       appLog('LibraryController', 'scan error', e, st);
-      state = AsyncData(
-        (state.value ?? baseline).copyWith(
-          scanning: false,
-          error: e.toString(),
-        ),
-      );
+      if (ref.mounted) {
+        state = AsyncData(
+          (state.value ?? baseline).copyWith(
+            scanning: false,
+            error: e.toString(),
+          ),
+        );
+      }
     } finally {
+      if (pendingScanId != null || _activeScanId != null) {
+        await discardPendingScan();
+      }
       _scanInFlight = false;
     }
   }

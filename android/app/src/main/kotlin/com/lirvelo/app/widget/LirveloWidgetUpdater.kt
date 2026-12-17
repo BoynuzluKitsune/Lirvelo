@@ -18,6 +18,7 @@ object LirveloWidgetUpdater {
     const val MAX_BITMAP_DIM_PX = 192
     private const val MAX_COVER_FILE_BYTES = 16L * 1024L * 1024L
     private val executor = Executors.newSingleThreadExecutor()
+    internal val widgetExecutor: java.util.concurrent.Executor = executor
 
     private val bitmapLock = Any()
     private val bitmapCache = LinkedHashMap<String, Bitmap>(MAX_CACHE_ENTRIES, 0.75f, true)

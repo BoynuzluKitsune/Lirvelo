@@ -45,7 +45,7 @@ class AppSettings {
     this.textScale = AppTextScale.normal,
     this.coverCornerStyle = CoverCornerStyle.soft,
     this.nowPlayingBgEffect = NowPlayingBgEffect.subtle,
-    this.nowPlayingStyle = NowPlayingStyle.classic,
+    this.nowPlayingStyle = NowPlayingStyle.ambientMesh,
     this.pauseOnNoisy = true,
     this.interruptionBehavior = AudioInterruptionBehavior.duck,
     this.skipSeconds = 10,
@@ -262,6 +262,7 @@ class AppSettingsController extends Notifier<AppSettings> {
   Future<void> _load() async {
     final prefs = await _ensurePrefs();
     if (_disposed) return;
+    final rawNowPlayingStyle = prefs.get(_kNowPlayingStyle);
     state = AppSettings(
       listDensity:
           ListDensity.values[(prefs.getInt(_kListDensity) ??
@@ -279,7 +280,9 @@ class AppSettingsController extends Notifier<AppSettings> {
           NowPlayingBgEffect.values[(prefs.getInt(_kNowPlayingBgEffect) ??
                   NowPlayingBgEffect.subtle.index)
               .clamp(0, NowPlayingBgEffect.values.length - 1)],
-      nowPlayingStyle: NowPlayingStyle.decode(prefs.get(_kNowPlayingStyle)),
+      nowPlayingStyle: rawNowPlayingStyle == null
+          ? NowPlayingStyle.ambientMesh
+          : NowPlayingStyle.decode(rawNowPlayingStyle),
       pauseOnNoisy: prefs.getBool(_kPauseOnNoisy) ?? true,
       interruptionBehavior:
           AudioInterruptionBehavior.values[(prefs.getInt(

@@ -98,6 +98,75 @@ void main() {
       ]);
       await Future<void>.delayed(const Duration(milliseconds: 200));
       await verify(14);
+
+      // Extended native stress matrix: 20 Next, 20 Previous, 50 mixed, 100 rapid across 0..100ms
+      for (final intervalMs in [0, 5, 15, 30, 50, 100]) {
+        await handler.jumpToIndex(0);
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        final nexts = <Future<void>>[];
+        for (var i = 0; i < 20; i++) {
+          nexts.add(handler.skipToNext());
+          if (intervalMs > 0 && intervalMs <= 15) {
+            await Future<void>.delayed(Duration(milliseconds: intervalMs));
+          } else if (intervalMs > 15) {
+            await Future<void>.delayed(Duration(milliseconds: intervalMs ~/ 3));
+          }
+        }
+        await Future.wait(nexts);
+        await verify(20);
+
+        final prevs = <Future<void>>[];
+        for (var i = 0; i < 20; i++) {
+          prevs.add(handler.skipToPrevious());
+        }
+        await Future.wait(prevs);
+        await verify(0);
+      }
+
+      // 50 mixed Next/Previous + 100 rapid burst (in-bounds interleaved) + pause
+      await handler.jumpToIndex(5);
+      await Future.wait([
+        for (var r = 0; r < 10; r++) ...[
+          handler.skipToNext(),
+          handler.skipToNext(),
+          handler.skipToNext(),
+          handler.skipToPrevious(),
+          handler.skipToPrevious(),
+        ],
+      ]);
+      await verify(15);
+
+      await Future.wait([
+        for (var r = 0; r < 10; r++) ...[
+          handler.skipToPrevious(),
+          handler.skipToPrevious(),
+          handler.skipToPrevious(),
+          handler.skipToNext(),
+          handler.skipToNext(),
+        ],
+        for (var r = 0; r < 10; r++) ...[
+          handler.skipToNext(),
+          handler.skipToNext(),
+          handler.skipToNext(),
+          handler.skipToPrevious(),
+          handler.skipToPrevious(),
+        ],
+      ]);
+      await verify(15);
+
+      // Immediate pause after skip burst
+      await Future.wait([
+        handler.skipToNext(),
+        handler.skipToNext(),
+        handler.pause(),
+      ]);
+      expect(await platform.native.getProperty('playlist-playing-pos'), '17');
+      expect(await platform.native.getProperty('pause'), 'yes');
+      expect(handler.currentState.currentIndex, 17);
+      expect(handler.currentState.isPlaying, isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(await platform.native.getProperty('playlist-playing-pos'), '17');
+      expect(handler.currentState.currentIndex, 17);
     },
     skip: !Platform.isWindows,
   );

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:lirvelo/ui/components/motion_routes.dart';
 import 'package:lirvelo/ui/components/lirvelo_toast.dart';
 import 'package:flutter/foundation.dart'
@@ -25,8 +27,51 @@ const String kLirveloBuyMeACoffeeUrl = 'https://buymeacoffee.com/kitsunerei';
 const MethodChannel _lirveloLinkChannel = MethodChannel(
   'com.lirvelo.app/library',
 );
+const MethodChannel _desktopLinkChannel = MethodChannel(
+  'com.lirvelo.app/desktop',
+);
+
+/// Strict HTTPS allowlist matching native Android & Windows external URL handlers.
+bool isAllowedLirveloExternalUrl(String rawUrl) {
+  if (rawUrl.isEmpty || rawUrl.length > 4096) return false;
+  for (var i = 0; i < rawUrl.length; i++) {
+    final code = rawUrl.codeUnitAt(i);
+    if (code < 0x20 || code == 0x7f || code == 0x5c) return false;
+  }
+  final uri = Uri.tryParse(rawUrl);
+  if (uri == null || !uri.hasScheme || uri.scheme.toLowerCase() != 'https') {
+    return false;
+  }
+  final afterScheme = rawUrl.substring(8);
+  final authEnd = afterScheme.indexOf(RegExp(r'[/?#]'));
+  final authority = authEnd == -1 ? afterScheme : afterScheme.substring(0, authEnd);
+  if (authority.isEmpty ||
+      authority.contains('@') ||
+      authority.contains(':') ||
+      uri.userInfo.isNotEmpty ||
+      uri.hasPort) {
+    return false;
+  }
+  final host = uri.host.toLowerCase();
+  final path = uri.path;
+  if (path.contains('..')) return false;
+  return switch (host) {
+    'github.com' =>
+      path == '/BoynuzluKitsune/Lirvelo' ||
+          path == '/BoynuzluKitsune/Lirvelo/' ||
+          path.startsWith('/BoynuzluKitsune/Lirvelo/') ||
+          path == '/sponsors/BoynuzluKitsune' ||
+          path == '/sponsors/BoynuzluKitsune/',
+    'buymeacoffee.com' =>
+      path == '/kitsunerei' || path == '/kitsunerei/',
+    _ => false,
+  };
+}
 
 Future<Map<String, String>> fetchDeviceDiagnostics() async {
+  if (defaultTargetPlatform == TargetPlatform.windows) {
+    return const {};
+  }
   try {
     final raw = await _lirveloLinkChannel.invokeMapMethod<String, String>(
       'getDeviceDiagnostics',
@@ -68,7 +113,7 @@ What should have happened?
 
 **Environment**
 - Lirvelo version: $kLirveloVersionFull
-- Android version: ${androidVersion?.isNotEmpty == true ? androidVersion : 'Unknown'}
+- ${defaultTargetPlatform == TargetPlatform.windows && androidVersion == null ? 'Platform: Windows' : 'Android version: ${androidVersion?.isNotEmpty == true ? androidVersion : 'Unknown'}'}
 - Device model: ${deviceModel?.isNotEmpty == true ? deviceModel : 'Unknown'}
 - Theme: $themeSummary
 
@@ -87,8 +132,12 @@ $diagLines
 }
 
 Future<bool> openLirveloExternalUrl(String url) async {
+  if (!isAllowedLirveloExternalUrl(url)) return false;
+  final channel = defaultTargetPlatform == TargetPlatform.windows
+      ? _desktopLinkChannel
+      : _lirveloLinkChannel;
   try {
-    final result = await _lirveloLinkChannel.invokeMethod<bool>(
+    final result = await channel.invokeMethod<bool>(
       'openExternalUrl',
       {'url': url},
     );
@@ -96,6 +145,35 @@ Future<bool> openLirveloExternalUrl(String url) async {
   } catch (_) {
     return false;
   }
+}
+
+/// Opens [url] externally, showing localized failure feedback with a
+/// copy-link fallback when the platform cannot launch a browser.
+Future<bool> launchLirveloExternalUrlWithFeedback(
+  BuildContext context,
+  AppStrings strings,
+  String url,
+) async {
+  if (await openLirveloExternalUrl(url)) return true;
+  if (!context.mounted) return false;
+  final allowed = isAllowedLirveloExternalUrl(url);
+  LirveloToast.show(
+    ToastMessage(
+      content: Text(strings.openLinkFailed),
+      action: allowed
+          ? ToastAction(
+              label: strings.copyLinkAction,
+              onPressed: () {
+                unawaited(Clipboard.setData(ClipboardData(text: url)));
+                LirveloToast.show(
+                  ToastMessage(content: Text(strings.linkCopied)),
+                );
+              },
+            )
+          : null,
+    ),
+  );
+  return false;
 }
 
 /// Shared AppBar + padded scrollable scaffold used across all iOS-style
@@ -395,11 +473,8 @@ Future<void> showAboutLirveloDialog(
   AppStrings strings,
   LirveloThemeTokens tokens,
 ) {
-  Future<void> openLink(String url) async {
-    if (!await openLirveloExternalUrl(url) && context.mounted) {
-      LirveloToast.show(ToastMessage(content: Text(strings.openLinkFailed)));
-    }
-  }
+  Future<void> openLink(String url) =>
+      launchLirveloExternalUrlWithFeedback(context, strings, url);
 
   return showMotionDialog<void>(
     context: context,

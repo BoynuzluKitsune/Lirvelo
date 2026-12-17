@@ -327,6 +327,9 @@ void main() {
   testWidgets(
     'Android NowPlayingScreen and Windows DesktopNowPlayingOverlay both spin vinyl while playing',
     (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'settings_now_playing_style': 'classic',
+      });
       final track = _sampleTrack();
 
       // 1. Android NowPlayingScreen

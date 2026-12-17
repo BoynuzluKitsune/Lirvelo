@@ -22,6 +22,7 @@ import 'package:lirvelo/ui/navigation/desktop_motion.dart';
 import 'package:lirvelo/ui/navigation/desktop_player.dart'
     show
         DesktopFlightScope,
+        DesktopNowPlayingVolumeControl,
         DesktopPlaybackTimeline,
         DesktopTransportIcon,
         showDesktopSleepMenu;
@@ -450,7 +451,9 @@ class _DesktopFullBleedNowPlayingState
                                                         scrimSpec.borderOverlay,
                                                   ),
                                                 ),
-                                                child: const SyncedLyricsView(),
+                                                child: const SyncedLyricsView(
+                                                  desktopExpanded: true,
+                                                ),
                                               ),
                                             ),
                                             const SizedBox(height: 14),
@@ -517,6 +520,16 @@ class _DesktopFullBleedNowPlayingState
                                                               0xFF0A0D12,
                                                             ),
                                                       ),
+                                                    ),
+                                                    const SizedBox(height: 8),
+                                                    Center(
+                                                      child:
+                                                          DesktopNowPlayingVolumeControl(
+                                                            tokens:
+                                                                overlayTokens,
+                                                            strings:
+                                                                widget.strings,
+                                                          ),
                                                     ),
                                                   ],
                                                 ),
@@ -696,7 +709,9 @@ class DesktopMinimalFocusNowPlaying extends ConsumerWidget {
                                   alignment: Alignment.centerRight,
                                   child: CloseButton(),
                                 ),
-                                Expanded(child: SyncedLyricsView()),
+                                Expanded(
+                                  child: SyncedLyricsView(desktopExpanded: true),
+                                ),
                               ],
                             ),
                           ),
@@ -933,6 +948,12 @@ class DesktopMinimalFocusNowPlaying extends ConsumerWidget {
                                   controller: ctrl,
                                   tokens: tokens,
                                   strings: strings,
+                                ),
+                                const SizedBox(height: 8),
+                                DesktopNowPlayingVolumeControl(
+                                  tokens: tokens,
+                                  strings: strings,
+                                  hairline: true,
                                 ),
                               ],
                             ),
@@ -1197,7 +1218,11 @@ class DesktopLyricsFirstNowPlaying extends StatelessWidget {
                                     ),
                                   ),
                                   const SizedBox(height: 10),
-                                  const Expanded(child: SyncedLyricsView()),
+                                  const Expanded(
+                                    child: SyncedLyricsView(
+                                      desktopExpanded: true,
+                                    ),
+                                  ),
                                 ],
                               );
                             },
@@ -1230,6 +1255,12 @@ class DesktopLyricsFirstNowPlaying extends StatelessWidget {
                           ),
                         if (track != null) const SizedBox(width: 16),
                         const Expanded(child: DesktopPlaybackTimeline()),
+                        const SizedBox(width: 12),
+                        DesktopNowPlayingVolumeControl(
+                          tokens: tokens,
+                          strings: strings,
+                          compact: true,
+                        ),
                       ],
                     ),
                   ),
@@ -1437,6 +1468,11 @@ class DesktopAmbientMeshNowPlaying extends StatelessWidget {
                                         playButtonBg: meshSpec.primaryFg,
                                         playButtonFg: const Color(0xFF0A0D12),
                                       ),
+                                      const SizedBox(height: 8),
+                                      DesktopNowPlayingVolumeControl(
+                                        tokens: overlayTokens,
+                                        strings: strings,
+                                      ),
                                     ],
                                   ),
                                 );
@@ -1492,7 +1528,9 @@ class DesktopAmbientMeshNowPlaying extends StatelessWidget {
                                       flex: 5,
                                       child: const Padding(
                                         padding: EdgeInsets.all(18),
-                                        child: SyncedLyricsView(),
+                                        child: SyncedLyricsView(
+                                          desktopExpanded: true,
+                                        ),
                                       ),
                                     ),
                                   ],

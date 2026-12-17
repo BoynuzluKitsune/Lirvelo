@@ -650,6 +650,10 @@ void main() {
         await tester.tap(find.byType(DesktopPlayerBar));
         await tester.pumpAndSettle();
         // Trigger requestOpen directly via tooltip button as well to verify full overlay.
+        await scope
+            .read(appSettingsProvider.notifier)
+            .setNowPlayingStyle(NowPlayingStyle.classic);
+        await tester.pump();
         await tester.tap(find.byTooltip(strings.desktopNowPlayingTooltip));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 90));

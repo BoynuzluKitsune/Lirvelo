@@ -1,3 +1,4 @@
+import 'package:lirvelo/core/online_consent.dart';
 import 'package:lirvelo/ui/components/motion_routes.dart';
 import 'package:lirvelo/ui/components/online_consent_dialog.dart';
 import 'package:lirvelo/ui/components/lirvelo_toast.dart';
@@ -77,7 +78,9 @@ int findActiveLyricIndex(
 typedef _PreparedLyricLine = ({String text, String? transliterated});
 
 class SyncedLyricsView extends ConsumerStatefulWidget {
-  const SyncedLyricsView({super.key});
+  const SyncedLyricsView({super.key, this.desktopExpanded = false});
+
+  final bool desktopExpanded;
 
   @override
   ConsumerState<SyncedLyricsView> createState() => _SyncedLyricsViewState();
@@ -234,11 +237,35 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
       _resetForNewTrack(currentTrackId);
     }
 
+    final lyrics = lyricsState.lyrics;
+    if (widget.desktopExpanded) {
+      final hasLyricsContent =
+          lyrics != null &&
+          (lyrics.isInstrumental ||
+              lyrics.lines.isNotEmpty ||
+              (lyrics.plainText?.isNotEmpty ?? false));
+      if (lyricsState.isLoading ||
+          !hasLyricsContent ||
+          lyrics.isInstrumental) {
+        return ValueListenableBuilder<bool>(
+          valueListenable: onlineConsent,
+          builder: (context, consentGranted, _) => _buildDesktopExpandedEmptyState(
+            context: context,
+            tokens: tokens,
+            strings: strings,
+            lyricsState: lyricsState,
+            lyricsController: lyricsController,
+            currentTrack: currentTrack,
+            consentGranted: consentGranted,
+          ),
+        );
+      }
+    }
+
     if (lyricsState.isLoading) {
       return const Center(child: CircularProgressIndicator());
     }
 
-    final lyrics = lyricsState.lyrics;
     if (lyrics != null && lyrics.isInstrumental) {
       return Center(
         key: const Key('lyrics_instrumental_view'),
@@ -325,6 +352,55 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
 
     if (lyrics == null ||
         (lyrics.lines.isEmpty && (lyrics.plainText?.isEmpty ?? true))) {
+      if (lyricsState.error != null && lyricsState.error!.trim().isNotEmpty) {
+        return Center(
+          key: const Key('lyrics_error_view'),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.cloud_off_rounded,
+                  size: 38,
+                  color: tokens.subtextColor,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  strings.lyricsLoadErrorTitle,
+                  textAlign: TextAlign.center,
+                  style: tokens.displayStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: tokens.textColor,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  strings.lyricsLoadErrorSubtitle,
+                  textAlign: TextAlign.center,
+                  style: tokens.bodyStyle(
+                    fontSize: 13,
+                    color: tokens.subtextColor,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                OutlinedButton.icon(
+                  key: const Key('lyrics_error_retry_btn'),
+                  onPressed: () async {
+                    if (await requestOnlineConsent(context, strings) &&
+                        context.mounted) {
+                      await lyricsController.refreshLyrics();
+                    }
+                  },
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: Text(strings.retryLyrics),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
       return Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -761,6 +837,278 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildDesktopExpandedEmptyState({
+    required BuildContext context,
+    required LirveloThemeTokens tokens,
+    required AppStrings strings,
+    required LyricsState lyricsState,
+    required LyricsController lyricsController,
+    required rust_lib.Track? currentTrack,
+    required bool consentGranted,
+  }) {
+    final lyrics = lyricsState.lyrics;
+    final hasError =
+        lyricsState.error != null && lyricsState.error!.trim().isNotEmpty;
+    final isInstrumental = lyrics != null && lyrics.isInstrumental;
+
+    Future<void> handleRetry() async {
+      if (await requestOnlineConsent(context, strings) && context.mounted) {
+        await lyricsController.refreshLyrics();
+      }
+    }
+
+    Widget stateBody;
+    if (lyricsState.isLoading) {
+      stateBody = Column(
+        key: const Key('lyrics_loading_view'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            width: 28,
+            height: 28,
+            child: CircularProgressIndicator(
+              strokeWidth: 2.5,
+              color: tokens.accentColor,
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            strings.lyricsLoadingLabel,
+            textAlign: TextAlign.center,
+            style: tokens.bodyStyle(fontSize: 13.5, color: tokens.subtextColor),
+          ),
+        ],
+      );
+    } else if (isInstrumental) {
+      stateBody = Column(
+        key: const Key('lyrics_instrumental_view'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 60,
+            height: 60,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: tokens.accentColor.withValues(alpha: 0.12),
+              border: Border.all(
+                color: tokens.accentColor.withValues(alpha: 0.30),
+              ),
+            ),
+            child: Icon(
+              Icons.piano_rounded,
+              size: 28,
+              color: tokens.accentColor,
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            strings.instrumentalTrackTitle,
+            textAlign: TextAlign.center,
+            style: tokens.displayStyle(
+              fontSize: 19,
+              fontWeight: FontWeight.w700,
+              color: tokens.textColor,
+            ),
+          ),
+          const SizedBox(height: 6),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 300),
+            child: Text(
+              strings.instrumentalTrackSubtitle,
+              textAlign: TextAlign.center,
+              style: tokens.bodyStyle(
+                fontSize: 13,
+                height: 1.45,
+                color: tokens.subtextColor,
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          _buildSourcePill(
+            label:
+                '${strings.instrumentalBadge} • ${strings.lyricsSourceLabel(lyrics.source)}',
+            tokens: tokens,
+          ),
+        ],
+      );
+    } else if (hasError) {
+      stateBody = Column(
+        key: const Key('lyrics_error_view'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.cloud_off_rounded, size: 36, color: tokens.subtextColor),
+          const SizedBox(height: 12),
+          Text(
+            strings.lyricsLoadErrorTitle,
+            textAlign: TextAlign.center,
+            style: tokens.displayStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
+              color: tokens.textColor,
+            ),
+          ),
+          const SizedBox(height: 6),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 300),
+            child: Text(
+              strings.lyricsLoadErrorSubtitle,
+              textAlign: TextAlign.center,
+              style: tokens.bodyStyle(
+                fontSize: 13,
+                height: 1.45,
+                color: tokens.subtextColor,
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          OutlinedButton.icon(
+            key: const Key('lyrics_error_retry_btn'),
+            onPressed: handleRetry,
+            icon: const Icon(Icons.refresh_rounded, size: 17),
+            label: Text(strings.retryLyrics),
+          ),
+        ],
+      );
+    } else if (!consentGranted) {
+      stateBody = Column(
+        key: const Key('lyrics_consent_required_view'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.cloud_outlined, size: 36, color: tokens.subtextColor),
+          const SizedBox(height: 12),
+          Text(
+            strings.lyricsOnlineConsentTitle,
+            textAlign: TextAlign.center,
+            style: tokens.displayStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
+              color: tokens.textColor,
+            ),
+          ),
+          const SizedBox(height: 6),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 300),
+            child: Text(
+              strings.lyricsOnlineConsentSubtitle,
+              textAlign: TextAlign.center,
+              style: tokens.bodyStyle(
+                fontSize: 13,
+                height: 1.45,
+                color: tokens.subtextColor,
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          FilledButton.tonalIcon(
+            key: const Key('lyrics_enable_consent_btn'),
+            onPressed: handleRetry,
+            icon: const Icon(Icons.cloud_done_outlined, size: 17),
+            label: Text(strings.onlineConsentAllow),
+          ),
+        ],
+      );
+    } else {
+      stateBody = Column(
+        key: const Key('lyrics_not_found_view'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.lyrics_outlined,
+            size: 36,
+            color: tokens.subtextColor.withValues(alpha: 0.78),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            strings.lyricsNotFoundTitle,
+            textAlign: TextAlign.center,
+            style: tokens.displayStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w600,
+              color: tokens.subtextColor,
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Stack(
+      children: [
+        Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+            child: stateBody,
+          ),
+        ),
+        if (currentTrack != null)
+          Positioned(
+            top: 4,
+            right: 4,
+            child: PopupMenuButton<String>(
+              key: const Key('lyrics_desktop_actions_menu'),
+              tooltip: strings.lyricsActionsMenuTooltip,
+              icon: Icon(
+                Icons.more_horiz_rounded,
+                size: 20,
+                color: tokens.subtextColor,
+              ),
+              onSelected: (action) async {
+                switch (action) {
+                  case 'search':
+                    await _openManualSearch(currentTrack, strings);
+                  case 'paste':
+                    await _openManualSearch(
+                      currentTrack,
+                      strings,
+                      initialTab: 1,
+                    );
+                  case 'retry':
+                    await handleRetry();
+                  case 'mark_instrumental':
+                    await lyricsController.markTrackInstrumental(
+                      currentTrack.id.toInt(),
+                    );
+                    if (!mounted) return;
+                    LirveloToast.show(
+                      ToastMessage(content: Text(strings.markedAsInstrumental)),
+                    );
+                  case 'metadata':
+                    if (!mounted) return;
+                    await showMotionDialog<void>(
+                      context: this.context,
+                      builder: (_) =>
+                          MetadataEditorDialog(track: currentTrack),
+                    );
+                }
+              },
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'search',
+                  child: Text(strings.searchLyrics),
+                ),
+                PopupMenuItem(
+                  value: 'paste',
+                  child: Text(strings.pasteLyricsTab),
+                ),
+                PopupMenuItem(
+                  value: 'retry',
+                  child: Text(strings.retryLyrics),
+                ),
+                if (!isInstrumental)
+                  PopupMenuItem(
+                    value: 'mark_instrumental',
+                    child: Text(strings.markAsInstrumental),
+                  ),
+                PopupMenuItem(
+                  value: 'metadata',
+                  child: Text(strings.editMetadataTitle),
+                ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 

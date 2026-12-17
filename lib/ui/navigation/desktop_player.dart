@@ -8,6 +8,7 @@ import 'package:lirvelo/ui/components/artwork_flow.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import 'package:lirvelo/core/app_lifecycle_provider.dart';
@@ -37,6 +38,8 @@ import 'package:lirvelo/ui/components/waveform_seekbar.dart';
 import 'package:lirvelo/ui/now_playing/now_playing_controls.dart'
     show AlbumAmbientBackground, MarqueeTitleText;
 import 'package:lirvelo/ui/now_playing/now_playing_layouts_desktop.dart';
+import 'package:lirvelo/ui/now_playing/now_playing_layouts_mobile.dart'
+    show minimalStudioGround;
 import 'package:lirvelo/ui/now_playing/now_playing_palette.dart';
 
 import 'package:lirvelo/ui/components/playback_motion.dart';
@@ -688,6 +691,137 @@ class _DesktopSeekBarState extends ConsumerState<_DesktopSeekBar> {
   }
 }
 
+typedef DesktopSidebarAtmosphereSpec = ({
+  Color baseColor,
+  LinearGradient? gradient,
+  Color dividerColor,
+  Color worstCompositedBg,
+});
+
+/// Resolves a subtle, static atmospheric background for [DesktopRightPanel]
+/// matching the active [NowPlayingStyle] without competing with text contrast.
+DesktopSidebarAtmosphereSpec resolveDesktopSidebarAtmosphere({
+  required LirveloThemeTokens tokens,
+  required NowPlayingStyle style,
+  required NowPlayingMeshPalette? palette,
+  Color? fallbackSpotColor,
+  required bool highContrast,
+}) {
+  if (highContrast) {
+    return (
+      baseColor: tokens.surfaceColor,
+      gradient: null,
+      dividerColor: tokens.borderColor,
+      worstCompositedBg: tokens.surfaceColor,
+    );
+  }
+
+  final isLight = tokens.isLight;
+  final primarySource =
+      palette?.orbPrimary ?? fallbackSpotColor ?? tokens.accentColor;
+  final secondarySource = palette?.orbSecondary ?? tokens.secondaryAccentColor;
+
+  switch (style) {
+    case NowPlayingStyle.ambientMesh:
+      final topAlpha = isLight ? 0.10 : 0.13;
+      final midAlpha = isLight ? 0.045 : 0.06;
+      final topOverlay = primarySource.withValues(alpha: topAlpha);
+      final midOverlay = secondarySource.withValues(alpha: midAlpha);
+      return (
+        baseColor: tokens.surfaceColor,
+        gradient: LinearGradient(
+          begin: Alignment.topRight,
+          end: Alignment.bottomLeft,
+          stops: const [0.0, 0.52, 1.0],
+          colors: [
+            Color.alphaBlend(topOverlay, tokens.surfaceColor),
+            Color.alphaBlend(midOverlay, tokens.surfaceColor),
+            tokens.surfaceColor,
+          ],
+        ),
+        dividerColor: Color.alphaBlend(
+          primarySource.withValues(alpha: isLight ? 0.18 : 0.24),
+          tokens.borderColor,
+        ),
+        worstCompositedBg: Color.alphaBlend(topOverlay, tokens.surfaceColor),
+      );
+    case NowPlayingStyle.fullBleed:
+      final tintSource = palette?.deepBase ?? primarySource;
+      final topOverlay = tintSource.withValues(alpha: isLight ? 0.08 : 0.10);
+      return (
+        baseColor: tokens.surfaceColor,
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          stops: const [0.0, 0.65, 1.0],
+          colors: [
+            Color.alphaBlend(topOverlay, tokens.surfaceColor),
+            Color.alphaBlend(
+              tintSource.withValues(alpha: isLight ? 0.03 : 0.04),
+              tokens.surfaceColor,
+            ),
+            tokens.surfaceColor,
+          ],
+        ),
+        dividerColor: Color.alphaBlend(
+          tintSource.withValues(alpha: isLight ? 0.16 : 0.22),
+          tokens.borderColor,
+        ),
+        worstCompositedBg: Color.alphaBlend(topOverlay, tokens.surfaceColor),
+      );
+    case NowPlayingStyle.minimalFocus:
+      final studioSurface = Color.lerp(
+        tokens.surfaceColor,
+        minimalStudioGround(tokens),
+        0.35,
+      )!;
+      return (
+        baseColor: studioSurface,
+        gradient: null,
+        dividerColor: tokens.borderColor.withValues(alpha: 0.65),
+        worstCompositedBg: studioSurface,
+      );
+    case NowPlayingStyle.lyricsFirst:
+      final topOverlay = tokens.accentColor.withValues(
+        alpha: isLight ? 0.06 : 0.08,
+      );
+      return (
+        baseColor: tokens.surfaceColor,
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          stops: const [0.0, 0.55, 1.0],
+          colors: [
+            Color.alphaBlend(topOverlay, tokens.surfaceColor),
+            tokens.surfaceColor,
+            tokens.surfaceColor,
+          ],
+        ),
+        dividerColor: tokens.borderColor.withValues(alpha: 0.72),
+        worstCompositedBg: Color.alphaBlend(topOverlay, tokens.surfaceColor),
+      );
+    case NowPlayingStyle.classic:
+      final topOverlay = tokens.accentColor.withValues(
+        alpha: isLight ? 0.05 : 0.07,
+      );
+      return (
+        baseColor: tokens.surfaceColor,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          stops: const [0.0, 0.5, 1.0],
+          colors: [
+            Color.alphaBlend(topOverlay, tokens.surfaceColor),
+            tokens.surfaceColor,
+            tokens.surfaceColor,
+          ],
+        ),
+        dividerColor: tokens.borderColor.withValues(alpha: 0.72),
+        worstCompositedBg: Color.alphaBlend(topOverlay, tokens.surfaceColor),
+      );
+  }
+}
+
 class DesktopRightPanel extends ConsumerStatefulWidget {
   const DesktopRightPanel({
     super.key,
@@ -710,10 +844,43 @@ class DesktopRightPanel extends ConsumerStatefulWidget {
 
 class _DesktopRightPanelState extends ConsumerState<DesktopRightPanel> {
   bool _inlineLyrics = false;
+  NowPlayingCoverKey? _lastCoverKey;
+  int _paletteGen = 0;
+  NowPlayingMeshPalette? _palette;
+
+  void _syncPalette(rust_lib.Track? track, bool needsPalette) {
+    final coverPath = track?.coverPath?.trim();
+    final NowPlayingCoverKey? key =
+        needsPalette && coverPath != null && coverPath.isNotEmpty
+        ? (coverPath, track?.fileModified)
+        : null;
+    if (key == _lastCoverKey) return;
+    _lastCoverKey = key;
+    final gen = ++_paletteGen;
+    if (key == null) {
+      _palette = null;
+      return;
+    }
+    final cached = NowPlayingPaletteService.peekCached(key);
+    if (cached != null) {
+      _palette = cached;
+      return;
+    }
+    _palette = null;
+    NowPlayingPaletteService.extract(key).then((extracted) {
+      if (mounted && gen == _paletteGen && key == _lastCoverKey) {
+        setState(() => _palette = extracted);
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = LirveloThemeTokens.of(context);
     final strings = ref.watch(stringsProvider);
+    final style = ref.watch(
+      appSettingsProvider.select((s) => s.nowPlayingStyle),
+    );
     final current = ref.watch(
       playbackControllerProvider.select((a) => a.value?.currentTrack),
     );
@@ -728,27 +895,70 @@ class _DesktopRightPanelState extends ConsumerState<DesktopRightPanel> {
     );
     final ctrl = ref.read(playbackControllerProvider.notifier);
 
+    final needsPalette =
+        style == NowPlayingStyle.ambientMesh ||
+        style == NowPlayingStyle.fullBleed;
+    _syncPalette(current, needsPalette);
+
+    final fallbackSpot = current != null
+        ? DesktopSleeve.spotColor(
+            current.album ?? current.artist ?? current.title,
+          )
+        : null;
+    final mq = MediaQuery.maybeOf(context);
+    final highContrast = mq?.highContrast ?? false;
+    final motion = LirveloMotionSpec.of(context);
+    final disableAnimations =
+        motion.reduceMotion ||
+        tokens.animationSpeed == AnimationSpeed.off ||
+        (mq?.disableAnimations ?? false);
+    final atmosphere = resolveDesktopSidebarAtmosphere(
+      tokens: tokens,
+      style: style,
+      palette: _palette,
+      fallbackSpotColor: fallbackSpot,
+      highContrast: highContrast,
+    );
+    final transitionDuration = disableAnimations
+        ? Duration.zero
+        : const Duration(milliseconds: 240);
+
+    Widget wrapAtmosphere(Widget child) => AnimatedContainer(
+      key: const Key('desktop_right_panel_atmosphere'),
+      duration: transitionDuration,
+      curve: LirveloMotionSpec.curveStandard,
+      decoration: BoxDecoration(
+        color: atmosphere.baseColor,
+        gradient: atmosphere.gradient,
+        border: Border(
+          left: BorderSide(color: atmosphere.dividerColor, width: 1),
+        ),
+      ),
+      child: child,
+    );
+
     if (widget.width <= 96) {
       return Material(
         color: Colors.transparent,
-        child: SizedBox(
-          width: widget.width,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            child: Column(
-              children: [
-                if (widget.onToggleCollapse != null)
-                  IconButton(
-                    tooltip: strings.desktopExpandPanel,
-                    color: tokens.subtextColor,
-                    onPressed: widget.onToggleCollapse,
-                    icon: const Icon(Icons.chevron_left_rounded, size: 20),
-                    constraints: const BoxConstraints.tightFor(
-                      width: 36,
-                      height: 36,
+        child: wrapAtmosphere(
+          SizedBox(
+            width: widget.width,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              child: Column(
+                children: [
+                  if (widget.onToggleCollapse != null)
+                    IconButton(
+                      tooltip: strings.desktopExpandPanel,
+                      color: tokens.subtextColor,
+                      onPressed: widget.onToggleCollapse,
+                      icon: const Icon(Icons.chevron_left_rounded, size: 20),
+                      constraints: const BoxConstraints.tightFor(
+                        width: 36,
+                        height: 36,
+                      ),
+                      padding: EdgeInsets.zero,
                     ),
-                    padding: EdgeInsets.zero,
-                  ),
                 const SizedBox(height: 6),
                 GestureDetector(
                   onTap: () {
@@ -817,14 +1027,16 @@ class _DesktopRightPanelState extends ConsumerState<DesktopRightPanel> {
             ),
           ),
         ),
+        ),
       );
     }
 
     return Material(
       color: Colors.transparent,
-      child: SizedBox(
-        width: widget.width,
-        child: Column(
+      child: wrapAtmosphere(
+        SizedBox(
+          width: widget.width,
+          child: Column(
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 7, 6, 0),
@@ -1202,6 +1414,7 @@ class _DesktopRightPanelState extends ConsumerState<DesktopRightPanel> {
             ],
           ],
         ),
+      ),
       ),
     );
   }
@@ -1620,9 +1833,98 @@ class _DesktopNowPlayingOverlayState
   NowPlayingCoverKey? _lastCoverKey;
   int _paletteGen = 0;
   NowPlayingMeshPalette? _palette;
+  final FocusNode _overlayFocusNode = FocusNode(
+    debugLabel: 'desktop_now_playing_overlay',
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (ModalRoute.of(context)?.isCurrent != false) {
+        _overlayFocusNode.requestFocus();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _overlayFocusNode.dispose();
+    super.dispose();
+  }
+
+  bool _shouldIgnoreShortcut() {
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return true;
+    final primary = FocusManager.instance.primaryFocus;
+    final focusCtx = primary?.context;
+    if (focusCtx == null) return false;
+    if (focusCtx.widget is EditableText || focusCtx.widget is Slider) {
+      return true;
+    }
+    return focusCtx.findAncestorWidgetOfExactType<EditableText>() != null ||
+        focusCtx.findAncestorWidgetOfExactType<Slider>() != null;
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (_shouldIgnoreShortcut()) return KeyEventResult.ignored;
+    final kb = HardwareKeyboard.instance;
+    if (kb.isControlPressed ||
+        kb.isMetaPressed ||
+        kb.isAltPressed ||
+        kb.isShiftPressed) {
+      return KeyEventResult.ignored;
+    }
+
+    final ctrl = ref.read(playbackControllerProvider.notifier);
+    final key = event.logicalKey;
+
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      if (event is KeyRepeatEvent) return KeyEventResult.handled;
+      unawaited(ctrl.previous());
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowRight) {
+      if (event is KeyRepeatEvent) return KeyEventResult.handled;
+      unawaited(ctrl.next());
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      final vol = ref.read(playbackControllerProvider).value?.volume ?? 1.0;
+      final next = (((vol + 0.05) * 100).round() / 100.0).clamp(0.0, 1.0);
+      unawaited(ctrl.setVolume(next));
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowDown) {
+      final vol = ref.read(playbackControllerProvider).value?.volume ?? 1.0;
+      final next = (((vol - 0.05) * 100).round() / 100.0).clamp(0.0, 1.0);
+      unawaited(ctrl.setVolume(next));
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyM) {
+      if (event is KeyRepeatEvent) return KeyEventResult.handled;
+      unawaited(ctrl.toggleMute());
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.space) {
+      if (event is KeyRepeatEvent) return KeyEventResult.handled;
+      unawaited(ctrl.togglePlayPause());
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.escape) {
+      if (event is KeyRepeatEvent) return KeyEventResult.handled;
+      widget.onClose();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
 
   void _syncPalette(rust_lib.Track? track, bool needsPalette) {
-    final coverPath = track?.coverPath;
+    final coverPath = track?.coverPath?.trim();
     final NowPlayingCoverKey? key =
         needsPalette && coverPath != null && coverPath.isNotEmpty
         ? (coverPath, track?.fileModified)
@@ -1641,7 +1943,7 @@ class _DesktopNowPlayingOverlayState
     }
     _palette = null;
     NowPlayingPaletteService.extract(key).then((extracted) {
-      if (mounted && gen == _paletteGen) {
+      if (mounted && gen == _paletteGen && key == _lastCoverKey) {
         setState(() => _palette = extracted);
       }
     });
@@ -1948,40 +2250,51 @@ class _DesktopNowPlayingOverlayState
       extraAction: extraAction,
     );
 
+    Widget wrapOverlayFocus(Widget child) => Focus(
+      focusNode: _overlayFocusNode,
+      autofocus: true,
+      onKeyEvent: _handleKeyEvent,
+      child: child,
+    );
+
     if (style == NowPlayingStyle.fullBleed) {
-      return DesktopFullBleedNowPlaying(
-        tokens: tokens,
-        strings: strings,
-        track: track,
-        isPlaying: state.isPlaying,
-        isShuffleEnabled: state.isShuffleEnabled,
-        repeatMode: state.repeatMode,
-        palette: _palette,
-        ctrl: ctrl,
-        artworkKey: widget.artworkKey,
-        onClose: widget.onClose,
-        buildUtilityBar: buildUtilityBarForStyle,
+      return wrapOverlayFocus(
+        DesktopFullBleedNowPlaying(
+          tokens: tokens,
+          strings: strings,
+          track: track,
+          isPlaying: state.isPlaying,
+          isShuffleEnabled: state.isShuffleEnabled,
+          repeatMode: state.repeatMode,
+          palette: _palette,
+          ctrl: ctrl,
+          artworkKey: widget.artworkKey,
+          onClose: widget.onClose,
+          buildUtilityBar: buildUtilityBarForStyle,
+        ),
       );
     }
 
     if (style == NowPlayingStyle.minimalFocus) {
-      return DesktopMinimalFocusNowPlaying(
-        styleButton: _buildStyleButton(strings, tokens, style),
-        tokens: tokens,
-        strings: strings,
-        track: track,
-        isFavorite: isFavorite,
-        isPlaying: state.isPlaying,
-        isShuffleEnabled: state.isShuffleEnabled,
-        repeatMode: state.repeatMode,
-        speed: speed,
-        sleepState: sleepState,
-        ctrl: ctrl,
-        artworkKey: widget.artworkKey,
-        onClose: widget.onClose,
-        onToggleFavorite: () {
-          if (track != null) unawaited(_toggleFavorite(track));
-        },
+      return wrapOverlayFocus(
+        DesktopMinimalFocusNowPlaying(
+          styleButton: _buildStyleButton(strings, tokens, style),
+          tokens: tokens,
+          strings: strings,
+          track: track,
+          isFavorite: isFavorite,
+          isPlaying: state.isPlaying,
+          isShuffleEnabled: state.isShuffleEnabled,
+          repeatMode: state.repeatMode,
+          speed: speed,
+          sleepState: sleepState,
+          ctrl: ctrl,
+          artworkKey: widget.artworkKey,
+          onClose: widget.onClose,
+          onToggleFavorite: () {
+            if (track != null) unawaited(_toggleFavorite(track));
+          },
+        ),
       );
     }
 
@@ -1991,42 +2304,47 @@ class _DesktopNowPlayingOverlayState
       final lyricsGlow = hasTrackSleeve
           ? DesktopSleeve.spotColor(track.album ?? track.artist ?? track.title)
           : (hasFileGlow ? glowColor : tokens.accentColor);
-      return DesktopLyricsFirstNowPlaying(
-        tokens: tokens,
-        strings: strings,
-        track: track,
-        isPlaying: state.isPlaying,
-        isShuffleEnabled: state.isShuffleEnabled,
-        repeatMode: state.repeatMode,
-        showGlow: showGlow,
-        richGlow: effect == NowPlayingBgEffect.rich,
-        glowColor: lyricsGlow,
-        hasGlow: hasTrackSleeve || hasFileGlow,
-        ctrl: ctrl,
-        artworkKey: widget.artworkKey,
-        onClose: widget.onClose,
-        buildUtilityBar: buildUtilityBarForStyle,
+      return wrapOverlayFocus(
+        DesktopLyricsFirstNowPlaying(
+          tokens: tokens,
+          strings: strings,
+          track: track,
+          isPlaying: state.isPlaying,
+          isShuffleEnabled: state.isShuffleEnabled,
+          repeatMode: state.repeatMode,
+          showGlow: showGlow,
+          richGlow: effect == NowPlayingBgEffect.rich,
+          glowColor: lyricsGlow,
+          hasGlow: hasTrackSleeve || hasFileGlow,
+          ctrl: ctrl,
+          artworkKey: widget.artworkKey,
+          onClose: widget.onClose,
+          buildUtilityBar: buildUtilityBarForStyle,
+        ),
       );
     }
 
     if (style == NowPlayingStyle.ambientMesh) {
-      return DesktopAmbientMeshNowPlaying(
-        tokens: tokens,
-        strings: strings,
-        track: track,
-        isPlaying: state.isPlaying,
-        isShuffleEnabled: state.isShuffleEnabled,
-        repeatMode: state.repeatMode,
-        isForeground: ref.watch(appForegroundProvider),
-        palette: _palette,
-        ctrl: ctrl,
-        artworkKey: widget.artworkKey,
-        onClose: widget.onClose,
-        buildUtilityBar: buildUtilityBarForStyle,
+      return wrapOverlayFocus(
+        DesktopAmbientMeshNowPlaying(
+          tokens: tokens,
+          strings: strings,
+          track: track,
+          isPlaying: state.isPlaying,
+          isShuffleEnabled: state.isShuffleEnabled,
+          repeatMode: state.repeatMode,
+          isForeground: ref.watch(appForegroundProvider),
+          palette: _palette,
+          ctrl: ctrl,
+          artworkKey: widget.artworkKey,
+          onClose: widget.onClose,
+          buildUtilityBar: buildUtilityBarForStyle,
+        ),
       );
     }
 
-    return Material(
+    return wrapOverlayFocus(
+      Material(
       color: tokens.backgroundColor,
       child: Stack(
         children: [
@@ -2325,6 +2643,11 @@ class _DesktopNowPlayingOverlayState
                                             ),
                                           ],
                                         ),
+                                        const SizedBox(height: 8),
+                                        DesktopNowPlayingVolumeControl(
+                                          tokens: tokens,
+                                          strings: strings,
+                                        ),
                                       ],
                                     ),
                                   ),
@@ -2341,7 +2664,9 @@ class _DesktopNowPlayingOverlayState
                                         const SizedBox(height: 24),
                                         SizedBox(
                                           height: constraints.maxHeight * .85,
-                                          child: const SyncedLyricsView(),
+                                          child: const SyncedLyricsView(
+                                            desktopExpanded: true,
+                                          ),
                                         ),
                                       ],
                                     ],
@@ -2398,6 +2723,7 @@ class _DesktopNowPlayingOverlayState
           ),
         ],
       ),
+    ),
     );
   }
 }
@@ -2792,3 +3118,76 @@ Future<void> showDesktopSleepMenu(
   tokens,
   aboveAnchor: aboveAnchor,
 );
+
+/// Shared in-app volume slider and mute toggle used across all 5 desktop Now Playing styles.
+class DesktopNowPlayingVolumeControl extends ConsumerWidget {
+  const DesktopNowPlayingVolumeControl({
+    super.key,
+    required this.tokens,
+    required this.strings,
+    this.hairline = false,
+    this.compact = false,
+  });
+
+  final LirveloThemeTokens tokens;
+  final AppStrings strings;
+  final bool hairline;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final (volume, isMuted) = ref.watch(
+      playbackControllerProvider.select(
+        (async) => (async.value?.volume ?? 1.0, async.value?.isMuted ?? false),
+      ),
+    );
+    final ctrl = ref.read(playbackControllerProvider.notifier);
+    final effectiveValue = (isMuted ? 0.0 : volume).clamp(0.0, 1.0);
+    final icon = isMuted || volume == 0
+        ? Icons.volume_off_rounded
+        : volume < 0.5
+        ? Icons.volume_down_rounded
+        : Icons.volume_up_rounded;
+
+    return Row(
+      key: const Key('desktop_np_volume_control'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          key: const Key('desktop_np_volume_mute_btn'),
+          tooltip: isMuted ? strings.tooltipUnmute : strings.tooltipMute,
+          onPressed: ctrl.toggleMute,
+          icon: Icon(
+            icon,
+            size: 18,
+            color: isMuted ? tokens.accentColor : tokens.subtextColor,
+          ),
+          constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+          padding: EdgeInsets.zero,
+        ),
+        SizedBox(
+          width: compact ? 84 : 112,
+          child: SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: hairline ? 2.0 : 3.0,
+              activeTrackColor: hairline
+                  ? tokens.textColor
+                  : tokens.accentColor,
+              inactiveTrackColor: tokens.borderColor.withValues(alpha: 0.72),
+              thumbColor: tokens.textColor,
+              overlayShape: SliderComponentShape.noOverlay,
+              thumbShape: RoundSliderThumbShape(
+                enabledThumbRadius: hairline ? 4.0 : 5.0,
+              ),
+            ),
+            child: Slider(
+              key: const Key('desktop_np_volume_slider'),
+              value: effectiveValue,
+              onChanged: ctrl.setVolume,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}

@@ -23,7 +23,7 @@ Future<void> showEqualizerSheet(BuildContext context) {
   );
 }
 
-class EqualizerDialog extends ConsumerWidget {
+class EqualizerDialog extends ConsumerStatefulWidget {
   const EqualizerDialog({super.key});
 
   static String formatFrequency(double hz) {
@@ -44,9 +44,23 @@ class EqualizerDialog extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<EqualizerDialog> createState() => _EqualizerDialogState();
+}
+
+class _EqualizerDialogState extends ConsumerState<EqualizerDialog> {
+  EqualizerController? _eqController;
+
+  @override
+  void dispose() {
+    _eqController?.persistBandGains();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final eqState = ref.watch(equalizerControllerProvider);
     final eqController = ref.read(equalizerControllerProvider.notifier);
+    _eqController = eqController;
     final dspBypassed = ref.watch(
       appSettingsProvider.select((s) => s.disableBuiltInDsp),
     );
@@ -251,7 +265,13 @@ class EqualizerDialog extends ConsumerWidget {
                               maxDb: eqState.maxDecibels,
                               enabled: controlsActive,
                               tokens: tokens,
-                              onChanged: (v) => eqController.setBandGain(i, v),
+                              onChanged: (v) => eqController.setBandGain(
+                                i,
+                                v,
+                                persist: false,
+                              ),
+                              onChangeEnd: (_) =>
+                                  eqController.persistBandGains(force: true),
                             ),
                           );
                         }),
@@ -271,7 +291,13 @@ class EqualizerDialog extends ConsumerWidget {
                             maxDb: eqState.maxDecibels,
                             enabled: controlsActive,
                             tokens: tokens,
-                            onChanged: (v) => eqController.setBandGain(i, v),
+                            onChanged: (v) => eqController.setBandGain(
+                              i,
+                              v,
+                              persist: false,
+                            ),
+                            onChangeEnd: (_) =>
+                                eqController.persistBandGains(force: true),
                           ),
                         );
                       }),
@@ -339,6 +365,7 @@ class _BandSliderColumn extends StatelessWidget {
     required this.enabled,
     required this.tokens,
     required this.onChanged,
+    required this.onChangeEnd,
   });
 
   final int index;
@@ -349,6 +376,7 @@ class _BandSliderColumn extends StatelessWidget {
   final bool enabled;
   final LirveloThemeTokens tokens;
   final ValueChanged<double> onChanged;
+  final ValueChanged<double> onChangeEnd;
 
   @override
   Widget build(BuildContext context) {
@@ -386,6 +414,7 @@ class _BandSliderColumn extends StatelessWidget {
                 activeColor: tokens.accentColor,
                 inactiveColor: tokens.borderColor,
                 onChanged: enabled ? onChanged : null,
+                onChangeEnd: enabled ? onChangeEnd : null,
               ),
             ),
           ),

@@ -172,4 +172,59 @@ void main() {
     expect(events.last.currentIndex, 21);
     expect(native.jumps, [1, 20]);
   });
+
+  test('failed or unconfirmed native jump recovers for subsequent request without corrupting index',
+      () async {
+    final native = _DelayedNative();
+    native.releaseOpen.complete();
+    native.releaseJump.complete();
+    final adapter =
+        MediaKitPlayer('recover', player: Player(platformPlayer: native));
+    addTearDown(adapter.release);
+    final events = <PlaybackEventMessage>[];
+    final sub = adapter.playbackEventMessageStream.listen(events.add);
+    addTearDown(sub.cancel);
+
+    await adapter.load(_load('rec'));
+    await adapter.play(PlayRequest());
+
+    // Simulate a failed jump followed by a valid jump.
+    final badPlayer = _FailingJumpNative();
+    final badAdapter =
+        MediaKitPlayer('bad', player: Player(platformPlayer: badPlayer))
+          ..jumpAckTimeout = const Duration(milliseconds: 50);
+    addTearDown(badAdapter.release);
+    final badEvents = <PlaybackEventMessage>[];
+    final badSub = badAdapter.playbackEventMessageStream.listen(badEvents.add);
+    addTearDown(badSub.cancel);
+    await badAdapter.load(_load('bad'));
+    await badAdapter.play(PlayRequest());
+
+    // Jump 1 throws; Jump 2 succeeds and must not be stuck at index 1 or poisoned.
+    await expectLater(
+      badAdapter.seek(SeekRequest(index: 1, position: Duration.zero)),
+      throwsStateError,
+    );
+    expect(badEvents.last.currentIndex, 0);
+    await badAdapter.seek(SeekRequest(index: 5, position: Duration.zero));
+    await Future<void>.delayed(Duration.zero);
+    expect(badEvents.last.currentIndex, 5);
+  });
+}
+
+class _FailingJumpNative extends _DelayedNative {
+  _FailingJumpNative() {
+    releaseOpen.complete();
+    releaseJump.complete();
+  }
+
+  @override
+  Future<void> jump(int index) async {
+    jumps.add(index);
+    if (index == 1) {
+      // Simulate jump acking/completing while native playlist remains at 0!
+      return;
+    }
+    advance(index);
+  }
 }
