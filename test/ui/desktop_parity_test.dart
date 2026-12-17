@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lirvelo/core/app_paths.dart';
 import 'package:lirvelo/l10n/app_strings.dart';
 import 'package:lirvelo/library/desktop_library.dart';
 import 'package:lirvelo/library/library_controller.dart';
@@ -179,6 +180,44 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    test('AppPaths handles Windows and POSIX paths identically on any host', () {
+      expect(
+        AppPaths.dirname(r'C:\Music\AlphaDir\Beta.flac'),
+        r'C:\Music\AlphaDir',
+      );
+      expect(AppPaths.basename(r'C:\Music\AlphaDir'), 'AlphaDir');
+
+      expect(
+        AppPaths.dirname(r'\\nas\share\AlphaDir\Beta.flac'),
+        r'\\nas\share\AlphaDir',
+      );
+      expect(AppPaths.basename(r'\\nas\share\AlphaDir'), 'AlphaDir');
+
+      expect(
+        AppPaths.dirname('C:/Music/AlphaDir/Beta.flac'),
+        'C:/Music/AlphaDir',
+      );
+      expect(AppPaths.basename('C:/Music/AlphaDir'), 'AlphaDir');
+
+      expect(
+        AppPaths.dirname('/music/AlphaDir/Beta.flac'),
+        '/music/AlphaDir',
+      );
+      expect(AppPaths.basename('/music/AlphaDir'), 'AlphaDir');
+
+      expect(AppPaths.dirname(r'/music/AC\DC/Song.flac'), r'/music/AC\DC');
+      expect(AppPaths.basename(r'/music/AC\DC'), r'AC\DC');
+
+      expect(
+        AppPaths.pathsEqual(r'C:\Music\AlphaDir', r'c:\music\alphadir\'),
+        isTrue,
+      );
+      expect(
+        AppPaths.pathsEqual('/music/AlphaDir', '/music/alphadir'),
+        isFalse,
+      );
+    });
   });
 
   group('Windows Playlists Sorting & Reordering', () {

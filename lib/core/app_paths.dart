@@ -70,6 +70,27 @@ class AppPaths {
     return dirPath;
   }
 
+  static final _windowsDriveRe = RegExp(r'^[A-Za-z]:');
+
+  static p.Context _contextFor(String path) =>
+      (path.contains(r'\') && !path.startsWith('/')) ||
+          _windowsDriveRe.hasMatch(path)
+      ? p.windows
+      : p.posix;
+
+  /// Platform-independent directory name supporting both Windows and POSIX paths.
+  static String dirname(String path) => _contextFor(path).dirname(path);
+
+  /// Platform-independent base name supporting both Windows and POSIX paths.
+  static String basename(String path) => _contextFor(path).basename(path);
+
+  /// Platform-independent path equality supporting both Windows and POSIX paths.
+  static bool pathsEqual(String a, String b) =>
+      (_contextFor(a) == p.windows || _contextFor(b) == p.windows
+              ? p.windows
+              : p.posix)
+          .equals(a, b);
+
   /// Validates that an audio file path is non-empty and exists on disk.
   static Future<bool> fileExists(String path) async {
     final trimmed = path.trim();

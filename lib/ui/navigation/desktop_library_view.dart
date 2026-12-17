@@ -9,7 +9,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
     show Int64List;
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:lirvelo/core/app_paths.dart';
 import 'package:lirvelo/l10n/app_strings.dart';
@@ -425,7 +424,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
           (t.artist?.trim().isNotEmpty == true)
               ? t.artist!.trim()
               : strings.unknownArtist,
-        3 => p.dirname(t.path),
+        3 => AppPaths.dirname(t.path),
         _ => '',
       };
 
@@ -437,7 +436,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
     2 => t.album ?? '',
     3 => t.format ?? '',
     5 => t.year?.toString() ?? '',
-    6 => p.basename(p.dirname(t.path)),
+    6 => AppPaths.basename(AppPaths.dirname(t.path)),
     _ => t.title,
   };
 
@@ -577,8 +576,8 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
             ..sort();
 
       final availableFolders =
-          filteredBase.map((t) => p.dirname(t.path)).toSet().toList()..sort(
-            (a, b) => _fold(p.basename(a)).compareTo(_fold(p.basename(b))),
+          filteredBase.map((t) => AppPaths.dirname(t.path)).toSet().toList()..sort(
+            (a, b) => _fold(AppPaths.basename(a)).compareTo(_fold(AppPaths.basename(b))),
           );
 
       final tracks = filteredBase
@@ -592,7 +591,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                 (_formatFilter == null ||
                     (t.format ?? '').toUpperCase() == _formatFilter) &&
                 (_folderFilter == null ||
-                    p.equals(p.dirname(t.path), _folderFilter!)) &&
+                    AppPaths.pathsEqual(AppPaths.dirname(t.path), _folderFilter!)) &&
                 (_group == null || _group == _groupLabel(t, strings)) &&
                 (text.isEmpty ||
                     _fold(
@@ -799,7 +798,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                               checked: _folderFilter == dir,
                               child: Text(
                                 strings.desktopFolderFilterLabel(
-                                  p.basename(dir),
+                                  AppPaths.basename(dir),
                                 ),
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -860,7 +859,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                     if (_folderFilter != null)
                       _RemovableFilterChip(
                         label: strings.desktopFolderFilterLabel(
-                          p.basename(_folderFilter!),
+                          AppPaths.basename(_folderFilter!),
                         ),
                         onRemove: () => _update(() => _folderFilter = null),
                       ),
@@ -1284,7 +1283,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
     LibrarySortMode sortMode,
   ) {
     final isFolder = widget.section == 3;
-    String displayKey(String raw) => isFolder ? p.basename(raw) : raw;
+    String displayKey(String raw) => isFolder ? AppPaths.basename(raw) : raw;
     final names = groups.keys.toList();
     names.sort((a, b) {
       final listA = groups[a]!;
@@ -1362,7 +1361,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
           showAddToPlaylistSheet(
             context,
             tracks: list,
-            initialPlaylistName: isFolder ? p.basename(groupName) : groupName,
+            initialPlaylistName: isFolder ? AppPaths.basename(groupName) : groupName,
           ),
         );
       case 'favorites':
@@ -1388,7 +1387,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
         .whereType<String>()
         .firstOrNull;
     final isFolder = widget.section == 3;
-    final title = isFolder ? p.basename(_group!) : _group!;
+    final title = isFolder ? AppPaths.basename(_group!) : _group!;
     final subtitle = widget.section == 1
         ? (tracks.firstOrNull?.artist ?? strings.unknownArtist)
         : isFolder
@@ -1539,7 +1538,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                 showAddToPlaylistSheet(
                   context,
                   tracks: tracks,
-                  initialPlaylistName: isFolder ? p.basename(_group!) : _group!,
+                  initialPlaylistName: isFolder ? AppPaths.basename(_group!) : _group!,
                 ),
               ),
               style: IconButton.styleFrom(
@@ -1823,7 +1822,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                                                 context,
                                                 tracks: list,
                                                 initialPlaylistName: isFolder
-                                                    ? p.basename(name)
+                                                    ? AppPaths.basename(name)
                                                     : name,
                                               ),
                                             ),
@@ -1857,7 +1856,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                             ),
                             const SizedBox(height: 9),
                             Text(
-                              isFolder ? p.basename(name) : name,
+                              isFolder ? AppPaths.basename(name) : name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: tokens.bodyStyle(
@@ -1993,7 +1992,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                isFolder ? p.basename(name) : name,
+                                isFolder ? AppPaths.basename(name) : name,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: tokens.bodyStyle(
@@ -2050,7 +2049,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                                 context,
                                 tracks: list,
                                 initialPlaylistName: isFolder
-                                    ? p.basename(name)
+                                    ? AppPaths.basename(name)
                                     : name,
                               ),
                             ),
@@ -2471,7 +2470,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                     if (showFolder)
                       Expanded(
                         flex: 2,
-                        child: cell(p.basename(p.dirname(t.path))),
+                        child: cell(AppPaths.basename(AppPaths.dirname(t.path))),
                       ),
                     if (showYear)
                       SizedBox(
