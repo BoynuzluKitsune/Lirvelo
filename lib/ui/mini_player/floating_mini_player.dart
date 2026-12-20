@@ -1,3 +1,4 @@
+import 'package:lirvelo/ui/components/action_icons.dart';
 import 'package:lirvelo/ui/components/playback_motion.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -191,7 +192,7 @@ class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
                           ),
                           iconSize: 21,
                           icon: Icon(
-                            Icons.skip_previous_rounded,
+                            ActionIcons.previous,
                             color: tokens.textColor,
                           ),
                           onPressed: () {
@@ -219,6 +220,9 @@ class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
                               )
                             : PlaybackMotion(
                                 child: IconButton(
+                                  style: IconButton.styleFrom(
+                                    shape: const CircleBorder(),
+                                  ),
                                   padding: EdgeInsets.zero,
                                   constraints: const BoxConstraints(
                                     minWidth: 42,
@@ -250,7 +254,7 @@ class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
                           ),
                           iconSize: 21,
                           icon: Icon(
-                            Icons.skip_next_rounded,
+                            ActionIcons.next,
                             color: tokens.textColor,
                           ),
                           onPressed: () {

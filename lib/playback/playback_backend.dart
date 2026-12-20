@@ -29,6 +29,7 @@ class ActivePlaybackBackendNotifier extends Notifier<PlaybackBackend?> {
 }
 
 class PlaybackStateData {
+  static const identityFailure = 'playback_identity_mismatch';
   const PlaybackStateData({
     this.currentTrack,
     this.queue = const [],

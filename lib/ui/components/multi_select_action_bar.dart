@@ -1,3 +1,4 @@
+import 'package:lirvelo/ui/components/action_icons.dart';
 import 'package:lirvelo/ui/components/motion_switcher.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -100,7 +101,7 @@ class MultiSelectActionBar extends ConsumerWidget {
                 key: const Key('multiselect_fav_btn'),
                 visualDensity: VisualDensity.compact,
                 icon: Icon(
-                  Icons.favorite_rounded,
+                  ActionIcons.favoriteOn,
                   color: tokens.secondaryAccentColor,
                 ),
                 onPressed: onAddToFavorites,
@@ -119,7 +120,7 @@ class MultiSelectActionBar extends ConsumerWidget {
                 key: const Key('library_multiselect_add_playlist_btn'),
                 visualDensity: VisualDensity.compact,
                 icon: Icon(
-                  Icons.playlist_add_rounded,
+                  ActionIcons.addToPlaylist,
                   color: tokens.accentColor,
                 ),
                 onPressed: onAddToPlaylist,

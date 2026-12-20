@@ -25,7 +25,7 @@ flutter test --no-pub tool/windows_library_test.dart
 python .github/scripts/check_windows_audio.py
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\windows\package.ps1 -OutputDirectory dist
 if ($LASTEXITCODE) { throw 'Packaging failed' }
-$setup = '.\dist\Lirvelo-v1.5.0-Windows-x64-Setup.exe'
+$setup = '.\dist\Lirvelo-v1.6.0-Windows-x64-Setup.exe'
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tool\test_windows_setup.ps1 -Setup $setup
 Get-FileHash $setup -Algorithm SHA256
 ```

@@ -19,6 +19,7 @@ import 'package:lirvelo/src/rust/api/lyrics.dart' as rust_lyrics;
 import 'package:lirvelo/theme/dynamic_cover_theme_service.dart';
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:lirvelo/ui/components/lirvelo_toast.dart';
+import 'package:lirvelo/ui/components/artwork_thumbnail.dart';
 import 'package:lirvelo/ui/navigation/desktop_player.dart';
 import 'package:lirvelo/ui/navigation/desktop_settings.dart';
 import 'package:lirvelo/ui/navigation/desktop_shell.dart';
@@ -63,11 +64,23 @@ class _SpyPlaybackController extends PlaybackController {
   @override
   Future<void> next() async {
     nextCalls++;
+    _step(1);
   }
 
   @override
   Future<void> previous() async {
     previousCalls++;
+    _step(-1);
+  }
+
+  void _step(int delta) {
+    final cur = state.requireValue;
+    final index = cur.currentIndex + delta;
+    if (index >= 0 && index < cur.queue.length) {
+      state = AsyncData(
+        cur.copyWith(currentIndex: index, currentTrack: cur.queue[index]),
+      );
+    }
   }
 
   @override
@@ -872,12 +885,16 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final track = _track(id: 1, title: 'Track A');
-        final track2 = _track(id: 2, title: 'Track B');
+        final track = _track(id: 1, title: 'Track A', coverPath: 'a.jpg');
+        final track2 = _track(id: 2, title: 'Track B', coverPath: 'b.jpg');
         final spyPlayback = _SpyPlaybackController(
           PlaybackStateData(
             currentTrack: track,
-            queue: [track, track2],
+            queue: [
+              track,
+              track2,
+              _track(id: 3, title: 'Track C', coverPath: 'c.jpg'),
+            ],
             currentIndex: 0,
             volume: 0.5,
           ),
@@ -933,6 +950,27 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(DesktopNowPlayingOverlay), findsOneWidget);
 
+        Future<void> rendered(String letter) async {
+          await tester.pumpAndSettle();
+          final overlay = find.byType(DesktopNowPlayingOverlay);
+          expect(
+            find.descendant(of: overlay, matching: find.text('Track $letter')),
+            findsWidgets,
+          );
+          expect(
+            find.descendant(
+              of: overlay,
+              matching: find.byWidgetPredicate(
+                (w) =>
+                    w is ArtworkThumbnail &&
+                    w.coverPath == '${letter.toLowerCase()}.jpg',
+              ),
+            ),
+            findsWidgets,
+          );
+        }
+
+        await rendered('B');
         // Left / Right arrow: Down triggers once, Repeat is ignored
         await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowRight);
         await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowRight);
@@ -940,12 +978,14 @@ void main() {
         await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
         await tester.pump();
         expect(spyPlayback.nextCalls, 2);
+        await rendered('C');
 
         await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowLeft);
         await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowLeft);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowLeft);
         await tester.pump();
         expect(spyPlayback.previousCalls, 1);
+        await rendered('B');
 
         // Up / Down arrow: both Down and Repeat adjust in-app volume by +/- 5%
         await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowUp);
@@ -970,10 +1010,35 @@ void main() {
         await tester.pump();
         expect(spyPlayback.togglePlayPauseCalls, 1);
 
-        // Slider focus guard: arrow keys must not trigger overlay shortcut when Slider owns focus
-        final sliderNode = FocusManager.instance.rootScope.descendants.firstWhere(
-          (node) => node.context?.findAncestorWidgetOfExactType<Slider>() != null,
+        final nextIcon = find.descendant(
+          of: find.byType(DesktopNowPlayingOverlay),
+          matching: find.byIcon(Icons.skip_next_rounded),
         );
+        final nextNode = Focus.of(tester.element(nextIcon));
+        nextNode.requestFocus();
+        await tester.pump();
+        expect(nextNode.hasPrimaryFocus, isTrue);
+        for (final key in [
+          LogicalKeyboardKey.enter,
+          LogicalKeyboardKey.space,
+          LogicalKeyboardKey.arrowRight,
+        ]) {
+          final count = spyPlayback.nextCalls;
+          await tester.sendKeyEvent(key);
+          await rendered('C');
+          expect(spyPlayback.nextCalls, count + 1);
+          expect(spyPlayback.togglePlayPauseCalls, 1);
+          final prev = spyPlayback.previousCalls;
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+          await rendered('B');
+          expect(spyPlayback.previousCalls, prev + 1);
+        }
+        // Slider focus guard: arrow keys must not trigger overlay shortcut when Slider owns focus
+        final sliderNode = FocusManager.instance.rootScope.descendants
+            .firstWhere(
+              (node) =>
+                  node.context?.findAncestorWidgetOfExactType<Slider>() != null,
+            );
         sliderNode.requestFocus();
         await tester.pump();
         expect(FocusManager.instance.primaryFocus, sliderNode);

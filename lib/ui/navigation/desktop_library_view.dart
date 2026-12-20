@@ -1,3 +1,5 @@
+import 'package:lirvelo/core/app_lifecycle_provider.dart';
+import 'package:lirvelo/ui/components/action_icons.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
@@ -696,7 +698,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                             color: tokens.subtextColor,
                           ),
                           prefixIcon: Icon(
-                            Icons.search_rounded,
+                            ActionIcons.search,
                             color: tokens.subtextColor,
                             size: 18,
                           ),
@@ -979,7 +981,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                                 ),
                               ),
                               icon: const Icon(
-                                Icons.folder_open_rounded,
+                                ActionIcons.openFolder,
                                 size: 19,
                               ),
                               label: Text(strings.desktopChooseMusicFolder),
@@ -1098,20 +1100,19 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                               ),
                             ),
                             icon: const Icon(
-                              Icons.play_arrow_rounded,
+                              ActionIcons.play,
                               size: 18,
                             ),
                             label: Text(strings.desktopPlayAll),
                           ),
                           const SizedBox(width: 6),
-                          IconButton.outlined(
+                          IconButton(
                             tooltip: strings.desktopShuffleAll,
                             onPressed: () => player.playShuffled(tracks),
                             style: IconButton.styleFrom(
                               foregroundColor: tokens.textColor,
-                              side: BorderSide(color: tokens.borderColor),
                             ),
-                            icon: const Icon(Icons.shuffle_rounded, size: 18),
+                            icon: const Icon(ActionIcons.shuffle, size: 18),
                           ),
                         ],
                       ],
@@ -1423,7 +1424,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                 border: Border.all(color: tokens.borderColor),
               ),
               child: Icon(
-                Icons.folder_rounded,
+                ActionIcons.folderActive,
                 size: 32,
                 color: tokens.accentColor,
               ),
@@ -1505,18 +1506,17 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                   borderRadius: BorderRadius.circular(tokens.controlRadius),
                 ),
               ),
-              icon: const Icon(Icons.play_arrow_rounded, size: 18),
+              icon: const Icon(ActionIcons.play, size: 18),
               label: Text(strings.desktopPlayAll),
             ),
             const SizedBox(width: 6),
-            IconButton.outlined(
+            IconButton(
               tooltip: strings.desktopShuffleAll,
               onPressed: () => player.playShuffled(tracks),
               style: IconButton.styleFrom(
                 foregroundColor: tokens.textColor,
-                side: BorderSide(color: tokens.borderColor),
               ),
-              icon: const Icon(Icons.shuffle_rounded, size: 18),
+              icon: const Icon(ActionIcons.shuffle, size: 18),
             ),
             const SizedBox(width: 4),
             IconButton.outlined(
@@ -1527,7 +1527,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                 foregroundColor: tokens.secondaryAccentColor,
                 side: BorderSide(color: tokens.borderColor),
               ),
-              icon: const Icon(Icons.favorite_border_rounded, size: 18),
+              icon: const Icon(ActionIcons.favoriteOff, size: 18),
             ),
             const SizedBox(width: 4),
             IconButton.outlined(
@@ -1545,11 +1545,11 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                 foregroundColor: tokens.textColor,
                 side: BorderSide(color: tokens.borderColor),
               ),
-              icon: const Icon(Icons.playlist_add_rounded, size: 18),
+              icon: const Icon(ActionIcons.addToPlaylist, size: 18),
             ),
             const SizedBox(width: 4),
             PopupMenuButton<String>(
-              icon: Icon(Icons.more_horiz_rounded, color: tokens.textColor),
+              icon: Icon(ActionIcons.horizontalMenu, color: tokens.textColor),
               onSelected: (v) =>
                   _handleGroupAction(v, _group!, tracks, strings, player),
               itemBuilder: (_) => _buildGroupMenu(strings, isFolder),
@@ -1606,7 +1606,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
             onPressed: chosen.isEmpty
                 ? null
                 : () => player.playTrackList(chosen, 0),
-            icon: const Icon(Icons.play_arrow_rounded, size: 17),
+            icon: const Icon(ActionIcons.play, size: 17),
             label: Text(strings.desktopPlaySelected),
           ),
           TextButton(
@@ -1748,7 +1748,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                                       ),
                                     ),
                                     child: Icon(
-                                      Icons.folder_rounded,
+                                      ActionIcons.folderActive,
                                       size: artSide * 0.36,
                                       color: tokens.accentColor,
                                     ),
@@ -1783,7 +1783,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                                             tooltip: strings
                                                 .desktopAddAllToFavorites,
                                             icon: Icon(
-                                              Icons.favorite_border_rounded,
+                                              ActionIcons.favoriteOff,
                                               size: 16,
                                               color:
                                                   tokens.secondaryAccentColor,
@@ -1807,7 +1807,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                                                       .desktopCreatePlaylistFromFolder
                                                 : strings.addToPlaylist,
                                             icon: Icon(
-                                              Icons.playlist_add_rounded,
+                                              ActionIcons.addToPlaylist,
                                               size: 17,
                                               color: tokens.textColor,
                                             ),
@@ -1847,7 +1847,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                                         maximumSize: const Size(36, 36),
                                       ),
                                       child: const Icon(
-                                        Icons.play_arrow_rounded,
+                                        ActionIcons.play,
                                         size: 21,
                                       ),
                                     ),
@@ -1972,7 +1972,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                               border: Border.all(color: tokens.borderColor),
                             ),
                             child: Icon(
-                              Icons.folder_rounded,
+                              ActionIcons.folderActive,
                               size: 22,
                               color: tokens.accentColor,
                             ),
@@ -2035,7 +2035,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                             onPressed: () =>
                                 unawaited(_addTracksToFavorites(list, strings)),
                             icon: Icon(
-                              Icons.favorite_border_rounded,
+                              ActionIcons.favoriteOff,
                               size: 18,
                               color: tokens.secondaryAccentColor,
                             ),
@@ -2054,7 +2054,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                               ),
                             ),
                             icon: Icon(
-                              Icons.playlist_add_rounded,
+                              ActionIcons.addToPlaylist,
                               size: 19,
                               color: tokens.subtextColor,
                             ),
@@ -2063,7 +2063,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                             tooltip: strings.desktopPlayAll,
                             onPressed: () => player.playTrackList(list, 0),
                             icon: Icon(
-                              Icons.play_arrow_rounded,
+                              ActionIcons.play,
                               color: tokens.accentColor,
                             ),
                           ),
@@ -2071,7 +2071,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                           const SizedBox(width: 40),
                         PopupMenuButton<String>(
                           icon: Icon(
-                            Icons.more_horiz_rounded,
+                            ActionIcons.horizontalMenu,
                             color: tokens.subtextColor,
                             size: 19,
                           ),
@@ -2377,8 +2377,8 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                             : isHovered
                             ? Icon(
                                 active && playing
-                                    ? Icons.pause_rounded
-                                    : Icons.play_arrow_rounded,
+                                    ? ActionIcons.pause
+                                    : ActionIcons.play,
                                 color: tokens.accentColor,
                                 size: 19,
                               )
@@ -2557,8 +2557,8 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                                 onPressed: () => _toggleFavorite(t.id),
                                 icon: Icon(
                                   isFav
-                                      ? Icons.favorite_rounded
-                                      : Icons.favorite_border_rounded,
+                                      ? ActionIcons.favoriteOn
+                                      : ActionIcons.favoriteOff,
                                   size: 16,
                                   color: isFav
                                       ? tokens.accentColor
@@ -2573,7 +2573,7 @@ class _DesktopLibraryViewState extends ConsumerState<DesktopLibraryView> {
                       width: 42,
                       child: PopupMenuButton<String>(
                         icon: Icon(
-                          Icons.more_horiz_rounded,
+                          ActionIcons.horizontalMenu,
                           color: isHovered
                               ? tokens.textColor
                               : tokens.subtextColor.withValues(alpha: 0.45),
@@ -2695,11 +2695,12 @@ class _PlayingMark extends ConsumerWidget {
     final motion = LirveloMotionSpec.of(context);
     if (!playing || !motion.spatialMotionEnabled) {
       return Icon(
-        playing ? Icons.graphic_eq_rounded : Icons.pause_rounded,
+        playing ? ActionIcons.waveform : ActionIcons.pause,
         size: 17,
         color: color,
       );
     }
+    if (!ref.watch(appForegroundProvider)) return const SizedBox.shrink();
     final tick = ref.watch(
       playbackControllerProvider.select(
         (value) => (value.value?.position.inMilliseconds ?? 0) ~/ 160,

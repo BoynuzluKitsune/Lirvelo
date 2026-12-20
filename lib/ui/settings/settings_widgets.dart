@@ -1,3 +1,4 @@
+import 'package:lirvelo/ui/components/action_icons.dart';
 import 'dart:async';
 
 import 'package:lirvelo/ui/components/motion_routes.dart';
@@ -567,7 +568,7 @@ Future<void> showAboutLirveloDialog(
                   const SettingsDivider(),
                   _AboutLinkRow(
                     key: const Key('about_github_sponsors_tile'),
-                    icon: Icons.favorite_border_rounded,
+                    icon: ActionIcons.favoriteOff,
                     label: strings.aboutGithubSponsors,
                     tokens: tokens,
                     onTap: () => openLink(kLirveloGithubSponsorsUrl),

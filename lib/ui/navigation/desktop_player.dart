@@ -1,3 +1,4 @@
+import 'package:lirvelo/ui/components/action_icons.dart';
 import 'package:lirvelo/settings/app_settings_controller.dart';
 import 'package:lirvelo/ui/components/lirvelo_toast.dart';
 
@@ -36,7 +37,11 @@ import 'desktop_motion.dart';
 
 import 'package:lirvelo/ui/components/waveform_seekbar.dart';
 import 'package:lirvelo/ui/now_playing/now_playing_controls.dart'
-    show AlbumAmbientBackground, MarqueeTitleText;
+    show
+        AlbumAmbientBackground,
+        MarqueeTitleText,
+        NowPlayingStyleButton,
+        showNowPlayingQueueSheet;
 import 'package:lirvelo/ui/now_playing/now_playing_layouts_desktop.dart';
 import 'package:lirvelo/ui/now_playing/now_playing_layouts_mobile.dart'
     show minimalStudioGround;
@@ -298,8 +303,8 @@ class _DesktopPlayerBarState extends ConsumerState<DesktopPlayerBar> {
                         onPressed: () => _toggleFavorite(track.id),
                         icon: Icon(
                           isFavorite
-                              ? Icons.favorite_rounded
-                              : Icons.favorite_border_rounded,
+                              ? ActionIcons.favoriteOn
+                              : ActionIcons.favoriteOff,
                           size: 17,
                           color: isFavorite
                               ? tokens.accentColor
@@ -330,7 +335,7 @@ class _DesktopPlayerBarState extends ConsumerState<DesktopPlayerBar> {
                         children: [
                           _TransportIcon(
                             tooltip: strings.desktopShuffleAction,
-                            icon: Icons.shuffle_rounded,
+                            icon: ActionIcons.shuffle,
                             active: state.isShuffleEnabled,
                             onPressed: track == null
                                 ? null
@@ -340,7 +345,7 @@ class _DesktopPlayerBarState extends ConsumerState<DesktopPlayerBar> {
                           const SizedBox(width: 4),
                           _TransportIcon(
                             tooltip: strings.desktopPreviousAction,
-                            icon: Icons.skip_previous_rounded,
+                            icon: ActionIcons.previous,
                             onPressed: track == null ? null : ctrl.previous,
                             tokens: tokens,
                           ),
@@ -372,7 +377,7 @@ class _DesktopPlayerBarState extends ConsumerState<DesktopPlayerBar> {
                           const SizedBox(width: 8),
                           _TransportIcon(
                             tooltip: strings.desktopNextAction,
-                            icon: Icons.skip_next_rounded,
+                            icon: ActionIcons.next,
                             onPressed: track == null ? null : ctrl.next,
                             tokens: tokens,
                           ),
@@ -380,8 +385,8 @@ class _DesktopPlayerBarState extends ConsumerState<DesktopPlayerBar> {
                           _TransportIcon(
                             tooltip: strings.desktopRepeatAction,
                             icon: state.repeatMode == RepeatMode.one
-                                ? Icons.repeat_one_rounded
-                                : Icons.repeat_rounded,
+                                ? ActionIcons.repeatOne
+                                : ActionIcons.repeat,
                             active: state.repeatMode != RepeatMode.off,
                             onPressed: track == null ? null : ctrl.toggleRepeat,
                             tokens: tokens,
@@ -414,7 +419,7 @@ class _DesktopPlayerBarState extends ConsumerState<DesktopPlayerBar> {
                         children: [
                           _TransportIcon(
                             tooltip: sleepTooltip,
-                            icon: Icons.bedtime_outlined,
+                            icon: ActionIcons.sleepTimer,
                             active: sleepState.isActive,
                             onPressed: () => _showSleepMenu(btnCtx, strings),
                             tokens: tokens,
@@ -440,13 +445,13 @@ class _DesktopPlayerBarState extends ConsumerState<DesktopPlayerBar> {
                   ),
                   _TransportIcon(
                     tooltip: strings.equalizerTitle,
-                    icon: Icons.equalizer_rounded,
+                    icon: ActionIcons.equalizer,
                     onPressed: () => showEqualizerSheet(context),
                     tokens: tokens,
                   ),
                   _TransportIcon(
                     tooltip: strings.desktopLyricsTab,
-                    icon: Icons.lyrics_outlined,
+                    icon: ActionIcons.lyrics,
                     active:
                         widget.panelOpen &&
                         widget.activePanelTab == DesktopRightTab.lyrics,
@@ -455,7 +460,7 @@ class _DesktopPlayerBarState extends ConsumerState<DesktopPlayerBar> {
                   ),
                   _TransportIcon(
                     tooltip: strings.desktopQueueTitle,
-                    icon: Icons.queue_music_rounded,
+                    icon: ActionIcons.queue,
                     active:
                         widget.panelOpen &&
                         widget.activePanelTab == DesktopRightTab.queue,
@@ -467,10 +472,10 @@ class _DesktopPlayerBarState extends ConsumerState<DesktopPlayerBar> {
                         ? strings.desktopMuteTooltip
                         : strings.desktopVolumeTooltip,
                     icon: state.isMuted || state.volume == 0
-                        ? Icons.volume_off_rounded
+                        ? ActionIcons.mute
                         : state.volume < 0.5
-                        ? Icons.volume_down_rounded
-                        : Icons.volume_up_rounded,
+                        ? ActionIcons.volumeDown
+                        : ActionIcons.volume,
                     onPressed: ctrl.toggleMute,
                     tokens: tokens,
                   ),
@@ -543,6 +548,7 @@ class _TransportIcon extends StatelessWidget {
     return PlaybackMotion(
       child: IconButton(
         tooltip: tooltip,
+        style: IconButton.styleFrom(shape: const CircleBorder()),
         onPressed: onPressed,
         icon: Icon(icon, size: 20),
         color: active ? tokens.accentColor : tokens.textColor,
@@ -561,6 +567,7 @@ class _PlaybackTimeline extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (!ref.watch(appForegroundProvider)) return const SizedBox.shrink();
     final (position, duration) = ref.watch(
       playbackControllerProvider.select((async) {
         final state = async.value;
@@ -844,6 +851,7 @@ class DesktopRightPanel extends ConsumerStatefulWidget {
 
 class _DesktopRightPanelState extends ConsumerState<DesktopRightPanel> {
   bool _inlineLyrics = false;
+  bool _hadCoverColors = false;
   NowPlayingCoverKey? _lastCoverKey;
   int _paletteGen = 0;
   NowPlayingMeshPalette? _palette;
@@ -898,9 +906,9 @@ class _DesktopRightPanelState extends ConsumerState<DesktopRightPanel> {
     final needsPalette =
         style == NowPlayingStyle.ambientMesh ||
         style == NowPlayingStyle.fullBleed;
-    _syncPalette(current, needsPalette);
+    _syncPalette(current, tokens.dynamicCoverTheme && needsPalette);
 
-    final fallbackSpot = current != null
+    final fallbackSpot = tokens.dynamicCoverTheme && current != null
         ? DesktopSleeve.spotColor(
             current.album ?? current.artist ?? current.title,
           )
@@ -919,7 +927,9 @@ class _DesktopRightPanelState extends ConsumerState<DesktopRightPanel> {
       fallbackSpotColor: fallbackSpot,
       highContrast: highContrast,
     );
-    final transitionDuration = disableAnimations
+    final resetCover = _hadCoverColors && !tokens.dynamicCoverTheme;
+    _hadCoverColors = tokens.dynamicCoverTheme;
+    final transitionDuration = resetCover || disableAnimations
         ? Duration.zero
         : const Duration(milliseconds: 240);
 
@@ -959,74 +969,74 @@ class _DesktopRightPanelState extends ConsumerState<DesktopRightPanel> {
                       ),
                       padding: EdgeInsets.zero,
                     ),
-                const SizedBox(height: 6),
-                GestureDetector(
-                  onTap: () {
-                    widget.onSelectTab(DesktopRightTab.nowPlaying);
-                    widget.onToggleCollapse?.call();
-                  },
-                  child: DesktopArtwork(
-                    key: ValueKey((
-                      current?.id,
-                      current?.coverPath,
-                      current?.fileModified,
-                    )),
-                    coverPath: current?.coverPath,
-                    cacheRevision: current?.fileModified.toInt() ?? 0,
-                    size: 36,
-                    radius: tokens.radiusSm,
-                    seed: current?.album ?? current?.artist ?? current?.title,
+                  const SizedBox(height: 6),
+                  GestureDetector(
+                    onTap: () {
+                      widget.onSelectTab(DesktopRightTab.nowPlaying);
+                      widget.onToggleCollapse?.call();
+                    },
+                    child: DesktopArtwork(
+                      key: ValueKey((
+                        current?.id,
+                        current?.coverPath,
+                        current?.fileModified,
+                      )),
+                      coverPath: current?.coverPath,
+                      cacheRevision: current?.fileModified.toInt() ?? 0,
+                      size: 36,
+                      radius: tokens.radiusSm,
+                      seed: current?.album ?? current?.artist ?? current?.title,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                _MiniRailTabButton(
-                  icon: Icons.album_rounded,
-                  tooltip: strings.desktopTabNowPlaying,
-                  active: widget.activeTab == DesktopRightTab.nowPlaying,
-                  tokens: tokens,
-                  onTap: () {
-                    widget.onSelectTab(DesktopRightTab.nowPlaying);
-                    widget.onToggleCollapse?.call();
-                  },
-                ),
-                const SizedBox(height: 4),
-                _MiniRailTabButton(
-                  icon: Icons.lyrics_outlined,
-                  tooltip: strings.desktopLyricsTab,
-                  active: widget.activeTab == DesktopRightTab.lyrics,
-                  tokens: tokens,
-                  onTap: () {
-                    widget.onSelectTab(DesktopRightTab.lyrics);
-                    widget.onToggleCollapse?.call();
-                  },
-                ),
-                const SizedBox(height: 4),
-                _MiniRailTabButton(
-                  icon: Icons.queue_music_rounded,
-                  tooltip: strings.desktopQueueTitle,
-                  active: widget.activeTab == DesktopRightTab.queue,
-                  tokens: tokens,
-                  onTap: () {
-                    widget.onSelectTab(DesktopRightTab.queue);
-                    widget.onToggleCollapse?.call();
-                  },
-                ),
-                const Spacer(),
-                IconButton(
-                  tooltip: strings.desktopCloseLabel,
-                  color: tokens.subtextColor,
-                  onPressed: widget.onClose,
-                  icon: const Icon(Icons.close_rounded, size: 18),
-                  constraints: const BoxConstraints.tightFor(
-                    width: 32,
-                    height: 32,
+                  const SizedBox(height: 12),
+                  _MiniRailTabButton(
+                    icon: ActionIcons.albumActive,
+                    tooltip: strings.desktopTabNowPlaying,
+                    active: widget.activeTab == DesktopRightTab.nowPlaying,
+                    tokens: tokens,
+                    onTap: () {
+                      widget.onSelectTab(DesktopRightTab.nowPlaying);
+                      widget.onToggleCollapse?.call();
+                    },
                   ),
-                  padding: EdgeInsets.zero,
-                ),
-              ],
+                  const SizedBox(height: 4),
+                  _MiniRailTabButton(
+                    icon: ActionIcons.lyrics,
+                    tooltip: strings.desktopLyricsTab,
+                    active: widget.activeTab == DesktopRightTab.lyrics,
+                    tokens: tokens,
+                    onTap: () {
+                      widget.onSelectTab(DesktopRightTab.lyrics);
+                      widget.onToggleCollapse?.call();
+                    },
+                  ),
+                  const SizedBox(height: 4),
+                  _MiniRailTabButton(
+                    icon: ActionIcons.queue,
+                    tooltip: strings.desktopQueueTitle,
+                    active: widget.activeTab == DesktopRightTab.queue,
+                    tokens: tokens,
+                    onTap: () {
+                      widget.onSelectTab(DesktopRightTab.queue);
+                      widget.onToggleCollapse?.call();
+                    },
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    tooltip: strings.desktopCloseLabel,
+                    color: tokens.subtextColor,
+                    onPressed: widget.onClose,
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                    constraints: const BoxConstraints.tightFor(
+                      width: 32,
+                      height: 32,
+                    ),
+                    padding: EdgeInsets.zero,
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
         ),
       );
     }
@@ -1037,208 +1047,195 @@ class _DesktopRightPanelState extends ConsumerState<DesktopRightPanel> {
         SizedBox(
           width: widget.width,
           child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 7, 6, 0),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Row(
-                      children: [
-                        for (final tab in DesktopRightTab.values)
-                          Expanded(
-                            child: Semantics(
-                              selected: widget.activeTab == tab,
-                              child: InkWell(
-                                onTap: () => widget.onSelectTab(tab),
-                                borderRadius: BorderRadius.circular(
-                                  tokens.radiusSm,
-                                ),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        vertical: 10,
-                                      ),
-                                      child: Text(
-                                        switch (tab) {
-                                          DesktopRightTab.nowPlaying =>
-                                            strings.desktopTabNowPlaying,
-                                          DesktopRightTab.lyrics =>
-                                            strings.desktopTabLyricsShort,
-                                          DesktopRightTab.queue =>
-                                            widget.width >= 360 &&
-                                                    queue.isNotEmpty
-                                                ? '${strings.desktopTabQueueShort} (${queue.length})'
-                                                : strings.desktopTabQueueShort,
-                                        },
-                                        style: tokens.bodyStyle(
-                                          fontSize: 13,
-                                          fontWeight: widget.activeTab == tab
-                                              ? FontWeight.w700
-                                              : FontWeight.w500,
-                                          color: widget.activeTab == tab
-                                              ? tokens.textColor
-                                              : tokens.subtextColor,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(8, 7, 6, 0),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Row(
+                        children: [
+                          for (final tab in DesktopRightTab.values)
+                            Expanded(
+                              child: Semantics(
+                                selected: widget.activeTab == tab,
+                                child: InkWell(
+                                  onTap: () => widget.onSelectTab(tab),
+                                  borderRadius: BorderRadius.circular(
+                                    tokens.radiusSm,
+                                  ),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 10,
                                         ),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
+                                        child: Text(
+                                          switch (tab) {
+                                            DesktopRightTab.nowPlaying =>
+                                              strings.desktopTabNowPlaying,
+                                            DesktopRightTab.lyrics =>
+                                              strings.desktopTabLyricsShort,
+                                            DesktopRightTab.queue =>
+                                              widget.width >= 360 &&
+                                                      queue.isNotEmpty
+                                                  ? '${strings.desktopTabQueueShort} (${queue.length})'
+                                                  : strings
+                                                        .desktopTabQueueShort,
+                                          },
+                                          style: tokens.bodyStyle(
+                                            fontSize: 13,
+                                            fontWeight: widget.activeTab == tab
+                                                ? FontWeight.w700
+                                                : FontWeight.w500,
+                                            color: widget.activeTab == tab
+                                                ? tokens.textColor
+                                                : tokens.subtextColor,
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
                                       ),
-                                    ),
-                                    AnimatedContainer(
-                                      duration:
-                                          LirveloMotionSpec.of(context)
-                                              .spatialMotionEnabled
-                                          ? LirveloMotionSpec.of(context)
-                                                .durationControl
-                                          : Duration.zero,
-                                      curve: LirveloMotionSpec.curveEnter,
-                                      width: widget.activeTab == tab ? 30 : 0,
-                                      height: 2,
-                                      color: tokens.accentColor,
-                                    ),
-                                  ],
+                                      AnimatedContainer(
+                                        duration:
+                                            LirveloMotionSpec.of(context)
+                                                .spatialMotionEnabled
+                                            ? LirveloMotionSpec.of(context)
+                                                  .durationControl
+                                            : Duration.zero,
+                                        curve: LirveloMotionSpec.curveEnter,
+                                        width: widget.activeTab == tab ? 30 : 0,
+                                        height: 2,
+                                        color: tokens.accentColor,
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 4),
-                  if (widget.onToggleCollapse != null)
+                    const SizedBox(width: 4),
+                    if (widget.onToggleCollapse != null)
+                      IconButton(
+                        tooltip: strings.desktopCollapsePanel,
+                        color: tokens.subtextColor,
+                        onPressed: widget.onToggleCollapse,
+                        icon: const Icon(Icons.chevron_right_rounded, size: 18),
+                        constraints: const BoxConstraints.tightFor(
+                          width: 28,
+                          height: 28,
+                        ),
+                        padding: EdgeInsets.zero,
+                      ),
                     IconButton(
-                      tooltip: strings.desktopCollapsePanel,
+                      tooltip: strings.desktopCloseLabel,
                       color: tokens.subtextColor,
-                      onPressed: widget.onToggleCollapse,
-                      icon: const Icon(Icons.chevron_right_rounded, size: 18),
+                      onPressed: widget.onClose,
+                      icon: const Icon(Icons.close_rounded, size: 17),
                       constraints: const BoxConstraints.tightFor(
                         width: 28,
                         height: 28,
                       ),
                       padding: EdgeInsets.zero,
                     ),
-                  IconButton(
-                    tooltip: strings.desktopCloseLabel,
-                    color: tokens.subtextColor,
-                    onPressed: widget.onClose,
-                    icon: const Icon(Icons.close_rounded, size: 17),
-                    constraints: const BoxConstraints.tightFor(
-                      width: 28,
-                      height: 28,
-                    ),
-                    padding: EdgeInsets.zero,
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            Divider(
-              height: 1,
-              color: tokens.borderColor.withValues(alpha: 0.6),
-            ),
+              Divider(
+                height: 1,
+                color: tokens.borderColor.withValues(alpha: 0.6),
+              ),
 
-            if (widget.activeTab == DesktopRightTab.nowPlaying)
-              Expanded(
-                child: DesktopEntrance(
-                  child: _NowPlayingSidebarContent(
-                    width: widget.width,
-                    current: current,
-                    isPlaying: isPlaying,
-                    queue: queue,
-                    currentIndex: currentIndex,
-                    tokens: tokens,
-                    strings: strings,
-                    onOpenFullNowPlaying: () => ref
-                        .read(widgetOpenNowPlayingProvider.notifier)
-                        .requestOpen(),
-                    onSelectTab: widget.onSelectTab,
-                    onJumpToIndex: ctrl.jumpToIndex,
-                    showLyrics: _inlineLyrics,
-                    onPreviewChanged: (value) =>
-                        setState(() => _inlineLyrics = value),
+              if (widget.activeTab == DesktopRightTab.nowPlaying)
+                Expanded(
+                  child: DesktopEntrance(
+                    child: _NowPlayingSidebarContent(
+                      width: widget.width,
+                      current: current,
+                      isPlaying: isPlaying,
+                      queue: queue,
+                      currentIndex: currentIndex,
+                      tokens: tokens,
+                      strings: strings,
+                      onOpenFullNowPlaying: () => ref
+                          .read(widgetOpenNowPlayingProvider.notifier)
+                          .requestOpen(),
+                      onSelectTab: widget.onSelectTab,
+                      onJumpToIndex: ctrl.jumpToIndex,
+                      showLyrics: _inlineLyrics,
+                      onPreviewChanged: (value) =>
+                          setState(() => _inlineLyrics = value),
+                    ),
                   ),
-                ),
-              )
-            else if (widget.activeTab == DesktopRightTab.lyrics)
-              const Expanded(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 12),
-                  child: DesktopEntrance(child: SyncedLyricsView()),
-                ),
-              )
-            else ...[
-              if (current != null || queue.isNotEmpty) ...[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
-                  child: Row(
-                    children: [
-                      if (current != null) ...[
-                        DesktopArtwork(
-                          key: ValueKey((
-                            current.id,
-                            current.coverPath,
-                            current.fileModified,
-                          )),
-                          coverPath: current.coverPath,
-                          cacheRevision: current.fileModified.toInt(),
-                          size: 38,
-                          radius: tokens.radiusSm,
-                          seed:
-                              current.album ?? current.artist ?? current.title,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
+                )
+              else if (widget.activeTab == DesktopRightTab.lyrics)
+                const Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 12),
+                    child: DesktopEntrance(child: SyncedLyricsView()),
+                  ),
+                )
+              else ...[
+                if (current != null || queue.isNotEmpty) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
+                    child: Row(
+                      children: [
+                        if (current != null) ...[
+                          DesktopArtwork(
+                            key: ValueKey((
+                              current.id,
+                              current.coverPath,
+                              current.fileModified,
+                            )),
+                            coverPath: current.coverPath,
+                            cacheRevision: current.fileModified.toInt(),
+                            size: 38,
+                            radius: tokens.radiusSm,
+                            seed:
+                                current.album ??
+                                current.artist ??
                                 current.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: tokens.bodyStyle(
-                                  color: tokens.textColor,
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  current.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: tokens.bodyStyle(
+                                    color: tokens.textColor,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
-                              ),
-                              Text(
-                                current.artist ?? strings.unknownArtist,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: tokens.bodyStyle(
-                                  color: tokens.subtextColor,
-                                  fontSize: 11,
+                                Text(
+                                  current.artist ?? strings.unknownArtist,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: tokens.bodyStyle(
+                                    color: tokens.subtextColor,
+                                    fontSize: 11,
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                      ] else
-                        const Spacer(),
-                      if (queue.isNotEmpty) ...[
-                        IconButton(
-                          tooltip: strings.desktopSaveQueueAsPlaylist,
-                          color: tokens.subtextColor,
-                          icon: const Icon(
-                            Icons.playlist_add_rounded,
-                            size: 18,
-                          ),
-                          constraints: const BoxConstraints.tightFor(
-                            width: 28,
-                            height: 28,
-                          ),
-                          padding: EdgeInsets.zero,
-                          onPressed: () =>
-                              showAddToPlaylistSheet(context, tracks: queue),
-                        ),
-                        if (queue.length > 1)
+                        ] else
+                          const Spacer(),
+                        if (queue.isNotEmpty) ...[
                           IconButton(
-                            tooltip: strings.desktopClearQueue,
+                            tooltip: strings.desktopSaveQueueAsPlaylist,
                             color: tokens.subtextColor,
                             icon: const Icon(
-                              Icons.cleaning_services_outlined,
-                              size: 16,
+                              ActionIcons.addToPlaylist,
+                              size: 18,
                             ),
                             constraints: const BoxConstraints.tightFor(
                               width: 28,
@@ -1246,175 +1243,192 @@ class _DesktopRightPanelState extends ConsumerState<DesktopRightPanel> {
                             ),
                             padding: EdgeInsets.zero,
                             onPressed: () =>
-                                unawaited(ctrl.clearQueueKeepingCurrent()),
+                                showAddToPlaylistSheet(context, tracks: queue),
                           ),
+                          if (queue.length > 1)
+                            IconButton(
+                              tooltip: strings.desktopClearQueue,
+                              color: tokens.subtextColor,
+                              icon: const Icon(
+                                Icons.cleaning_services_outlined,
+                                size: 16,
+                              ),
+                              constraints: const BoxConstraints.tightFor(
+                                width: 28,
+                                height: 28,
+                              ),
+                              padding: EdgeInsets.zero,
+                              onPressed: () =>
+                                  unawaited(ctrl.clearQueueKeepingCurrent()),
+                            ),
+                        ],
                       ],
-                    ],
-                  ),
-                ),
-                Divider(
-                  height: 1,
-                  color: tokens.borderColor.withValues(alpha: 0.6),
-                ),
-              ],
-              if (queue.isEmpty)
-                Expanded(
-                  child: Center(
-                    child: Text(
-                      strings.desktopQueueEmpty,
-                      style: tokens.bodyStyle(
-                        color: tokens.subtextColor,
-                        fontSize: 13,
-                      ),
                     ),
                   ),
-                )
-              else
-                Expanded(
-                  child: DesktopEntrance(
-                    child: ReorderableListView.builder(
-                      primary: false,
-                      buildDefaultDragHandles: false,
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 6,
-                        horizontal: 6,
+                  Divider(
+                    height: 1,
+                    color: tokens.borderColor.withValues(alpha: 0.6),
+                  ),
+                ],
+                if (queue.isEmpty)
+                  Expanded(
+                    child: Center(
+                      child: Text(
+                        strings.desktopQueueEmpty,
+                        style: tokens.bodyStyle(
+                          color: tokens.subtextColor,
+                          fontSize: 13,
+                        ),
                       ),
-                      itemCount: queue.length,
-                      onReorderItem: ctrl.reorderQueue,
-                      itemBuilder: (context, i) {
-                        final t = queue[i];
-                        final isCurrent = i == currentIndex;
+                    ),
+                  )
+                else
+                  Expanded(
+                    child: DesktopEntrance(
+                      child: ReorderableListView.builder(
+                        primary: false,
+                        buildDefaultDragHandles: false,
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 6,
+                          horizontal: 6,
+                        ),
+                        itemCount: queue.length,
+                        onReorderItem: ctrl.reorderQueue,
+                        itemBuilder: (context, i) {
+                          final t = queue[i];
+                          final isCurrent = i == currentIndex;
 
-                        return DesktopHover(
-                          key: ValueKey('$i-${t.id}'),
-                          builder: (context, isHovered) => Material(
-                            color: isCurrent
-                                ? tokens.accentColor.withValues(alpha: 0.12)
-                                : isHovered
-                                ? tokens.elevatedSurfaceColor
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(
-                              tokens.radiusSm,
-                            ),
-                            child: InkWell(
+                          return DesktopHover(
+                            key: ValueKey('$i-${t.id}'),
+                            builder: (context, isHovered) => Material(
+                              color: isCurrent
+                                  ? tokens.accentColor.withValues(alpha: 0.12)
+                                  : isHovered
+                                  ? tokens.elevatedSurfaceColor
+                                  : Colors.transparent,
                               borderRadius: BorderRadius.circular(
                                 tokens.radiusSm,
                               ),
-                              onTap: () => ctrl.jumpToIndex(i),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 5,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(
+                                  tokens.radiusSm,
                                 ),
-                                child: Row(
-                                  children: [
-                                    DesktopArtwork(
-                                      key: ValueKey((
-                                        t.id,
-                                        t.coverPath,
-                                        t.fileModified,
-                                      )),
-                                      coverPath: t.coverPath,
-                                      cacheRevision: t.fileModified.toInt(),
-                                      size: 34,
-                                      radius: tokens.radiusSm,
-                                      seed: t.album ?? t.artist ?? t.title,
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Text(
-                                            t.title,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: tokens.bodyStyle(
-                                              color: isCurrent
-                                                  ? tokens.accentColor
-                                                  : tokens.textColor,
-                                              fontSize: 12.5,
-                                              fontWeight: isCurrent
-                                                  ? FontWeight.w600
-                                                  : FontWeight.w500,
-                                            ),
-                                          ),
-                                          Text(
-                                            t.artist ?? strings.unknownArtist,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: tokens.bodyStyle(
-                                              color: tokens.subtextColor,
-                                              fontSize: 11,
-                                            ),
-                                          ),
-                                        ],
+                                onTap: () => ctrl.jumpToIndex(i),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 5,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      DesktopArtwork(
+                                        key: ValueKey((
+                                          t.id,
+                                          t.coverPath,
+                                          t.fileModified,
+                                        )),
+                                        coverPath: t.coverPath,
+                                        cacheRevision: t.fileModified.toInt(),
+                                        size: 34,
+                                        radius: tokens.radiusSm,
+                                        seed: t.album ?? t.artist ?? t.title,
                                       ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    if (isHovered) ...[
-                                      IconButton(
-                                        tooltip: strings.desktopRemoveFromQueue,
-                                        icon: Icon(
-                                          Icons.close_rounded,
-                                          color: tokens.subtextColor,
-                                          size: 16,
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              t.title,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: tokens.bodyStyle(
+                                                color: isCurrent
+                                                    ? tokens.accentColor
+                                                    : tokens.textColor,
+                                                fontSize: 12.5,
+                                                fontWeight: isCurrent
+                                                    ? FontWeight.w600
+                                                    : FontWeight.w500,
+                                              ),
+                                            ),
+                                            Text(
+                                              t.artist ?? strings.unknownArtist,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: tokens.bodyStyle(
+                                                color: tokens.subtextColor,
+                                                fontSize: 11,
+                                              ),
+                                            ),
+                                          ],
                                         ),
-                                        constraints:
-                                            const BoxConstraints.tightFor(
-                                              width: 26,
-                                              height: 26,
-                                            ),
-                                        padding: EdgeInsets.zero,
-                                        onPressed: () =>
-                                            ctrl.removeFromQueue(i),
                                       ),
-                                      ReorderableDragStartListener(
-                                        index: i,
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 2,
-                                          ),
-                                          child: Icon(
-                                            Icons.drag_indicator_rounded,
+                                      const SizedBox(width: 6),
+                                      if (isHovered) ...[
+                                        IconButton(
+                                          tooltip:
+                                              strings.desktopRemoveFromQueue,
+                                          icon: Icon(
+                                            Icons.close_rounded,
                                             color: tokens.subtextColor,
                                             size: 16,
                                           ),
+                                          constraints:
+                                              const BoxConstraints.tightFor(
+                                                width: 26,
+                                                height: 26,
+                                              ),
+                                          padding: EdgeInsets.zero,
+                                          onPressed: () =>
+                                              ctrl.removeFromQueue(i),
                                         ),
-                                      ),
-                                    ] else if (isCurrent)
-                                      Icon(
-                                        Icons.graphic_eq_rounded,
-                                        size: 16,
-                                        color: tokens.accentColor,
-                                      )
-                                    else
-                                      Text(
-                                        formatDesktopDuration(
-                                          t.durationMs ?? 0,
+                                        ReorderableDragStartListener(
+                                          index: i,
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 2,
+                                            ),
+                                            child: Icon(
+                                              Icons.drag_indicator_rounded,
+                                              color: tokens.subtextColor,
+                                              size: 16,
+                                            ),
+                                          ),
                                         ),
-                                        style: tokens.bodyStyle(
-                                          color: tokens.subtextColor,
-                                          fontSize: 11,
-                                          fontFeatures: kTabularFigures,
+                                      ] else if (isCurrent)
+                                        Icon(
+                                          ActionIcons.waveform,
+                                          size: 16,
+                                          color: tokens.accentColor,
+                                        )
+                                      else
+                                        Text(
+                                          formatDesktopDuration(
+                                            t.durationMs ?? 0,
+                                          ),
+                                          style: tokens.bodyStyle(
+                                            color: tokens.subtextColor,
+                                            fontSize: 11,
+                                            fontFeatures: kTabularFigures,
+                                          ),
                                         ),
-                                      ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        );
-                      },
+                          );
+                        },
+                      ),
                     ),
                   ),
-                ),
+              ],
             ],
-          ],
+          ),
         ),
-      ),
       ),
     );
   }
@@ -1664,7 +1678,7 @@ class _NowPlayingSidebarContent extends StatelessWidget {
                       tooltip: strings.desktopSeeAllQueue,
                       onPressed: () => onSelectTab(DesktopRightTab.queue),
                       icon: Icon(
-                        Icons.queue_music_rounded,
+                        ActionIcons.queue,
                         color: tokens.subtextColor,
                         size: 18,
                       ),
@@ -1829,7 +1843,7 @@ class DesktopNowPlayingOverlay extends ConsumerStatefulWidget {
 
 class _DesktopNowPlayingOverlayState
     extends ConsumerState<DesktopNowPlayingOverlay> {
-  bool _showClassicLyrics = true;
+  final _lyricsVisible = <NowPlayingStyle, bool>{};
   NowPlayingCoverKey? _lastCoverKey;
   int _paletteGen = 0;
   NowPlayingMeshPalette? _palette;
@@ -1912,7 +1926,14 @@ class _DesktopNowPlayingOverlayState
     }
     if (key == LogicalKeyboardKey.space) {
       if (event is KeyRepeatEvent) return KeyEventResult.handled;
-      unawaited(ctrl.togglePlayPause());
+      // Activate the focused control here before the shell's Space shortcut.
+      final focused = FocusManager.instance.primaryFocus?.context;
+      if (focused != null && !_overlayFocusNode.hasPrimaryFocus &&
+          Actions.maybeFind<ActivateIntent>(focused) != null) {
+        Actions.invoke(focused, const ActivateIntent());
+      } else {
+        unawaited(ctrl.togglePlayPause());
+      }
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.escape) {
@@ -1958,28 +1979,6 @@ class _DesktopNowPlayingOverlayState
     } catch (_) {}
   }
 
-  Widget _buildStyleButton(
-    AppStrings strings,
-    LirveloThemeTokens tokens,
-    NowPlayingStyle activeStyle,
-  ) => PopupMenuButton<NowPlayingStyle>(
-    key: const Key('desktop_np_style_btn'),
-    tooltip: strings.nowPlayingStyleTitle,
-    onSelected: (selected) => unawaited(
-      ref.read(appSettingsProvider.notifier).setNowPlayingStyle(selected),
-    ),
-    itemBuilder: (_) => [
-      for (final s in NowPlayingStyle.values)
-        CheckedPopupMenuItem<NowPlayingStyle>(
-          key: Key('desktop_np_style_opt_${s.name}'),
-          value: s,
-          checked: activeStyle == s,
-          child: Text(strings.nowPlayingStyleName(s)),
-        ),
-    ],
-    icon: Icon(Icons.view_carousel_outlined, color: tokens.textColor),
-  );
-
   Widget _buildUtilityBar({
     required BuildContext context,
     required LirveloThemeTokens tokens,
@@ -2006,7 +2005,10 @@ class _DesktopNowPlayingOverlayState
     return Row(
       children: [
         if (showBrand)
-          DesktopBrand(compact: MediaQuery.sizeOf(context).width < 900),
+          DesktopBrand(
+            compact: MediaQuery.sizeOf(context).width < 900,
+            colors: tokens,
+          ),
         if (showBrand) const SizedBox(width: 8),
         Expanded(
           child: Align(
@@ -2018,31 +2020,32 @@ class _DesktopNowPlayingOverlayState
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (track != null) ...[
-                    PlaybackMotion(
-                      favorite: isFavorite,
-                      child: IconButton(
-                        key: const Key('desktop_np_favorite_btn'),
-                        tooltip: isFavorite
-                            ? strings.desktopFavoriteRemove
-                            : strings.desktopFavoriteAdd,
-                        onPressed: () => _toggleFavorite(track),
-                        icon: Icon(
-                          isFavorite
-                              ? Icons.favorite_rounded
-                              : Icons.favorite_border_rounded,
-                          color: isFavorite
-                              ? (favoriteColorOverride ??
-                                    tokens.secondaryAccentColor)
-                              : utilColor,
+                    if (activeStyle != NowPlayingStyle.minimalFocus)
+                      PlaybackMotion(
+                        favorite: isFavorite,
+                        child: IconButton(
+                          key: const Key('desktop_np_favorite_btn'),
+                          tooltip: isFavorite
+                              ? strings.desktopFavoriteRemove
+                              : strings.desktopFavoriteAdd,
+                          onPressed: () => _toggleFavorite(track),
+                          icon: Icon(
+                            isFavorite
+                                ? ActionIcons.favoriteOn
+                                : ActionIcons.favoriteOff,
+                            color: isFavorite
+                                ? (favoriteColorOverride ??
+                                      tokens.secondaryAccentColor)
+                                : utilColor,
+                          ),
                         ),
                       ),
-                    ),
                     IconButton(
                       key: const Key('desktop_np_add_playlist_btn'),
                       tooltip: strings.addToPlaylist,
                       onPressed: () =>
                           showAddToPlaylistSheet(context, tracks: [track]),
-                      icon: Icon(Icons.playlist_add_rounded, color: utilColor),
+                      icon: Icon(ActionIcons.addToPlaylist, color: utilColor),
                     ),
                     IconButton(
                       key: const Key('desktop_np_edit_metadata_btn'),
@@ -2066,7 +2069,7 @@ class _DesktopNowPlayingOverlayState
                         strings: strings,
                         tokens: tokens,
                       ),
-                      icon: Icon(Icons.info_outline_rounded, color: utilColor),
+                      icon: Icon(ActionIcons.info, color: utilColor),
                     ),
                   ],
                   PopupMenuButton<double>(
@@ -2097,7 +2100,9 @@ class _DesktopNowPlayingOverlayState
                         vertical: 4,
                       ),
                       decoration: BoxDecoration(
-                        color: (speed - 1.0).abs() > 0.01
+                        color: activeStyle == NowPlayingStyle.minimalFocus
+                            ? tokens.surfaceColor
+                            : (speed - 1.0).abs() > 0.01
                             ? tokens.accentColor.withValues(alpha: 0.16)
                             : tokens.surfaceColor.withValues(alpha: 0.7),
                         borderRadius: BorderRadius.circular(tokens.radiusPill),
@@ -2134,7 +2139,7 @@ class _DesktopNowPlayingOverlayState
                             tokens,
                           ),
                           icon: Icon(
-                            Icons.bedtime_outlined,
+                            ActionIcons.sleepTimer,
                             color: sleepState.isActive
                                 ? tokens.accentColor
                                 : utilColor,
@@ -2171,7 +2176,7 @@ class _DesktopNowPlayingOverlayState
                     key: const Key('desktop_np_eq_btn'),
                     tooltip: strings.equalizerTitle,
                     onPressed: () => showEqualizerSheet(context),
-                    icon: Icon(Icons.equalizer_rounded, color: utilColor),
+                    icon: Icon(ActionIcons.equalizer, color: utilColor),
                   ),
                   ?extraAction,
                   if (track != null)
@@ -2179,9 +2184,21 @@ class _DesktopNowPlayingOverlayState
                       tooltip: strings.desktopSearchLyricsAction,
                       onPressed: () =>
                           showLyricsSearchSheet(context, track: track),
-                      icon: Icon(Icons.lyrics_outlined, color: utilColor),
+                      icon: Icon(ActionIcons.lyrics, color: utilColor),
                     ),
-                  _buildStyleButton(strings, tokens, activeStyle),
+                  if (activeStyle == NowPlayingStyle.minimalFocus)
+                    IconButton(
+                      key: const Key('desktop_np_queue_btn'),
+                      tooltip: strings.menuQueue,
+                      onPressed: () =>
+                          showNowPlayingQueueSheet(context, strings),
+                      icon: Icon(ActionIcons.queue, color: utilColor),
+                    ),
+                  NowPlayingStyleButton(
+                    strings: strings,
+                    tokens: tokens,
+                    desktop: true,
+                  ),
                   IconButton(
                     tooltip: strings.desktopCloseLabel,
                     onPressed: widget.onClose,
@@ -2215,40 +2232,53 @@ class _DesktopNowPlayingOverlayState
     );
     final sleepState = ref.watch(sleepTimerControllerProvider);
     final showGlow =
-        tokens.useDynamicCoverGlow && effect != NowPlayingBgEffect.off;
+        tokens.dynamicCoverTheme &&
+        tokens.useDynamicCoverGlow &&
+        effect != NowPlayingBgEffect.off;
     final track = state.currentTrack;
     final needsPalette =
         showGlow ||
         style == NowPlayingStyle.ambientMesh ||
         style == NowPlayingStyle.fullBleed;
-    _syncPalette(track, needsPalette);
+    _syncPalette(track, tokens.dynamicCoverTheme && needsPalette);
     final isFavorite =
         track != null &&
         (ref.watch(desktopFavoriteProvider(track.id)).value ?? false);
 
     final glowColor = _palette?.dominantGlow;
     final hasFileGlow = glowColor != null && glowColor != Colors.transparent;
-
-    Widget buildUtilityBarForStyle(
-      LirveloThemeTokens effectiveTokens, {
-      Widget? extraAction,
-    }) => _buildUtilityBar(
-      context: context,
-      tokens: effectiveTokens,
-      strings: strings,
-      track: track,
-      isFavorite: isFavorite,
-      speed: speed,
-      activeStyle: style,
-      sleepState: sleepState,
-      iconColorOverride: style == NowPlayingStyle.classic
-          ? null
-          : effectiveTokens.subtextColor,
-      favoriteColorOverride: style == NowPlayingStyle.classic
-          ? null
-          : effectiveTokens.accentColor,
-      extraAction: extraAction,
+    final showLyrics =
+        _lyricsVisible[style] ??
+        (style != NowPlayingStyle.fullBleed &&
+            style != NowPlayingStyle.minimalFocus);
+    Widget lyricsButton(LirveloThemeTokens palette) => IconButton(
+      key: const Key('desktop_np_toggle_lyrics_btn'),
+      tooltip: strings.lyricsTab,
+      style: IconButton.styleFrom(shape: const CircleBorder()),
+      isSelected: showLyrics,
+      icon: Icon(ActionIcons.lyricsOff, color: palette.subtextColor),
+      selectedIcon: Icon(ActionIcons.lyricsOn, color: palette.accentColor),
+      onPressed: () => setState(() => _lyricsVisible[style] = !showLyrics),
     );
+
+    Widget buildUtilityBarForStyle(LirveloThemeTokens effectiveTokens) =>
+        _buildUtilityBar(
+          context: context,
+          tokens: effectiveTokens,
+          strings: strings,
+          track: track,
+          isFavorite: isFavorite,
+          speed: speed,
+          activeStyle: style,
+          sleepState: sleepState,
+          iconColorOverride: style == NowPlayingStyle.classic
+              ? null
+              : effectiveTokens.subtextColor,
+          favoriteColorOverride: style == NowPlayingStyle.classic
+              ? null
+              : effectiveTokens.accentColor,
+          extraAction: track == null ? null : lyricsButton(effectiveTokens),
+        );
 
     Widget wrapOverlayFocus(Widget child) => Focus(
       focusNode: _overlayFocusNode,
@@ -2260,6 +2290,7 @@ class _DesktopNowPlayingOverlayState
     if (style == NowPlayingStyle.fullBleed) {
       return wrapOverlayFocus(
         DesktopFullBleedNowPlaying(
+          showLyrics: showLyrics,
           tokens: tokens,
           strings: strings,
           track: track,
@@ -2278,7 +2309,8 @@ class _DesktopNowPlayingOverlayState
     if (style == NowPlayingStyle.minimalFocus) {
       return wrapOverlayFocus(
         DesktopMinimalFocusNowPlaying(
-          styleButton: _buildStyleButton(strings, tokens, style),
+          showLyrics: showLyrics,
+          buildUtilityBar: buildUtilityBarForStyle,
           tokens: tokens,
           strings: strings,
           track: track,
@@ -2286,8 +2318,6 @@ class _DesktopNowPlayingOverlayState
           isPlaying: state.isPlaying,
           isShuffleEnabled: state.isShuffleEnabled,
           repeatMode: state.repeatMode,
-          speed: speed,
-          sleepState: sleepState,
           ctrl: ctrl,
           artworkKey: widget.artworkKey,
           onClose: widget.onClose,
@@ -2306,6 +2336,7 @@ class _DesktopNowPlayingOverlayState
           : (hasFileGlow ? glowColor : tokens.accentColor);
       return wrapOverlayFocus(
         DesktopLyricsFirstNowPlaying(
+          showLyrics: showLyrics,
           tokens: tokens,
           strings: strings,
           track: track,
@@ -2327,6 +2358,7 @@ class _DesktopNowPlayingOverlayState
     if (style == NowPlayingStyle.ambientMesh) {
       return wrapOverlayFocus(
         DesktopAmbientMeshNowPlaying(
+          showLyrics: showLyrics,
           tokens: tokens,
           strings: strings,
           track: track,
@@ -2345,385 +2377,390 @@ class _DesktopNowPlayingOverlayState
 
     return wrapOverlayFocus(
       Material(
-      color: tokens.backgroundColor,
-      child: Stack(
-        children: [
-          if (showGlow && track != null && (track.coverPath?.isEmpty ?? true))
-            Positioned.fill(
-              child: AlbumAmbientBackground(
-                rich: effect == NowPlayingBgEffect.rich,
-                color: DesktopSleeve.spotColor(
-                  track.album ?? track.artist ?? track.title,
-                ),
-                hasGlow: true,
-              ),
-            ),
-          if (showGlow && track?.coverPath?.isNotEmpty == true)
-            Positioned.fill(
-              child: AlbumAmbientBackground(
-                rich: effect == NowPlayingBgEffect.rich,
-                color: hasFileGlow ? glowColor : tokens.accentColor,
-                hasGlow: hasFileGlow,
-              ),
-            ),
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(28, 18, 28, 24),
-              child: Column(
-                children: [
-                  _buildUtilityBar(
-                    context: context,
-                    tokens: tokens,
-                    strings: strings,
-                    track: track,
-                    isFavorite: isFavorite,
-                    speed: speed,
-                    activeStyle: style,
-                    sleepState: sleepState,
-                    extraAction: IconButton(
-                      key: const Key('desktop_np_toggle_lyrics_btn'),
-                      tooltip: strings.lyricsTab,
-                      isSelected: _showClassicLyrics,
-                      icon: const Icon(Icons.subtitles_outlined),
-                      selectedIcon: Icon(
-                        Icons.subtitles_rounded,
-                        color: tokens.accentColor,
-                      ),
-                      onPressed: () => setState(
-                        () => _showClassicLyrics = !_showClassicLyrics,
-                      ),
-                    ),
+        color: tokens.backgroundColor,
+        child: Stack(
+          children: [
+            if (showGlow && track != null && (track.coverPath?.isEmpty ?? true))
+              Positioned.fill(
+                child: AlbumAmbientBackground(
+                  rich: effect == NowPlayingBgEffect.rich,
+                  color: DesktopSleeve.spotColor(
+                    track.album ?? track.artist ?? track.title,
                   ),
-                  const SizedBox(height: 16),
-                  Expanded(
-                    child: track == null
-                        ? Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const SizedBox(
-                                  width: 96,
-                                  height: 96,
-                                  child: DesktopVinylEmblem(),
-                                ),
-                                const SizedBox(height: 16),
-                                Text(
-                                  strings.desktopNothingPlaying,
-                                  style: tokens.bodyStyle(
-                                    color: tokens.subtextColor,
-                                    fontSize: 15,
+                  hasGlow: true,
+                ),
+              ),
+            if (showGlow && track?.coverPath?.isNotEmpty == true)
+              Positioned.fill(
+                child: AlbumAmbientBackground(
+                  rich: effect == NowPlayingBgEffect.rich,
+                  color: hasFileGlow ? glowColor : tokens.accentColor,
+                  hasGlow: hasFileGlow,
+                ),
+              ),
+            SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(28, 18, 28, 24),
+                child: Column(
+                  children: [
+                    buildUtilityBarForStyle(tokens),
+                    const SizedBox(height: 16),
+                    Expanded(
+                      child: track == null
+                          ? Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const SizedBox(
+                                    width: 96,
+                                    height: 96,
+                                    child: DesktopVinylEmblem(),
                                   ),
-                                ),
-                              ],
-                            ),
-                          )
-                        : LayoutBuilder(
-                            builder: (context, constraints) {
-                              final wide = constraints.maxWidth >= 720;
-                              final compact = constraints.maxHeight < 520;
-                              final artSize =
-                                  (constraints.maxHeight *
-                                          (compact ? .42 : .56))
-                                      .clamp(180.0, 380.0);
-
-                              final showVinyl = artSize >= 180;
-                              final coverSize = showVinyl
-                                  ? artSize * 0.86
-                                  : artSize;
-                              // This is the permanent flight destination. Never hide it behind the
-                              // transient Flow copy, even when the layout or track changes mid-flight.
-                              final coverWidget = Container(
-                                key: widget.artworkKey,
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(18),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: Colors.black.withValues(
-                                        alpha: 0.45,
-                                      ),
-                                      blurRadius: 36,
-                                      offset: const Offset(0, 14),
+                                  const SizedBox(height: 16),
+                                  Text(
+                                    strings.desktopNothingPlaying,
+                                    style: tokens.bodyStyle(
+                                      color: tokens.subtextColor,
+                                      fontSize: 15,
                                     ),
-                                  ],
-                                ),
-                                child: RepaintBoundary(
-                                  key: const Key('desktop_classic_cover'),
-                                  child: Stack(
-                                    alignment: Alignment.center,
-                                    children: [
-                                      if (track.coverPath?.isNotEmpty ?? false)
-                                        DesktopSleeve(
-                                          name:
+                                  ),
+                                ],
+                              ),
+                            )
+                          : LayoutBuilder(
+                              builder: (context, constraints) {
+                                final wide = constraints.maxWidth >= 720;
+                                final compact = constraints.maxHeight < 520;
+                                final artSize =
+                                    (constraints.maxHeight *
+                                            (compact ? .42 : .56))
+                                        .clamp(180.0, 380.0);
+
+                                final showVinyl = artSize >= 180;
+                                final coverSize = showVinyl
+                                    ? artSize * 0.86
+                                    : artSize;
+                                // This is the permanent flight destination. Never hide it behind the
+                                // transient Flow copy, even when the layout or track changes mid-flight.
+                                final coverWidget = Container(
+                                  key: widget.artworkKey,
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(16),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(
+                                          alpha: 0.45,
+                                        ),
+                                        blurRadius: 36,
+                                        offset: const Offset(0, 14),
+                                      ),
+                                    ],
+                                  ),
+                                  child: RepaintBoundary(
+                                    key: const Key('desktop_classic_cover'),
+                                    child: Stack(
+                                      alignment: Alignment.center,
+                                      children: [
+                                        if (track.coverPath?.isNotEmpty ??
+                                            false)
+                                          DesktopSleeve(
+                                            name:
+                                                track.album ??
+                                                track.artist ??
+                                                track.title,
+                                            size: coverSize,
+                                            radius: 16,
+                                          ),
+                                        DesktopArtwork(
+                                          key: ValueKey((
+                                            track.id,
+                                            track.coverPath,
+                                            track.fileModified,
+                                          )),
+                                          coverPath: track.coverPath,
+                                          cacheRevision: track.fileModified
+                                              .toInt(),
+                                          size: coverSize,
+                                          radius: 16,
+                                          seed:
                                               track.album ??
                                               track.artist ??
                                               track.title,
-                                          size: coverSize,
-                                          radius: 16,
-                                        ),
-                                      DesktopArtwork(
-                                        key: ValueKey((
-                                          track.id,
-                                          track.coverPath,
-                                          track.fileModified,
-                                        )),
-                                        coverPath: track.coverPath,
-                                        cacheRevision: track.fileModified
-                                            .toInt(),
-                                        size: coverSize,
-                                        radius: 16,
-                                        seed:
-                                            track.album ??
-                                            track.artist ??
-                                            track.title,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              );
-                              final leftStage = Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  showVinyl
-                                      ? VinylRecordSleeve(
-                                          width: artSize,
-                                          coverSize: coverSize,
-                                          isPlaying: state.isPlaying,
-                                          labelColor: tokens.accentColor,
-
-                                          cover: coverWidget,
-                                        )
-                                      : coverWidget,
-                                  SizedBox(height: compact ? 10 : 20),
-                                  ConstrainedBox(
-                                    constraints: const BoxConstraints(
-                                      maxWidth: 460,
-                                    ),
-                                    child: Column(
-                                      children: [
-                                        Text(
-                                          track.title,
-                                          maxLines: compact ? 1 : 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          textAlign: TextAlign.center,
-                                          style: tokens.displayStyle(
-                                            color: tokens.textColor,
-                                            fontSize: compact ? 21 : 28,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Wrap(
-                                          alignment: WrapAlignment.center,
-                                          crossAxisAlignment:
-                                              WrapCrossAlignment.center,
-                                          spacing: 6,
-                                          children: [
-                                            DesktopMetaLink(
-                                              text:
-                                                  track.artist ??
-                                                  strings.unknownArtist,
-                                              style: tokens.bodyStyle(
-                                                color: tokens.subtextColor,
-                                                fontSize: 14,
-                                              ),
-                                              onTap:
-                                                  track.artist != null &&
-                                                      track.artist!
-                                                          .trim()
-                                                          .isNotEmpty
-                                                  ? () {
-                                                      ref
-                                                          .read(
-                                                            desktopLibraryJumpProvider
-                                                                .notifier,
-                                                          )
-                                                          .jumpToArtist(
-                                                            track.artist!,
-                                                          );
-                                                      widget.onClose();
-                                                    }
-                                                  : null,
-                                            ),
-                                            if (track.album != null &&
-                                                track.album!.isNotEmpty) ...[
-                                              Text(
-                                                '·',
-                                                style: tokens.bodyStyle(
-                                                  color: tokens.subtextColor,
-                                                  fontSize: 14,
-                                                ),
-                                              ),
-                                              DesktopMetaLink(
-                                                text: track.album!,
-                                                style: tokens.bodyStyle(
-                                                  color: tokens.subtextColor,
-                                                  fontSize: 14,
-                                                ),
-                                                onTap: () {
-                                                  ref
-                                                      .read(
-                                                        desktopLibraryJumpProvider
-                                                            .notifier,
-                                                      )
-                                                      .jumpToAlbum(
-                                                        track.album!,
-                                                      );
-                                                  widget.onClose();
-                                                },
-                                              ),
-                                            ],
-                                          ],
-                                        ),
-                                        const SizedBox(height: 16),
-                                        const _PlaybackTimeline(),
-                                        const SizedBox(height: 12),
-                                        Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          children: [
-                                            _TransportIcon(
-                                              tooltip:
-                                                  strings.desktopShuffleAction,
-                                              icon: Icons.shuffle_rounded,
-                                              active: state.isShuffleEnabled,
-                                              onPressed: ctrl.toggleShuffle,
-                                              tokens: tokens,
-                                            ),
-                                            const SizedBox(width: 8),
-                                            _TransportIcon(
-                                              tooltip:
-                                                  strings.desktopPreviousAction,
-                                              icon: Icons.skip_previous_rounded,
-                                              onPressed: ctrl.previous,
-                                              tokens: tokens,
-                                            ),
-                                            const SizedBox(width: 12),
-                                            PlaybackMotion(
-                                              child: FilledButton(
-                                                onPressed: ctrl.togglePlayPause,
-                                                style: FilledButton.styleFrom(
-                                                  backgroundColor:
-                                                      tokens.textColor,
-                                                  foregroundColor:
-                                                      tokens.backgroundColor,
-                                                  shape: const CircleBorder(),
-                                                  fixedSize: const Size.square(
-                                                    68,
-                                                  ),
-                                                  padding: EdgeInsets.zero,
-                                                ),
-                                                child: PlayPauseIcon(
-                                                  playing: state.isPlaying,
-                                                  color: tokens.backgroundColor,
-                                                ),
-                                              ),
-                                            ),
-                                            const SizedBox(width: 12),
-                                            _TransportIcon(
-                                              tooltip:
-                                                  strings.desktopNextAction,
-                                              icon: Icons.skip_next_rounded,
-                                              onPressed: ctrl.next,
-                                              tokens: tokens,
-                                            ),
-                                            const SizedBox(width: 8),
-                                            _TransportIcon(
-                                              tooltip:
-                                                  strings.desktopRepeatAction,
-                                              icon:
-                                                  state.repeatMode ==
-                                                      RepeatMode.one
-                                                  ? Icons.repeat_one_rounded
-                                                  : Icons.repeat_rounded,
-                                              active:
-                                                  state.repeatMode !=
-                                                  RepeatMode.off,
-                                              onPressed: ctrl.toggleRepeat,
-                                              tokens: tokens,
-                                            ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 8),
-                                        DesktopNowPlayingVolumeControl(
-                                          tokens: tokens,
-                                          strings: strings,
                                         ),
                                       ],
                                     ),
-                                  ),
-                                ],
-                              );
-
-                              if (!wide) {
-                                return SingleChildScrollView(
-                                  primary: false,
-                                  child: Column(
-                                    children: [
-                                      leftStage,
-                                      if (_showClassicLyrics) ...[
-                                        const SizedBox(height: 24),
-                                        SizedBox(
-                                          height: constraints.maxHeight * .85,
-                                          child: const SyncedLyricsView(
-                                            desktopExpanded: true,
-                                          ),
-                                        ),
-                                      ],
-                                    ],
                                   ),
                                 );
-                              }
-                              return Row(
-                                children: [
-                                  Expanded(
-                                    flex: 5,
-                                    child: LayoutBuilder(
-                                      builder: (_, area) =>
-                                          SingleChildScrollView(
-                                            primary: false,
-                                            child: ConstrainedBox(
-                                              constraints: BoxConstraints(
-                                                minHeight: area.maxHeight,
-                                              ),
-                                              child: leftStage,
+                                final leftStage = Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    showVinyl
+                                        ? VinylRecordSleeve(
+                                            width: artSize,
+                                            coverSize: coverSize,
+                                            isPlaying: state.isPlaying,
+                                            labelColor: tokens.accentColor,
+
+                                            cover: coverWidget,
+                                          )
+                                        : coverWidget,
+                                    SizedBox(height: compact ? 10 : 20),
+                                    ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        maxWidth: 460,
+                                      ),
+                                      child: Column(
+                                        children: [
+                                          Text(
+                                            track.title,
+                                            maxLines: compact ? 1 : 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            textAlign: TextAlign.center,
+                                            style: tokens.displayStyle(
+                                              color: tokens.textColor,
+                                              fontSize: compact ? 21 : 28,
+                                              fontWeight: FontWeight.w700,
                                             ),
                                           ),
-                                    ),
-                                  ),
-                                  if (_showClassicLyrics) ...[
-                                    const SizedBox(width: 24),
-                                    Expanded(
-                                      flex: 5,
-                                      child: Container(
-                                        padding: const EdgeInsets.all(18),
-                                        decoration: BoxDecoration(
-                                          color: tokens.surfaceColor.withValues(
-                                            alpha: 0.78,
+                                          const SizedBox(height: 4),
+                                          Wrap(
+                                            alignment: WrapAlignment.center,
+                                            crossAxisAlignment:
+                                                WrapCrossAlignment.center,
+                                            spacing: 6,
+                                            children: [
+                                              DesktopMetaLink(
+                                                text:
+                                                    track.artist ??
+                                                    strings.unknownArtist,
+                                                style: tokens.bodyStyle(
+                                                  color: tokens.subtextColor,
+                                                  fontSize: 14,
+                                                ),
+                                                onTap:
+                                                    track.artist != null &&
+                                                        track.artist!
+                                                            .trim()
+                                                            .isNotEmpty
+                                                    ? () {
+                                                        ref
+                                                            .read(
+                                                              desktopLibraryJumpProvider
+                                                                  .notifier,
+                                                            )
+                                                            .jumpToArtist(
+                                                              track.artist!,
+                                                            );
+                                                        widget.onClose();
+                                                      }
+                                                    : null,
+                                              ),
+                                              if (track.album != null &&
+                                                  track.album!.isNotEmpty) ...[
+                                                Text(
+                                                  '·',
+                                                  style: tokens.bodyStyle(
+                                                    color: tokens.subtextColor,
+                                                    fontSize: 14,
+                                                  ),
+                                                ),
+                                                DesktopMetaLink(
+                                                  text: track.album!,
+                                                  style: tokens.bodyStyle(
+                                                    color: tokens.subtextColor,
+                                                    fontSize: 14,
+                                                  ),
+                                                  onTap: () {
+                                                    ref
+                                                        .read(
+                                                          desktopLibraryJumpProvider
+                                                              .notifier,
+                                                        )
+                                                        .jumpToAlbum(
+                                                          track.album!,
+                                                        );
+                                                    widget.onClose();
+                                                  },
+                                                ),
+                                              ],
+                                            ],
                                           ),
-                                          borderRadius: BorderRadius.circular(
-                                            14,
+                                          const SizedBox(height: 16),
+                                          const _PlaybackTimeline(),
+                                          const SizedBox(height: 12),
+                                          Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: [
+                                              _TransportIcon(
+                                                tooltip: strings
+                                                    .desktopShuffleAction,
+                                                icon: ActionIcons.shuffle,
+                                                active: state.isShuffleEnabled,
+                                                onPressed: ctrl.toggleShuffle,
+                                                tokens: tokens,
+                                              ),
+                                              const SizedBox(width: 8),
+                                              _TransportIcon(
+                                                tooltip: strings
+                                                    .desktopPreviousAction,
+                                                icon: ActionIcons.previous,
+                                                onPressed: ctrl.previous,
+                                                tokens: tokens,
+                                              ),
+                                              const SizedBox(width: 12),
+                                              PlaybackMotion(
+                                                child: FilledButton(
+                                                  onPressed:
+                                                      ctrl.togglePlayPause,
+                                                  style: FilledButton.styleFrom(
+                                                    backgroundColor:
+                                                        tokens.textColor,
+                                                    foregroundColor:
+                                                        tokens.backgroundColor,
+                                                    shape: const CircleBorder(),
+                                                    fixedSize:
+                                                        const Size.square(68),
+                                                    padding: EdgeInsets.zero,
+                                                  ),
+                                                  child: PlayPauseIcon(
+                                                    playing: state.isPlaying,
+                                                    color:
+                                                        tokens.backgroundColor,
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 12),
+                                              _TransportIcon(
+                                                tooltip:
+                                                    strings.desktopNextAction,
+                                                icon: ActionIcons.next,
+                                                onPressed: ctrl.next,
+                                                tokens: tokens,
+                                              ),
+                                              const SizedBox(width: 8),
+                                              _TransportIcon(
+                                                tooltip:
+                                                    strings.desktopRepeatAction,
+                                                icon:
+                                                    state.repeatMode ==
+                                                        RepeatMode.one
+                                                    ? ActionIcons.repeatOne
+                                                    : ActionIcons.repeat,
+                                                active:
+                                                    state.repeatMode !=
+                                                    RepeatMode.off,
+                                                onPressed: ctrl.toggleRepeat,
+                                                tokens: tokens,
+                                              ),
+                                            ],
                                           ),
-                                          border: Border.all(
-                                            color: tokens.borderColor
-                                                .withValues(alpha: 0.7),
+                                          const SizedBox(height: 8),
+                                          DesktopNowPlayingVolumeControl(
+                                            tokens: tokens,
+                                            strings: strings,
                                           ),
-                                        ),
-                                        child: const SyncedLyricsView(),
+                                        ],
                                       ),
                                     ),
                                   ],
-                                ],
-                              );
-                            },
-                          ),
-                  ),
-                ],
+                                );
+
+                                if (!wide) {
+                                  return SingleChildScrollView(
+                                    primary: false,
+                                    child: Column(
+                                      children: [
+                                        leftStage,
+                                        if (showLyrics) ...[
+                                          const SizedBox(height: 24),
+                                          SizedBox(
+                                            height: constraints.maxHeight * .85,
+                                            child: const SyncedLyricsView(
+                                              desktopExpanded: true,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  );
+                                }
+                                final motion = LirveloMotionSpec.of(context);
+                                final paneWidth =
+                                    (constraints.maxWidth - 24) / 2;
+                                return Row(
+                                  children: [
+                                    Expanded(
+                                      flex: 5,
+                                      child: LayoutBuilder(
+                                        builder: (_, area) =>
+                                            SingleChildScrollView(
+                                              primary: false,
+                                              child: ConstrainedBox(
+                                                constraints: BoxConstraints(
+                                                  minHeight: area.maxHeight,
+                                                ),
+                                                child: leftStage,
+                                              ),
+                                            ),
+                                      ),
+                                    ),
+                                    TweenAnimationBuilder<double>(
+                                      tween: Tween(end: showLyrics ? 1.0 : 0.0),
+                                      duration: motion.spatialMotionEnabled
+                                          ? motion.durationContent
+                                          : Duration.zero,
+                                      curve: LirveloMotionSpec.curveStandard,
+                                      builder: (_, fraction, child) => SizedBox(
+                                        width: (paneWidth + 24) * fraction,
+                                        child: child,
+                                      ),
+                                      child: !showLyrics
+                                          ? null
+                                          : ClipRect(
+                                              child: OverflowBox(
+                                                alignment:
+                                                    Alignment.centerRight,
+                                                minWidth: paneWidth,
+                                                maxWidth: paneWidth,
+                                                child: Container(
+                                                  padding: const EdgeInsets.all(
+                                                    18,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: tokens.surfaceColor
+                                                        .withValues(
+                                                          alpha: 0.78,
+                                                        ),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          14,
+                                                        ),
+                                                    border: Border.all(
+                                                      color: tokens.borderColor
+                                                          .withValues(
+                                                            alpha: 0.7,
+                                                          ),
+                                                    ),
+                                                  ),
+                                                  child:
+                                                      const SyncedLyricsView(),
+                                                ),
+                                              ),
+                                            ),
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
-    ),
     );
   }
 }
@@ -3144,10 +3181,10 @@ class DesktopNowPlayingVolumeControl extends ConsumerWidget {
     final ctrl = ref.read(playbackControllerProvider.notifier);
     final effectiveValue = (isMuted ? 0.0 : volume).clamp(0.0, 1.0);
     final icon = isMuted || volume == 0
-        ? Icons.volume_off_rounded
+        ? ActionIcons.mute
         : volume < 0.5
-        ? Icons.volume_down_rounded
-        : Icons.volume_up_rounded;
+        ? ActionIcons.volumeDown
+        : ActionIcons.volume;
 
     return Row(
       key: const Key('desktop_np_volume_control'),

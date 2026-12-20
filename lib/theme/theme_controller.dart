@@ -311,6 +311,7 @@ class ThemeController extends Notifier<LirveloThemeTokens> {
   }
 
   Future<void> setDynamicCoverTheme(bool enabled) async {
+    if (!enabled) _activeDynamicSeedArgb = null;
     state = _buildResolvedState(
       packId: state.packId,
       themeMode: state.themeMode,
@@ -330,8 +331,8 @@ class ThemeController extends Notifier<LirveloThemeTokens> {
   }
 
   void applyDynamicCoverSeed(int? seedArgb) {
-    _activeDynamicSeedArgb = seedArgb;
     if (!state.dynamicCoverTheme) return;
+    _activeDynamicSeedArgb = seedArgb;
     if (seedArgb == null) {
       state = _buildResolvedState(
         packId: state.packId,

@@ -14,6 +14,8 @@ class WindowsTestPlatform extends JustAudioMediaKit {
   late NativePlayer native;
   late MediaKitPlayer adapter;
   @override
+  MediaKitPlayer? get singlePlayer => adapter;
+  @override
   Future<AudioPlayerPlatform> init(InitRequest request) async {
     final ready = Completer<void>();
     final player = Player(

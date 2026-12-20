@@ -1,3 +1,4 @@
+import 'package:lirvelo/ui/components/action_icons.dart';
 import 'package:lirvelo/ui/components/motion_bottom_sheet.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -109,7 +110,7 @@ class _EqualizerDialogState extends ConsumerState<EqualizerDialog> {
                   borderRadius: BorderRadius.circular(tokens.radiusSm),
                 ),
                 child: Icon(
-                  Icons.equalizer_rounded,
+                  ActionIcons.equalizer,
                   size: 20,
                   color: tokens.accentColor,
                 ),
@@ -166,7 +167,7 @@ class _EqualizerDialogState extends ConsumerState<EqualizerDialog> {
               child: Row(
                 children: [
                   Icon(
-                    Icons.info_outline_rounded,
+                    ActionIcons.info,
                     size: 18,
                     color: tokens.accentColor,
                   ),

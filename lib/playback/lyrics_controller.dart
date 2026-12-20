@@ -241,6 +241,10 @@ class LyricsController extends Notifier<LyricsState> {
   }) async {
     _cancelPendingNetworkDebounce();
     final reqId = _loadRequestId;
+    if (trackId < 0) {
+      state = state.copyWith(trackId: trackId, clearLyrics: true, clearError: true, isLoading: false);
+      return;
+    }
 
     await _ensureDb();
     if (_disposed || _dbPath == null || reqId != _loadRequestId) return;

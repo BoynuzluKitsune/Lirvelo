@@ -1,3 +1,4 @@
+import 'package:lirvelo/ui/components/action_icons.dart';
 import 'package:lirvelo/ui/components/motion_bottom_sheet.dart';
 import 'package:lirvelo/ui/components/motion_tween.dart';
 import 'package:lirvelo/ui/components/online_consent_dialog.dart';
@@ -257,7 +258,7 @@ class _LyricsSearchSheetState extends ConsumerState<LyricsSearchSheet> {
                   children: [
                     Icon(
                       _activeTab == 0
-                          ? Icons.manage_search_rounded
+                          ? ActionIcons.searchLyrics
                           : Icons.edit_note_rounded,
                       color: tokens.accentColor,
                       size: 22,
@@ -304,7 +305,7 @@ class _LyricsSearchSheetState extends ConsumerState<LyricsSearchSheet> {
                       _tabSegment(
                         key: const Key('lyrics_sheet_tab_search'),
                         label: strings.searchLyricsTab,
-                        icon: Icons.search_rounded,
+                        icon: ActionIcons.search,
                         selected: _activeTab == 0,
                         tokens: tokens,
                         onTap: () {
@@ -406,7 +407,7 @@ class _LyricsSearchSheetState extends ConsumerState<LyricsSearchSheet> {
                               ),
                             ),
                             onPressed: _isSearching ? null : _runSearch,
-                            icon: const Icon(Icons.search_rounded, size: 18),
+                            icon: const Icon(ActionIcons.search, size: 18),
                             label: Text(
                               strings.searchLyricsButton,
                               style: const TextStyle(

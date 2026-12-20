@@ -1,3 +1,4 @@
+import 'package:lirvelo/ui/components/action_icons.dart';
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -84,11 +85,11 @@ class _DesktopSettingsState extends ConsumerState<DesktopSettings> {
     final categories = [
       (Icons.palette_outlined, strings.desktopSettingsCategoryAppearanceShort),
       (Icons.headphones_outlined, strings.desktopSettingsCategoryAudioShort),
-      (Icons.folder_copy_outlined, strings.desktopSettingsCategoryLibraryShort),
-      (Icons.lyrics_outlined, strings.desktopSettingsCategoryLyricsShort),
+      (ActionIcons.folders, strings.desktopSettingsCategoryLibraryShort),
+      (ActionIcons.lyrics, strings.desktopSettingsCategoryLyricsShort),
       (Icons.backup_outlined, strings.desktopSettingsCategoryBackupShort),
       (Icons.desktop_windows_outlined, strings.desktopSettingsCategoryDesktop),
-      (Icons.info_outline_rounded, strings.desktopSettingsCategoryAboutShort),
+      (ActionIcons.info, strings.desktopSettingsCategoryAboutShort),
     ];
 
     String fold(String value) =>
@@ -206,7 +207,7 @@ class _DesktopSettingsState extends ConsumerState<DesktopSettings> {
                             isDense: true,
                             hintText: strings.searchSettings,
                             prefixIcon: const Icon(
-                              Icons.search_rounded,
+                              ActionIcons.search,
                               size: 18,
                             ),
                             suffixIcon: _search.text.isEmpty
@@ -645,7 +646,7 @@ class _AudioSection extends ConsumerWidget {
           children: [
             _ActionRow(
               tokens: tokens,
-              icon: Icons.equalizer_rounded,
+              icon: ActionIcons.equalizer,
               title: strings.equalizerTitle,
               subtitle: strings.equalizerSubtitle,
               buttonLabel: strings.desktopOpenEqualizer,
@@ -719,7 +720,7 @@ class _AudioSection extends ConsumerWidget {
                 child: Row(
                   children: [
                     Icon(
-                      Icons.tune_rounded,
+                      ActionIcons.tune,
                       size: 16,
                       color: tokens.accentColor,
                     ),
@@ -985,7 +986,7 @@ class _LibrarySection extends ConsumerWidget {
                   child: Row(
                     children: [
                       Icon(
-                        Icons.folder_rounded,
+                        ActionIcons.folderActive,
                         size: 17,
                         color: tokens.accentColor,
                       ),
@@ -2076,7 +2077,7 @@ class _AboutSection extends ConsumerWidget {
             _SettingDivider(tokens),
             _ActionRow(
               tokens: tokens,
-              icon: Icons.favorite_border_rounded,
+              icon: ActionIcons.favoriteOff,
               title: strings.aboutGithubSponsors,
               buttonLabel: strings.aboutGithubSponsors,
               onPressed: () => unawaited(

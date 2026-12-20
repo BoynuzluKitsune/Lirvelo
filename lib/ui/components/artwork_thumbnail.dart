@@ -107,6 +107,7 @@ class ArtworkThumbnail extends StatelessWidget {
             color: tokens.elevatedSurfaceColor,
             alignment: Alignment.center,
             child: LirveloLogoMark(
+              tight: true,
               size: (size * 0.52).clamp(20.0, 84.0),
               upperColor: tokens.textColor.withValues(alpha: 0.7),
               lowerColor: tokens.accentColor.withValues(alpha: 0.85),

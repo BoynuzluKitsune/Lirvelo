@@ -160,6 +160,10 @@ void main() {
         final ctrl = container.read(themeControllerProvider.notifier);
         await ctrl.setThemeMode(ThemeMode.dark);
 
+        expect(
+          container.read(themeControllerProvider).dynamicCoverTheme,
+          isFalse,
+        );
         final staticDarkAccent = container
             .read(themeControllerProvider)
             .accentColor
@@ -193,6 +197,9 @@ void main() {
         expect(reverted.dynamicSeedArgb, isNull);
         expect(reverted.accentColor.toARGB32(), staticDarkAccent);
         expect(prefs.getBool('theme_dynamic_cover'), isFalse);
+        ctrl.applyDynamicCoverSeed(0xFF00FF00);
+        await ctrl.setDynamicCoverTheme(true);
+        expect(container.read(themeControllerProvider).dynamicSeedArgb, isNull);
       },
     );
   });

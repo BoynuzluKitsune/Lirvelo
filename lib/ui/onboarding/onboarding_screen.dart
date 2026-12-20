@@ -483,6 +483,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
                 size: 76,
                 label: tokens.accentColor,
                 child: LirveloLogoMark(
+                  tight: true,
                   size: 22,
                   upperColor: tokens.onAccentColor,
                   lowerColor: tokens.onAccentColor,
@@ -584,6 +585,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
                         ),
                         alignment: Alignment.center,
                         child: LirveloLogoMark(
+                          tight: true,
                           size: 28,
                           upperColor: tokens.textColor,
                           lowerColor: tokens.accentColor,

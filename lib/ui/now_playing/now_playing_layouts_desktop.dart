@@ -1,22 +1,16 @@
-import 'dart:async';
+import 'package:lirvelo/ui/components/action_icons.dart';
+import 'package:lirvelo/theme/dynamic_cover_theme_service.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lirvelo/l10n/app_strings.dart';
-import 'package:lirvelo/library/library_controller.dart' show libraryProvider;
 import 'package:lirvelo/playback/playback_controller.dart';
 import 'package:lirvelo/playback/queue_manager.dart';
-import 'package:lirvelo/playback/sleep_timer_controller.dart';
-import 'package:lirvelo/settings/app_settings_controller.dart';
 import 'package:lirvelo/src/rust/api/library.dart' as rust_lib;
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
-import 'package:lirvelo/ui/components/add_to_playlist_sheet.dart';
 import 'package:lirvelo/ui/components/artwork_thumbnail.dart';
-import 'package:lirvelo/ui/components/equalizer_dialog.dart';
-import 'package:lirvelo/ui/components/motion_routes.dart';
 import 'package:lirvelo/ui/components/playback_motion.dart';
-import 'package:lirvelo/ui/components/track_info_dialog.dart';
-import 'package:lirvelo/ui/library/metadata_editor_dialog.dart';
 import 'package:lirvelo/ui/navigation/desktop_brand.dart';
 import 'package:lirvelo/ui/navigation/desktop_motion.dart';
 import 'package:lirvelo/ui/navigation/desktop_player.dart'
@@ -24,11 +18,9 @@ import 'package:lirvelo/ui/navigation/desktop_player.dart'
         DesktopFlightScope,
         DesktopNowPlayingVolumeControl,
         DesktopPlaybackTimeline,
-        DesktopTransportIcon,
-        showDesktopSleepMenu;
+        DesktopTransportIcon;
 import 'package:lirvelo/ui/navigation/desktop_sleeve.dart';
 import 'package:lirvelo/ui/now_playing/ambient_mesh_backdrop.dart';
-import 'package:lirvelo/ui/now_playing/lyrics_search_sheet.dart';
 import 'package:lirvelo/ui/now_playing/now_playing_controls.dart'
     show
         MinimalTransport,
@@ -44,9 +36,8 @@ import 'package:lirvelo/ui/now_playing/synced_lyrics_view.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 
 typedef DesktopUtilityBarBuilder = Widget Function(
-  LirveloThemeTokens effectiveTokens, {
-  Widget? extraAction,
-});
+  LirveloThemeTokens effectiveTokens,
+);
 
 Widget _buildDesktopTrackTitleAndLinks({
   required rust_lib.Track track,
@@ -149,7 +140,7 @@ Widget _buildDesktopTransportRow({
     children: [
       DesktopTransportIcon(
         tooltip: strings.desktopShuffleAction,
-        icon: Icons.shuffle_rounded,
+        icon: ActionIcons.shuffle,
         active: isShuffleEnabled,
         onPressed: ctrl.toggleShuffle,
         tokens: tokens,
@@ -157,7 +148,7 @@ Widget _buildDesktopTransportRow({
       const SizedBox(width: 6),
       DesktopTransportIcon(
         tooltip: strings.desktopPreviousAction,
-        icon: Icons.skip_previous_rounded,
+        icon: ActionIcons.previous,
         onPressed: ctrl.previous,
         tokens: tokens,
       ),
@@ -179,7 +170,7 @@ Widget _buildDesktopTransportRow({
       const SizedBox(width: 10),
       DesktopTransportIcon(
         tooltip: strings.desktopNextAction,
-        icon: Icons.skip_next_rounded,
+        icon: ActionIcons.next,
         onPressed: ctrl.next,
         tokens: tokens,
       ),
@@ -187,8 +178,8 @@ Widget _buildDesktopTransportRow({
       DesktopTransportIcon(
         tooltip: strings.desktopRepeatAction,
         icon: repeatMode == RepeatMode.one
-            ? Icons.repeat_one_rounded
-            : Icons.repeat_rounded,
+            ? ActionIcons.repeatOne
+            : ActionIcons.repeat,
         active: repeatMode != RepeatMode.off,
         onPressed: ctrl.toggleRepeat,
         tokens: tokens,
@@ -201,7 +192,9 @@ Widget _buildDesktopTransportRow({
 /// full-height razor-sharp cover on the left feathering seamlessly into a
 /// deep palette-matched editorial studio canvas on the right.
 class DesktopFullBleedNowPlaying extends StatefulWidget {
+  final bool showLyrics;
   const DesktopFullBleedNowPlaying({
+    required this.showLyrics,
     super.key,
     required this.tokens,
     required this.strings,
@@ -235,8 +228,6 @@ class DesktopFullBleedNowPlaying extends StatefulWidget {
 
 class _DesktopFullBleedNowPlayingState
     extends State<DesktopFullBleedNowPlaying> {
-  bool _showLyricsDrawer = false;
-
   Widget _buildPoster(
     BuildContext context,
     rust_lib.Track? track,
@@ -360,22 +351,8 @@ class _DesktopFullBleedNowPlayingState
                 padding: const EdgeInsets.fromLTRB(28, 18, 28, 22),
                 child: Column(
                   children: [
-                    widget.buildUtilityBar(
-                      overlayTokens,
-                      extraAction: IconButton(
-                        key: const Key('desktop_np_toggle_lyrics_btn'),
-                        tooltip: widget.strings.lyricsTab,
-                        onPressed: () => setState(
-                          () => _showLyricsDrawer = !_showLyricsDrawer,
-                        ),
-                        icon: Icon(
-                          Icons.subtitles_outlined,
-                          color: _showLyricsDrawer
-                              ? overlayTokens.accentColor
-                              : scrimSpec.inactiveIconFg,
-                        ),
-                      ),
-                    ),
+                    widget.buildUtilityBar(overlayTokens),
+
                     const SizedBox(height: 12),
                     Expanded(
                       child: track == null
@@ -399,7 +376,8 @@ class _DesktopFullBleedNowPlayingState
                                 ],
                               ),
                             )
-                          : LayoutBuilder(
+                          : DesktopLyricsStage(
+                              visible: widget.showLyrics,
                               builder: (context, constraints) {
                                 final wide = constraints.maxWidth >= 900;
                                 final flightSize =
@@ -432,7 +410,7 @@ class _DesktopFullBleedNowPlayingState
                                         crossAxisAlignment:
                                             CrossAxisAlignment.stretch,
                                         children: [
-                                          if (_showLyricsDrawer) ...[
+                                          if (widget.showLyrics) ...[
                                             Expanded(
                                               child: Container(
                                                 padding: const EdgeInsets.all(
@@ -459,79 +437,95 @@ class _DesktopFullBleedNowPlayingState
                                             const SizedBox(height: 14),
                                           ],
                                           Flexible(
-                                            flex: _showLyricsDrawer ? 0 : 1,
-                                            child: SingleChildScrollView(
-                                              primary: false,
-                                              child: ConstrainedBox(
-                                                constraints:
-                                                    const BoxConstraints(
-                                                      maxWidth: 520,
-                                                    ),
-                                                child: Column(
-                                                  mainAxisSize:
-                                                      MainAxisSize.min,
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.start,
-                                                  children: [
-                                                    if (formatInfo.isNotEmpty &&
-                                                        overlayTokens
-                                                            .showFormatBadges) ...[
-                                                      NowPlayingFormatBadge(
-                                                        formatInfo: formatInfo,
-                                                        tokens: overlayTokens,
-                                                        surfaceColor: scrimSpec
-                                                            .surfaceOverlay,
-                                                        borderColor: scrimSpec
-                                                            .borderOverlay,
-                                                        textColor: scrimSpec
-                                                            .secondaryFg,
+                                            flex: widget.showLyrics ? 0 : 1,
+                                            child: Center(
+                                              heightFactor: widget.showLyrics
+                                                  ? 1
+                                                  : null,
+                                              child: SingleChildScrollView(
+                                                primary: false,
+                                                child: ConstrainedBox(
+                                                  constraints:
+                                                      const BoxConstraints(
+                                                        maxWidth: 520,
                                                       ),
+                                                  child: Column(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    children: [
+                                                      if (formatInfo
+                                                              .isNotEmpty &&
+                                                          overlayTokens
+                                                              .showFormatBadges) ...[
+                                                        NowPlayingFormatBadge(
+                                                          formatInfo:
+                                                              formatInfo,
+                                                          tokens: overlayTokens,
+                                                          surfaceColor: scrimSpec
+                                                              .surfaceOverlay,
+                                                          borderColor: scrimSpec
+                                                              .borderOverlay,
+                                                          textColor: scrimSpec
+                                                              .secondaryFg,
+                                                        ),
+                                                        const SizedBox(
+                                                          height: 10,
+                                                        ),
+                                                      ],
+                                                      _buildDesktopTrackTitleAndLinks(
+                                                        track: track,
+                                                        tokens: overlayTokens,
+                                                        strings: widget.strings,
+                                                        onClose: widget.onClose,
+                                                        textAlign:
+                                                            TextAlign.start,
+                                                        titleSize: wide
+                                                            ? 32
+                                                            : 24,
+                                                      ),
+                                                      const SizedBox(
+                                                        height: 16,
+                                                      ),
+                                                      const DesktopPlaybackTimeline(),
                                                       const SizedBox(
                                                         height: 10,
                                                       ),
-                                                    ],
-                                                    _buildDesktopTrackTitleAndLinks(
-                                                      track: track,
-                                                      tokens: overlayTokens,
-                                                      strings: widget.strings,
-                                                      onClose: widget.onClose,
-                                                      textAlign:
-                                                          TextAlign.start,
-                                                      titleSize: wide ? 32 : 24,
-                                                    ),
-                                                    const SizedBox(height: 16),
-                                                    const DesktopPlaybackTimeline(),
-                                                    const SizedBox(height: 10),
-                                                    Center(
-                                                      child: _buildDesktopTransportRow(
-                                                        isPlaying:
-                                                            widget.isPlaying,
-                                                        isShuffleEnabled: widget
-                                                            .isShuffleEnabled,
-                                                        repeatMode:
-                                                            widget.repeatMode,
-                                                        ctrl: widget.ctrl,
-                                                        tokens: overlayTokens,
-                                                        strings: widget.strings,
-                                                        playButtonBg:
-                                                            scrimSpec.primaryFg,
-                                                        playButtonFg:
-                                                            const Color(
-                                                              0xFF0A0D12,
+                                                      Center(
+                                                        child: _buildDesktopTransportRow(
+                                                          isPlaying:
+                                                              widget.isPlaying,
+                                                          isShuffleEnabled: widget
+                                                              .isShuffleEnabled,
+                                                          repeatMode:
+                                                              widget.repeatMode,
+                                                          ctrl: widget.ctrl,
+                                                          tokens: overlayTokens,
+                                                          strings:
+                                                              widget.strings,
+                                                          playButtonBg:
+                                                              scrimSpec
+                                                                  .primaryFg,
+                                                          playButtonFg:
+                                                              const Color(
+                                                                0xFF0A0D12,
+                                                              ),
+                                                        ),
+                                                      ),
+                                                      const SizedBox(height: 8),
+                                                      Center(
+                                                        child:
+                                                            DesktopNowPlayingVolumeControl(
+                                                              tokens:
+                                                                  overlayTokens,
+                                                              strings: widget
+                                                                  .strings,
                                                             ),
                                                       ),
-                                                    ),
-                                                    const SizedBox(height: 8),
-                                                    Center(
-                                                      child:
-                                                          DesktopNowPlayingVolumeControl(
-                                                            tokens:
-                                                                overlayTokens,
-                                                            strings:
-                                                                widget.strings,
-                                                          ),
-                                                    ),
-                                                  ],
+                                                    ],
+                                                  ),
                                                 ),
                                               ),
                                             ),
@@ -559,7 +553,11 @@ class _DesktopFullBleedNowPlayingState
 /// architectural diptych — framed gallery print on left, 1px hairline rule,
 /// and structured typographic monograph + hairline timeline on right.
 class DesktopMinimalFocusNowPlaying extends ConsumerWidget {
+  final bool showLyrics;
+  final DesktopUtilityBarBuilder buildUtilityBar;
   const DesktopMinimalFocusNowPlaying({
+    required this.showLyrics,
+    required this.buildUtilityBar,
     super.key,
     required this.tokens,
     required this.strings,
@@ -568,13 +566,11 @@ class DesktopMinimalFocusNowPlaying extends ConsumerWidget {
     required this.isPlaying,
     required this.isShuffleEnabled,
     required this.repeatMode,
-    required this.speed,
-    required this.sleepState,
+
     required this.ctrl,
     required this.artworkKey,
     required this.onClose,
     required this.onToggleFavorite,
-    required this.styleButton,
   });
 
   final LirveloThemeTokens tokens;
@@ -584,44 +580,11 @@ class DesktopMinimalFocusNowPlaying extends ConsumerWidget {
   final bool isPlaying;
   final bool isShuffleEnabled;
   final RepeatMode repeatMode;
-  final double speed;
-  final SleepTimerState sleepState;
+
   final PlaybackController ctrl;
   final GlobalKey artworkKey;
   final VoidCallback onClose;
   final VoidCallback onToggleFavorite;
-  final Widget styleButton;
-
-  Future<void> _showSpeedPicker(BuildContext context, WidgetRef ref) async {
-    final chosen = await showMotionDialog<double>(
-      context: context,
-      builder: (dialogCtx) => AlertDialog(
-        backgroundColor: tokens.surfaceColor,
-        title: Text(strings.defaultPlaybackSpeedTitle),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final s in const [0.75, 1.0, 1.25, 1.5, 1.75, 2.0])
-              ListTile(
-                dense: true,
-                title: Text(
-                  s == s.roundToDouble()
-                      ? '${s.toStringAsFixed(1)}x'
-                      : '${s.toStringAsFixed(2)}x',
-                ),
-                trailing: (speed - s).abs() < 0.01
-                    ? Icon(Icons.check_rounded, color: tokens.accentColor)
-                    : null,
-                onTap: () => Navigator.pop(dialogCtx, s),
-              ),
-          ],
-        ),
-      ),
-    );
-    if (chosen != null) {
-      await ref.read(appSettingsProvider.notifier).setPlaybackSpeed(chosen);
-    }
-  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -637,10 +600,18 @@ class DesktopMinimalFocusNowPlaying extends ConsumerWidget {
     final technicalStrip = (formatSpecs.isNotEmpty && tokens.showFormatBadges)
         ? formatSpecs
         : '';
-    final sleepRemain = sleepState.remainingSeconds ?? 0;
-    final sleepBadgeText = sleepState.isEndOfTrack
-        ? '♪'
-        : '${sleepRemain ~/ 60}:${(sleepRemain % 60).toString().padLeft(2, '0')}';
+    final ink = tokens.isLight ? Colors.black : Colors.white;
+    final accent =
+        MediaQuery.highContrastOf(context) ||
+            wcagContrastRatio(tokens.accentColor, studioBg) < 4.5
+        ? ink
+        : tokens.accentColor;
+    final barTokens = tokens.copyWith(
+      textColor: ink,
+      subtextColor: ink,
+      surfaceColor: studioBg,
+      accentColor: accent,
+    );
 
     return Material(
       color: studioBg,
@@ -649,187 +620,26 @@ class DesktopMinimalFocusNowPlaying extends ConsumerWidget {
           padding: const EdgeInsets.fromLTRB(28, 18, 28, 24),
           child: Column(
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 3.5,
-                    ),
-                    child: Text(
+              Material(
+                key: const Key('minimal_toolbar'),
+                color: studioBg,
+                child: Row(
+                  children: [
+                    Text(
                       indexLabel,
                       key: const Key('desktop_minimal_index_datum'),
-                      style: tokens.bodyStyle(
+                      style: barTokens.bodyStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
                         letterSpacing: 1.6,
-                        color: tokens.subtextColor,
+                        color: barTokens.textColor,
                         fontFeatures: kTabularFigures,
                       ),
                     ),
-                  ),
-                  const Spacer(),
-                  if (sleepState.isActive)
-                    Container(
-                      key: const Key('desktop_sleep_timer_countdown'),
-                      margin: const EdgeInsets.only(right: 6),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: tokens.accentColor,
-                        borderRadius: BorderRadius.circular(tokens.radiusPill),
-                      ),
-                      child: Text(
-                        sleepBadgeText,
-                        style: tokens.bodyStyle(
-                          color: tokens.onAccentColor,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          fontFeatures: kTabularFigures,
-                        ),
-                      ),
-                    ),
-                  if (track != null)
-                    IconButton(
-                      tooltip: strings.lyricsTab,
-                      icon: Icon(
-                        Icons.lyrics_outlined,
-                        color: tokens.subtextColor,
-                      ),
-                      onPressed: () => showMotionDialog<void>(
-                        context: context,
-                        builder: (context) => const Dialog(
-                          child: SizedBox(
-                            width: 520,
-                            child: Column(
-                              children: [
-                                Align(
-                                  alignment: Alignment.centerRight,
-                                  child: CloseButton(),
-                                ),
-                                Expanded(
-                                  child: SyncedLyricsView(desktopExpanded: true),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  Builder(
-                    builder: (menuBtnCtx) => PopupMenuButton<String>(
-                      key: const Key('desktop_np_more_btn'),
-                      tooltip: strings.tooltipMore,
-                      icon: Icon(
-                        Icons.more_horiz_rounded,
-                        color: tokens.subtextColor,
-                      ),
-                      onSelected: (value) {
-                        switch (value) {
-                          case 'add_playlist':
-                            if (track != null) {
-                              unawaited(
-                                showAddToPlaylistSheet(
-                                  context,
-                                  tracks: [track!],
-                                ),
-                              );
-                            }
-                          case 'lyrics':
-                            if (track != null) {
-                              unawaited(
-                                showLyricsSearchSheet(context, track: track!),
-                              );
-                            }
-                          case 'speed':
-                            unawaited(_showSpeedPicker(context, ref));
-                          case 'sleep':
-                            unawaited(
-                              showDesktopSleepMenu(
-                                menuBtnCtx,
-                                ref,
-                                strings,
-                                tokens,
-                              ),
-                            );
-                          case 'eq':
-                            showEqualizerSheet(context);
-                          case 'metadata':
-                            if (track != null) {
-                              unawaited(
-                                showMotionDialog<void>(
-                                  context: context,
-                                  builder: (_) => MetadataEditorDialog(
-                                    track: track!,
-                                    onTrackUpdated: (_) => ref
-                                        .read(libraryProvider.notifier)
-                                        .scan(),
-                                  ),
-                                ),
-                              );
-                            }
-                          case 'info':
-                            if (track != null) {
-                              unawaited(
-                                showTrackInfoDialog(
-                                  context,
-                                  track: track!,
-                                  strings: strings,
-                                  tokens: tokens,
-                                ),
-                              );
-                            }
-                        }
-                      },
-                      itemBuilder: (_) => [
-                        if (track != null) ...[
-                          PopupMenuItem(
-                            value: 'add_playlist',
-                            child: Text(strings.addToPlaylist),
-                          ),
-                          PopupMenuItem(
-                            value: 'lyrics',
-                            child: Text(strings.desktopSearchLyricsAction),
-                          ),
-                        ],
-                        PopupMenuItem(
-                          value: 'speed',
-                          child: Text(strings.defaultPlaybackSpeedTitle),
-                        ),
-                        PopupMenuItem(
-                          value: 'sleep',
-                          child: Text(strings.sleepTimerTitle),
-                        ),
-                        PopupMenuItem(
-                          value: 'eq',
-                          child: Text(strings.equalizerTitle),
-                        ),
-                        if (track != null) ...[
-                          PopupMenuItem(
-                            value: 'metadata',
-                            child: Text(strings.editMetadataTitle),
-                          ),
-                          PopupMenuItem(
-                            value: 'info',
-                            child: Text(strings.menuTrackInfo),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  styleButton,
-                  IconButton(
-                    tooltip: strings.desktopCloseLabel,
-                    onPressed: onClose,
-                    icon: Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      size: 28,
-                      color: tokens.textColor,
-                    ),
-                  ),
-                ],
+                    const SizedBox(width: 10),
+                    Expanded(child: buildUtilityBar(barTokens)),
+                  ],
+                ),
               ),
               Expanded(
                 child: track == null
@@ -842,7 +652,8 @@ class DesktopMinimalFocusNowPlaying extends ConsumerWidget {
                           ),
                         ),
                       )
-                    : LayoutBuilder(
+                    : DesktopLyricsStage(
+                        visible: showLyrics,
                         builder: (context, constraints) {
                           final wide = constraints.maxWidth >= 960;
                           final artSize = math
@@ -899,15 +710,8 @@ class DesktopMinimalFocusNowPlaying extends ConsumerWidget {
                                       fontFeatures: kTabularFigures,
                                     ),
                                   ),
-                                  const SizedBox(height: 8),
+                                  const SizedBox(height: 16),
                                 ],
-                                Container(
-                                  height: 1,
-                                  color: tokens.borderColor.withValues(
-                                    alpha: 0.45,
-                                  ),
-                                ),
-                                const SizedBox(height: 16),
                                 _buildDesktopTrackTitleAndLinks(
                                   track: track!,
                                   tokens: tokens,
@@ -930,8 +734,8 @@ class DesktopMinimalFocusNowPlaying extends ConsumerWidget {
                                       onPressed: onToggleFavorite,
                                       icon: Icon(
                                         isFavorite
-                                            ? Icons.favorite_rounded
-                                            : Icons.favorite_border_rounded,
+                                            ? ActionIcons.favoriteOn
+                                            : ActionIcons.favoriteOff,
                                         color: isFavorite
                                             ? tokens.accentColor
                                             : tokens.subtextColor,
@@ -963,15 +767,19 @@ class DesktopMinimalFocusNowPlaying extends ConsumerWidget {
                             children: [
                               Expanded(
                                 flex: 5,
-                                child: Center(child: galleryFrame),
+                                child: showLyrics
+                                    ? const SyncedLyricsView(
+                                        desktopExpanded: true,
+                                      )
+                                    : Center(child: galleryFrame),
                               ),
                               const SizedBox(width: 20),
                               Container(
                                 width: 1,
                                 height: (artSize * 0.88).clamp(120.0, 320.0),
-                                color: tokens.borderColor.withValues(
-                                  alpha: 0.48,
-                                ),
+                                color: MediaQuery.highContrastOf(context)
+                                    ? tokens.textColor
+                                    : tokens.borderColor,
                               ),
                               const SizedBox(width: 28),
                               Expanded(
@@ -997,7 +805,9 @@ class DesktopMinimalFocusNowPlaying extends ConsumerWidget {
 }
 
 class DesktopLyricsFirstNowPlaying extends StatelessWidget {
+  final bool showLyrics;
   const DesktopLyricsFirstNowPlaying({
+    required this.showLyrics,
     super.key,
     required this.tokens,
     required this.strings,
@@ -1065,16 +875,19 @@ class DesktopLyricsFirstNowPlaying extends StatelessWidget {
                               ),
                             ),
                           )
-                        : LayoutBuilder(
+                        : DesktopLyricsStage(
+                            visible: showLyrics,
                             builder: (context, constraints) {
                               final wide = constraints.maxWidth >= 900;
-                              if (wide) {
+                              if (wide || !showLyrics) {
                                 return Row(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: showLyrics
+                                      ? CrossAxisAlignment.stretch
+                                      : CrossAxisAlignment.center,
                                   children: [
                                     SizedBox(
-                                      width: 248,
+                                      width: showLyrics ? 248 : 420,
                                       child: SingleChildScrollView(
                                         primary: false,
                                         child: Container(
@@ -1106,7 +919,14 @@ class DesktopLyricsFirstNowPlaying extends StatelessWidget {
                                                   cacheRevision: track!
                                                       .fileModified
                                                       .toInt(),
-                                                  size: 168,
+                                                  size: showLyrics
+                                                      ? 168
+                                                      : (constraints.maxHeight *
+                                                                .58)
+                                                            .clamp(
+                                                              120.0,
+                                                              328.0,
+                                                            ),
                                                   radius: tokens.radiusLg,
                                                   seed:
                                                       track!.album ??
@@ -1136,17 +956,19 @@ class DesktopLyricsFirstNowPlaying extends StatelessWidget {
                                         ),
                                       ),
                                     ),
-                                    const SizedBox(width: 24),
-                                    Expanded(
-                                      child: Center(
-                                        child: ConstrainedBox(
-                                          constraints: const BoxConstraints(
-                                            maxWidth: 760,
+                                    if (showLyrics) ...[
+                                      const SizedBox(width: 24),
+                                      Expanded(
+                                        child: Center(
+                                          child: ConstrainedBox(
+                                            constraints: const BoxConstraints(
+                                              maxWidth: 760,
+                                            ),
+                                            child: const SyncedLyricsView(),
                                           ),
-                                          child: const SyncedLyricsView(),
                                         ),
                                       ),
-                                    ),
+                                    ],
                                   ],
                                 );
                               }
@@ -1277,7 +1099,9 @@ class DesktopLyricsFirstNowPlaying extends StatelessWidget {
 /// Desktop `Ambient Mesh` layout (3D): performance-gated organic luminous
 /// aura canvas with floating artwork and a borderless synced lyrics pane.
 class DesktopAmbientMeshNowPlaying extends StatelessWidget {
+  final bool showLyrics;
   const DesktopAmbientMeshNowPlaying({
+    required this.showLyrics,
     super.key,
     required this.tokens,
     required this.strings,
@@ -1308,7 +1132,7 @@ class DesktopAmbientMeshNowPlaying extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fallbackSpot = track != null
+    final fallbackSpot = tokens.dynamicCoverTheme && track != null
         ? DesktopSleeve.spotColor(
             ArtworkThumbnail.sleeveFor(track!.album, track!.title),
           )
@@ -1320,7 +1144,10 @@ class DesktopAmbientMeshNowPlaying extends StatelessWidget {
       desktop: true,
     );
     final trimmedPath = track?.coverPath?.trim();
-    final auraImage = (trimmedPath != null && trimmedPath.isNotEmpty)
+    final auraImage =
+        (tokens.dynamicCoverTheme &&
+            trimmedPath != null &&
+            trimmedPath.isNotEmpty)
         ? NowPlayingPaletteService.peekAuraImage((
             trimmedPath,
             track?.fileModified,
@@ -1339,6 +1166,7 @@ class DesktopAmbientMeshNowPlaying extends StatelessWidget {
           children: [
             Positioned.fill(
               child: AmbientMeshBackdrop(
+                key: ValueKey(tokens.dynamicCoverTheme),
                 spec: meshSpec,
                 isForeground: isForeground,
                 auraImage: auraImage,
@@ -1362,7 +1190,8 @@ class DesktopAmbientMeshNowPlaying extends StatelessWidget {
                                 ),
                               ),
                             )
-                          : LayoutBuilder(
+                          : DesktopLyricsStage(
+                              visible: showLyrics,
                               builder: (context, constraints) {
                                 final wide = constraints.maxWidth >= 720;
                                 final compact = constraints.maxHeight < 520;
@@ -1477,26 +1306,31 @@ class DesktopAmbientMeshNowPlaying extends StatelessWidget {
                                   ),
                                 );
 
-                                if (!wide) {
-                                  return SingleChildScrollView(
-                                    primary: false,
-                                    child: Column(
-                                      children: [
-                                        artBox,
-                                        const SizedBox(height: 16),
-                                        ConstrainedBox(
-                                          constraints: const BoxConstraints(
-                                            maxWidth: 480,
+                                if (!wide || !showLyrics) {
+                                  return Center(
+                                    child: SingleChildScrollView(
+                                      primary: false,
+                                      child: Column(
+                                        children: [
+                                          artBox,
+                                          const SizedBox(height: 16),
+                                          ConstrainedBox(
+                                            constraints: const BoxConstraints(
+                                              maxWidth: 480,
+                                            ),
+                                            child: console,
                                           ),
-                                          child: console,
-                                        ),
-                                        const SizedBox(height: 18),
-                                        Container(
-                                          height: constraints.maxHeight * 0.72,
-                                          padding: const EdgeInsets.all(16),
-                                          child: const SyncedLyricsView(),
-                                        ),
-                                      ],
+                                          if (showLyrics) ...[
+                                            const SizedBox(height: 18),
+                                            Container(
+                                              height:
+                                                  constraints.maxHeight * 0.72,
+                                              padding: const EdgeInsets.all(16),
+                                              child: const SyncedLyricsView(),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
                                     ),
                                   );
                                 }
@@ -1547,4 +1381,23 @@ class DesktopAmbientMeshNowPlaying extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Animate only the stage so toolbar focus survives a visibility change.
+class DesktopLyricsStage extends StatelessWidget {
+  const DesktopLyricsStage({
+    super.key,
+    required this.visible,
+    required this.builder,
+  });
+
+  final bool visible;
+  final LayoutWidgetBuilder builder;
+
+  @override
+  Widget build(BuildContext context) => DesktopEntrance(
+    key: ValueKey(visible),
+    offset: 6,
+    child: LayoutBuilder(builder: builder),
+  );
 }

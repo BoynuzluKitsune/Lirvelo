@@ -1,3 +1,4 @@
+import 'package:lirvelo/ui/components/action_icons.dart';
 import 'dart:math' as math;
 
 import 'package:lirvelo/l10n/app_strings.dart';
@@ -51,10 +52,10 @@ class NowPlayingStylePicker extends StatelessWidget {
 }
 
 IconData _styleIcon(NowPlayingStyle style) => switch (style) {
-  NowPlayingStyle.classic => Icons.album_rounded,
+  NowPlayingStyle.classic => ActionIcons.albumActive,
   NowPlayingStyle.fullBleed => Icons.crop_free_rounded,
   NowPlayingStyle.minimalFocus => Icons.crop_square_rounded,
-  NowPlayingStyle.lyricsFirst => Icons.notes_rounded,
+  NowPlayingStyle.lyricsFirst => ActionIcons.lyricsFirst,
   NowPlayingStyle.ambientMesh => Icons.gradient_rounded,
 };
 

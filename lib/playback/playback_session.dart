@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:lirvelo/playback/playback_debug.dart';
 import 'package:lirvelo/playback/queue_manager.dart';
 
 class PlaybackSession {
@@ -230,6 +232,7 @@ class PlaybackSessionStore {
         positionMs: positionMs < 0 ? 0 : positionMs,
       ).encode();
       await _atomicWriteFile(_positionFile, payload);
+      if (kDebugMode) PlaybackDebug.positionWrites++;
     });
     _pending = write.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return write;

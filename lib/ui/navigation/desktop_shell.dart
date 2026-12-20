@@ -1,3 +1,5 @@
+import 'package:lirvelo/playback/playback_backend.dart' show PlaybackStateData;
+import 'package:lirvelo/ui/components/action_icons.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -370,6 +372,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(stringsProvider);
+    ref.listen(playbackControllerProvider.select((s) => s.value?.errorMessage), (_, error) {
+      if (error == PlaybackStateData.identityFailure) {
+        LirveloToast.show(ToastMessage(content: Text(strings.playbackSyncFailed)));
+      }
+    });
     final tokens = LirveloThemeTokens.of(context);
     final brightness = Theme.of(context).brightness;
     syncDesktopWindowTheme(tokens, brightness);
@@ -632,7 +639,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                   ),
                                   (
                                     1,
-                                    Icons.album_outlined,
+                                    ActionIcons.albumInactive,
                                     strings.desktopNavAlbums,
                                   ),
                                   (
@@ -642,7 +649,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                   ),
                                   (
                                     3,
-                                    Icons.folder_outlined,
+                                    ActionIcons.folderInactive,
                                     strings.desktopNavFolders,
                                   ),
                                 ])
@@ -662,7 +669,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                   children: [
                                     Expanded(
                                       child: _SidebarLink(
-                                        icon: Icons.queue_music_rounded,
+                                        icon: ActionIcons.queue,
                                         title: strings.tabPlaylists,
                                         active:
                                             widget.index == 1 &&
@@ -708,7 +715,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                   ],
                                 ),
                                 _SidebarLink(
-                                  icon: Icons.favorite_rounded,
+                                  icon: ActionIcons.favoriteOn,
                                   iconColor: tokens.secondaryAccentColor,
                                   title: _favoritesCount > 0
                                       ? '${strings.smartFavorites} ($_favoritesCount)'
@@ -845,7 +852,7 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
                                 const SizedBox(height: 6),
 
                                 _SidebarLink(
-                                  icon: Icons.settings_outlined,
+                                  icon: ActionIcons.settingsInactive,
                                   title: strings.tabSettings,
                                   active: widget.index == 2,
                                   wide: showExpandedSidebar,
@@ -1185,7 +1192,9 @@ class _DesktopResizeDividerState extends State<_DesktopResizeDivider> {
                   borderRadius: BorderRadius.circular(2),
                   color: active
                       ? tokens.accentColor.withValues(alpha: 0.85)
-                      : tokens.borderColor.withValues(alpha: 0.35),
+                      : MediaQuery.highContrastOf(context)
+                      ? tokens.textColor
+                      : tokens.borderColor.withValues(alpha: 0.7),
                 ),
               ),
             ),

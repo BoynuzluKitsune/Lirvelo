@@ -50,6 +50,14 @@ class JustAudioMediaKit extends JustAudioPlatform {
 
   // Lirvelo has one music player. Preserve its filters across just_audio
   // releasing and recreating the underlying player on idle transitions.
+  static MediaKitPlayer? get activePlayer {
+    final backend = JustAudioPlatform.instance;
+    return backend is JustAudioMediaKit ? backend.singlePlayer : null;
+  }
+
+  MediaKitPlayer? get singlePlayer =>
+      _players.length == 1 ? _players.values.single : null;
+
   static String _filters = '';
   static Future<void> setAudioFilters(String graph) async {
     if (_filters == graph) return;

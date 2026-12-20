@@ -6,6 +6,7 @@ import 'package:just_audio_media_kit/just_audio_media_kit.dart';
 import 'package:just_audio_platform_interface/just_audio_platform_interface.dart';
 import 'package:logging/logging.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:universal_platform/universal_platform.dart';
 import 'src/set_property.dart';
 
 /// An [AudioPlayerPlatform] which wraps `package:media_kit`'s [Player]
@@ -47,30 +48,58 @@ class MediaKitPlayer extends AudioPlayerPlatform {
   int? _requestedIndex;
   Completer<void>? _jumpAck;
   bool _released = false;
-  Duration jumpAckTimeout = const Duration(seconds: 10);
+  // Both attempts must finish before the Windows handler's seek timeout.
+  Duration jumpAckTimeout = UniversalPlatform.isWindows
+      ? const Duration(milliseconds: 750)
+      : const Duration(seconds: 10);
 
-  bool _matchesExpectedMedia(String? filename, Media? media) {
-    if (filename == null || filename.isEmpty || media == null) return true;
-    String baseName(String raw) {
-      final decoded = Uri.tryParse(raw)?.path ?? raw;
-      final normalized = decoded.replaceAll('\\', '/');
-      final idx = normalized.lastIndexOf('/');
-      return (idx >= 0 ? normalized.substring(idx + 1) : normalized)
-          .toLowerCase();
+  // mpv returns a filesystem path. Decode file URIs only, never literal
+  // percent signs or '#' in a Windows filename.
+  static String normalizedPath(String value) {
+    var path = value;
+    if (value.toLowerCase().startsWith('file:')) {
+      final uri = Uri.parse(value);
+      final windows =
+          uri.host.isNotEmpty || RegExp(r'^/[a-zA-Z]:/').hasMatch(uri.path);
+      path = uri.toFilePath(windows: windows);
     }
-    return baseName(filename) == baseName(media.uri);
+    final win = RegExp(r'^[a-zA-Z]:[\\/]|^[\\/]{2}').hasMatch(path);
+    if (!win) return path;
+    return Uri.file(path, windows: true)
+        .normalizePath()
+        .toFilePath(windows: true)
+        .toLowerCase();
+  }
+
+  Stream<int> get playlistIndices =>
+      _player.stream.playlist.map((p) => p.index);
+
+  Future<bool> matchesPlayingTrack(int index, String expectedPath) async {
+    if (_released || !_mediaOpened || _mutatingPlaylist > 0) return false;
+    final generation = _transitionGeneration;
+    if (await playingIndex(_player) != index || _released) return false;
+    final path = await playingPath(_player);
+    if (_released ||
+        path.isEmpty ||
+        normalizedPath(path) != normalizedPath(expectedPath)) {
+      return false;
+    }
+    // Never combine an index from one file with the path of the next.
+    return await playingIndex(_player) == index &&
+        !_released &&
+        generation == _transitionGeneration &&
+        _mutatingPlaylist == 0;
   }
 
   Future<bool> _isNativeConfirmed(int index) async {
-    if (_released || !_mediaOpened || _mutatingPlaylist > 0) return false;
-    final medias = _player.state.playlist.medias;
-    if (index < 0 || index >= medias.length) return false;
-    if (_player.state.playlist.index != index) return false;
-    final actual = await playingIndex(_player);
-    if (actual != index) return false;
-    final filename = await playingFilename(_player);
-    return _matchesExpectedMedia(filename, medias[index]);
+    final list = _player.state.playlist;
+    if (index < 0 || index >= list.medias.length || list.index != index) {
+      return false;
+    }
+    return matchesPlayingTrack(index, list.medias[index].uri);
   }
+
+  Future<void> refreshPlayingIndex() => _onPlaylist(_player.state.playlist);
 
   bool get _acceptEvents =>
       !_released &&
@@ -474,6 +503,7 @@ class MediaKitPlayer extends AudioPlayerPlatform {
             }
             if (stale()) return;
           }
+          if (stale()) return;
           if (!confirmed) {
             throw StateError('Native player failed to confirm index $index');
           }
@@ -531,8 +561,9 @@ class MediaKitPlayer extends AudioPlayerPlatform {
         final addedIndex = currentLength - 1;
         if (insertAt >= 0 && insertAt < addedIndex) {
           await _player.move(addedIndex, insertAt);
-          insertAt++;
         }
+        // Advance even when add already placed the child at the tail.
+        insertAt++;
       }
     } finally {
       _mutatingPlaylist--;

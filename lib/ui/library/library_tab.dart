@@ -1,3 +1,4 @@
+import 'package:lirvelo/ui/components/action_icons.dart';
 import 'package:lirvelo/ui/components/motion_switcher.dart';
 import 'package:lirvelo/ui/components/motion_routes.dart';
 import 'package:lirvelo/ui/components/motion_bottom_sheet.dart';
@@ -515,6 +516,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
             mainAxisSize: MainAxisSize.min,
             children: [
               LirveloLogoMark(
+                tight: true,
                 size: 48,
                 upperColor: tokens.textColor.withValues(alpha: 0.8),
                 lowerColor: tokens.accentColor,
@@ -558,6 +560,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                       ),
                       alignment: Alignment.center,
                       child: LirveloLogoMark(
+                        tight: true,
                         size: 46,
                         upperColor: tokens.textColor,
                         lowerColor: tokens.accentColor,
@@ -590,8 +593,8 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                           : libraryNotifier.requestPermission,
                       icon: Icon(
                         permanent
-                            ? Icons.settings_rounded
-                            : Icons.folder_open_rounded,
+                            ? ActionIcons.settingsActive
+                            : ActionIcons.openFolder,
                         size: 18,
                       ),
                       label: Text(
@@ -862,9 +865,8 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                       ),
                       if (filteredTracks.isNotEmpty) ...[
                         _headerActionButton(
-                          icon: Icons.shuffle_rounded,
+                          icon: ActionIcons.shuffle,
                           color: tokens.accentColor,
-                          tokens: tokens,
                           tooltip: strings.shuffleAll,
                           onPressed: () {
                             HapticFeedback.lightImpact();
@@ -876,11 +878,10 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                         const SizedBox(width: 6),
                       ],
                       _headerActionButton(
-                        icon: _searchExpanded ? Icons.close : Icons.search,
+                        icon: _searchExpanded ? Icons.close : ActionIcons.search,
                         color: _searchExpanded
                             ? tokens.accentColor
                             : tokens.textColor,
-                        tokens: tokens,
                         tooltip: _searchExpanded
                             ? strings.close
                             : strings.searchPlaceholder,
@@ -904,7 +905,6 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                         color: library.scanning
                             ? tokens.accentColor
                             : tokens.textColor,
-                        tokens: tokens,
                         tooltip: strings.scanButton,
                         onPressed: libraryNotifier.scan,
                       ),
@@ -932,7 +932,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                           fontSize: 14,
                         ),
                         prefixIcon: Icon(
-                          Icons.search,
+                          ActionIcons.search,
                           color: tokens.subtextColor,
                           size: 20,
                         ),
@@ -1280,7 +1280,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
             );
           },
           leading: Icon(
-            Icons.folder_rounded,
+            ActionIcons.folderActive,
             size: 36,
             color: tokens.accentColor,
           ),
@@ -1301,7 +1301,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
             style: TextStyle(fontSize: 12, color: tokens.subtextColor),
           ),
           trailing: PopupMenuButton<String>(
-            icon: Icon(Icons.more_vert, color: tokens.subtextColor),
+            icon: Icon(ActionIcons.more, color: tokens.subtextColor),
             onSelected: (val) {
               if (val == 'play_all') {
                 ref
@@ -1331,7 +1331,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                 value: 'play_all',
                 child: Row(
                   children: [
-                    const Icon(Icons.play_arrow_rounded, size: 20),
+                    const Icon(ActionIcons.play, size: 20),
                     const SizedBox(width: 8),
                     Text(strings.playAll),
                   ],
@@ -1341,7 +1341,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                 value: 'shuffle',
                 child: Row(
                   children: [
-                    const Icon(Icons.shuffle_rounded, size: 20),
+                    const Icon(ActionIcons.shuffle, size: 20),
                     const SizedBox(width: 8),
                     Text(strings.shuffleAll),
                   ],
@@ -1351,7 +1351,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                 value: 'add_to_playlist',
                 child: Row(
                   children: [
-                    const Icon(Icons.playlist_add_rounded, size: 20),
+                    const Icon(ActionIcons.addToPlaylist, size: 20),
                     const SizedBox(width: 8),
                     Text(strings.addToPlaylist),
                   ],
@@ -1362,7 +1362,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                 child: Row(
                   children: [
                     Icon(
-                      Icons.favorite_rounded,
+                      ActionIcons.favoriteOn,
                       size: 20,
                       color: tokens.secondaryAccentColor,
                     ),
@@ -1451,7 +1451,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                   ),
                   IconButton(
                     icon: Icon(
-                      Icons.favorite_rounded,
+                      ActionIcons.favoriteOn,
                       color: tokens.secondaryAccentColor,
                     ),
                     onPressed: () =>
@@ -1481,7 +1481,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                             .read(playbackControllerProvider.notifier)
                             .playTrackList(folder.tracks, 0);
                       },
-                      icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                      icon: const Icon(ActionIcons.play, size: 17),
                       label: Text(
                         strings.playAll,
                         maxLines: 1,
@@ -1513,7 +1513,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                             .playShuffled(folder.tracks);
                       },
                       icon: Icon(
-                        Icons.shuffle_rounded,
+                        ActionIcons.shuffle,
                         size: 16,
                         color: tokens.accentColor,
                       ),
@@ -1550,7 +1550,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                         ),
                       ),
                       icon: Icon(
-                        Icons.playlist_add_rounded,
+                        ActionIcons.addToPlaylist,
                         size: 17,
                         color: tokens.accentColor,
                       ),
@@ -1589,16 +1589,13 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
   Widget _headerActionButton({
     required IconData icon,
     required Color color,
-    required LirveloThemeTokens tokens,
     required String tooltip,
     required VoidCallback onPressed,
   }) {
-    final primary = icon == Icons.shuffle_rounded;
     return IconButton(
       style: IconButton.styleFrom(
         minimumSize: const Size.square(48),
-        backgroundColor: primary ? tokens.accentColor : null,
-        foregroundColor: primary ? tokens.onAccentColor : color,
+        foregroundColor: color,
       ),
       iconSize: 23,
       icon: Icon(icon),
@@ -1644,6 +1641,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                 ),
                 alignment: Alignment.center,
                 child: LirveloLogoMark(
+                  tight: true,
                   size: 42,
                   upperColor: tokens.textColor.withValues(alpha: 0.8),
                   lowerColor: tokens.accentColor,
@@ -1957,7 +1955,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                                         child: PopupMenuButton<String>(
                                           padding: EdgeInsets.zero,
                                           icon: Icon(
-                                            Icons.more_vert,
+                                            ActionIcons.more,
                                             color: tokens.subtextColor,
                                             size: 19,
                                           ),
@@ -2045,7 +2043,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                                               child: Row(
                                                 children: [
                                                   const Icon(
-                                                    Icons.playlist_add_rounded,
+                                                    ActionIcons.addToPlaylist,
                                                     size: 18,
                                                   ),
                                                   const SizedBox(width: 8),
@@ -2058,7 +2056,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                                               child: Row(
                                                 children: [
                                                   Icon(
-                                                    Icons.favorite_rounded,
+                                                    ActionIcons.favoriteOn,
                                                     size: 18,
                                                     color: tokens
                                                         .secondaryAccentColor,
@@ -2794,7 +2792,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                   IconButton(
                     visualDensity: VisualDensity.compact,
                     icon: Icon(
-                      Icons.favorite_rounded,
+                      ActionIcons.favoriteOn,
                       color: tokens.secondaryAccentColor,
                       size: 20,
                     ),
@@ -2822,7 +2820,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                             .read(playbackControllerProvider.notifier)
                             .playTrackList(tracks, 0);
                       },
-                      icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                      icon: const Icon(ActionIcons.play, size: 17),
                       label: Text(
                         strings.playAll,
                         maxLines: 1,
@@ -2854,7 +2852,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                             .playShuffled(tracks);
                       },
                       icon: Icon(
-                        Icons.shuffle_rounded,
+                        ActionIcons.shuffle,
                         size: 16,
                         color: tokens.accentColor,
                       ),
@@ -2887,7 +2885,7 @@ class _LibraryTabState extends ConsumerState<LibraryTab>
                         showAddToPlaylistSheet(context, tracks: tracks),
                       ),
                       icon: Icon(
-                        Icons.playlist_add_rounded,
+                        ActionIcons.addToPlaylist,
                         size: 17,
                         color: tokens.accentColor,
                       ),

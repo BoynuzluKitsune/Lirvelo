@@ -59,7 +59,7 @@ bool shouldEnableAudioOffload({
   if (equalizerEnabled) return false;
   if (replayGainMode != ReplayGainMode.off) return false;
   if (replayGainPreAmpDb.abs() > 0.001) return false;
-  if ((playbackSpeed - 1.0).abs() > 0.001) return false;
+  if (playbackSpeed != 1.0) return false;
   return true;
 }
 
@@ -110,13 +110,13 @@ class JustAudioBackend implements PlaybackBackend {
         : null;
     final initialOffload = await _readInitialOffloadActive();
     final handler = Platform.isWindows
-        ? LirveloAudioHandler(readSkipSeconds: readSkipSeconds)
+        ? (LirveloAudioHandler(readSkipSeconds: readSkipSeconds)..setDbPath(dbPath))
         : await AudioService.init(
             builder: () => LirveloAudioHandler(
               readSkipSeconds: readSkipSeconds,
               audioLoadConfiguration: loadConfig,
               androidAudioOffloadActive: initialOffload,
-            ),
+            )..setDbPath(dbPath),
             config: const AudioServiceConfig(
               androidNotificationChannelId: 'com.lirvelo.app.playback',
               androidNotificationChannelName: 'Lirvelo Playback Controls',
@@ -127,7 +127,6 @@ class JustAudioBackend implements PlaybackBackend {
               artDownscaleHeight: 256,
             ),
           );
-    handler.setDbPath(dbPath);
     return JustAudioBackend._(handler);
   }
 

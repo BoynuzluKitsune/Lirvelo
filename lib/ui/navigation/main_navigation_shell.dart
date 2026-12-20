@@ -1,3 +1,4 @@
+import 'package:lirvelo/ui/components/action_icons.dart';
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform;
 import 'package:lirvelo/ui/components/motion_tween.dart';
@@ -214,9 +215,9 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
                                         _buildNavItem(
                                           index: 0,
                                           currentIndex: navState.currentTab,
-                                          icon: Icons.library_music_outlined,
+                                          icon: ActionIcons.libraryInactive,
                                           activeIcon:
-                                              Icons.library_music_rounded,
+                                              ActionIcons.libraryActive,
                                           label: strings.tabLibrary,
                                           tokens: tokens,
                                           onTap: () => navNotifier.selectTab(0),
@@ -224,8 +225,8 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
                                         _buildNavItem(
                                           index: 1,
                                           currentIndex: navState.currentTab,
-                                          icon: Icons.queue_music_outlined,
-                                          activeIcon: Icons.queue_music_rounded,
+                                          icon: ActionIcons.playlistsInactive,
+                                          activeIcon: ActionIcons.queue,
                                           label: strings.tabPlaylists,
                                           tokens: tokens,
                                           onTap: () => navNotifier.selectTab(1),
@@ -233,8 +234,8 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
                                         _buildNavItem(
                                           index: 2,
                                           currentIndex: navState.currentTab,
-                                          icon: Icons.settings_outlined,
-                                          activeIcon: Icons.settings_rounded,
+                                          icon: ActionIcons.settingsInactive,
+                                          activeIcon: ActionIcons.settingsActive,
                                           label: strings.tabSettings,
                                           tokens: tokens,
                                           onTap: () => navNotifier.selectTab(2),

@@ -61,7 +61,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   bool _sessionRestored = false;
   bool _notificationPermissionPrompted = false;
 
-  static const Duration positionSaveCadence = Duration(seconds: 45);
+  static const Duration positionSaveCadence = Duration(seconds: 60);
 
   String? _lastWidgetFingerprint;
   int _widgetPlaylistsRevision = 0;
@@ -703,6 +703,13 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     return false;
   }
 
+  void checkpointPlayingPosition() {
+    final latest = state.value;
+    if (latest != null && latest.isPlaying) {
+      _schedulePositionSave(latest, immediate: true);
+    }
+  }
+
   void _schedulePositionSave(PlaybackStateData data, {required bool immediate}) {
     if (_disposed || _dbPath == null || data.queue.isEmpty) return;
 
@@ -732,7 +739,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
         _trailingSaveTimer = null;
         _lastSaveTime = sessionClock();
         final latest = state.value;
-        if (latest != null && latest.queue.isNotEmpty) {
+        if (latest != null && latest.isPlaying && latest.queue.isNotEmpty) {
           unawaited(_savePositionState(latest));
         }
       });
@@ -740,6 +747,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   }
 
   Future<void> _savePositionState(PlaybackStateData data) async {
+    if (data.queue.any((track) => track.id < 0)) return;
     if (_disposed || _dbPath == null || data.queue.isEmpty) return;
     try {
       await writeSessionPosition(
@@ -753,6 +761,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   }
 
   Future<void> _saveState(PlaybackStateData data) async {
+    if (data.queue.any((track) => track.id < 0)) return;
     if (_disposed || _dbPath == null) return;
     try {
       await writeSessionSnapshot(

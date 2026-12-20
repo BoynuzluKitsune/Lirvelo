@@ -1,3 +1,5 @@
+import 'package:lirvelo/ui/components/action_icons.dart';
+
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart'
@@ -665,8 +667,8 @@ class MinimalFocusNowPlayingMobile extends ConsumerWidget {
                         IconButton(
                           icon: Icon(
                             topTab == 1
-                                ? Icons.album_outlined
-                                : Icons.notes_rounded,
+                                ? ActionIcons.albumInactive
+                                : ActionIcons.lyricsOff,
                             size: 20,
                             color: topTab == 1
                                 ? tokens.accentColor
@@ -679,10 +681,7 @@ class MinimalFocusNowPlayingMobile extends ConsumerWidget {
                               : strings.lyricsTab,
                         ),
                         IconButton(
-                          icon: Icon(
-                            Icons.more_horiz_rounded,
-                            color: tokens.textColor,
-                          ),
+                          icon: Icon(ActionIcons.more, color: tokens.textColor),
                           onPressed: actions.onShowMoreMenu,
                           tooltip: strings.tooltipMore,
                         ),
@@ -775,7 +774,7 @@ class MinimalFocusNowPlayingMobile extends ConsumerWidget {
       favorite: isFavorite,
       child: IconButton(
         icon: Icon(
-          isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+          isFavorite ? ActionIcons.favoriteOn : ActionIcons.favoriteOff,
           size: 20,
           color: isFavorite ? tokens.accentColor : tokens.subtextColor,
         ),
@@ -1085,8 +1084,8 @@ class LyricsFirstNowPlayingMobile extends StatelessWidget {
                                 padding: EdgeInsets.zero,
                                 icon: Icon(
                                   isFavorite
-                                      ? Icons.favorite_rounded
-                                      : Icons.favorite_border_rounded,
+                                      ? ActionIcons.favoriteOn
+                                      : ActionIcons.favoriteOff,
                                   size: 20,
                                   color: isFavorite
                                       ? tokens.accentColor
@@ -1107,7 +1106,7 @@ class LyricsFirstNowPlayingMobile extends StatelessWidget {
                               ),
                               padding: EdgeInsets.zero,
                               icon: Icon(
-                                Icons.more_vert_rounded,
+                                ActionIcons.more,
                                 size: 21,
                                 color: tokens.textColor,
                               ),
@@ -1149,7 +1148,7 @@ class LyricsFirstNowPlayingMobile extends StatelessWidget {
                               ),
                               IconButton(
                                 icon: Icon(
-                                  Icons.queue_music_rounded,
+                                  ActionIcons.queue,
                                   size: 20,
                                   color: tokens.subtextColor,
                                 ),
@@ -1324,7 +1323,7 @@ class AmbientMeshNowPlayingMobile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fallbackSpot = track != null
+    final fallbackSpot = tokens.dynamicCoverTheme && track != null
         ? DesktopSleeve.spotColor(
             ArtworkThumbnail.sleeveFor(track!.album, track!.title),
           )
@@ -1335,7 +1334,10 @@ class AmbientMeshNowPlayingMobile extends StatelessWidget {
       fallbackSpotColor: fallbackSpot,
     );
     final trimmedPath = coverPath?.trim();
-    final auraImage = (trimmedPath != null && trimmedPath.isNotEmpty)
+    final auraImage =
+        (tokens.dynamicCoverTheme &&
+            trimmedPath != null &&
+            trimmedPath.isNotEmpty)
         ? NowPlayingPaletteService.peekAuraImage((
             trimmedPath,
             track?.fileModified,
@@ -1350,6 +1352,7 @@ class AmbientMeshNowPlayingMobile extends StatelessWidget {
         children: [
           Positioned.fill(
             child: AmbientMeshBackdrop(
+              key: ValueKey(tokens.dynamicCoverTheme),
               spec: meshSpec,
               isForeground: isForeground,
               auraImage: auraImage,

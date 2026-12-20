@@ -33,6 +33,21 @@ class _DelayedNative extends PlatformPlayer {
     playlistController.add(list);
   }
 
+  @override
+  Future<void> add(Media media) async {
+    state = state.copyWith(
+        playlist: Playlist([...state.playlist.medias, media],
+            index: state.playlist.index));
+  }
+
+  @override
+  Future<void> move(int from, int to) async {
+    final entries = [...state.playlist.medias];
+    entries.insert(to, entries.removeAt(from));
+    state = state.copyWith(
+        playlist: Playlist(entries, index: state.playlist.index));
+  }
+
   void emitStaleEvents() {
     playlistController.add(Playlist(state.playlist.medias, index: 1));
     durationController.add(const Duration(seconds: 101));
@@ -89,6 +104,56 @@ LoadRequest _load(String name) => LoadRequest(
     );
 
 void main() {
+  test('full Windows paths preserve folder identity and literal URI characters',
+      () {
+    final normalize = MediaKitPlayer.normalizedPath;
+    expect(normalize('file:///C:/music/dir%20A/100%25%23.wav'),
+        normalize(r'c:\Music\dir A\100%#.wav'));
+    expect(normalize('C:/one/same.wav'), isNot(normalize('C:/two/same.wav')));
+    expect(normalize('C:/one/../two/same.wav'), normalize('c:/two/same.wav'));
+  });
+
+  test('batch append and insertion preserve source order and duplicate slots',
+      () async {
+    final native = _DelayedNative()
+      ..releaseOpen.complete()
+      ..releaseJump.complete();
+    final adapter =
+        MediaKitPlayer('append', player: Player(platformPlayer: native));
+    addTearDown(adapter.release);
+    await adapter.load(_load('queue'));
+    final original = native.state.playlist.medias.map((m) => m.uri).toList();
+    Future<void> insert(int index, List<String> folders) async {
+      final children = [
+        for (final (i, dir) in folders.indexed)
+          ProgressiveAudioSourceMessage(
+              id: '$index-$i', uri: 'file:///C:/music/$dir/same.wav')
+      ];
+      await adapter.concatenatingInsertAll(ConcatenatingInsertAllRequest(
+          id: 'queue',
+          index: index,
+          children: children,
+          shuffleOrder:
+              List.generate(original.length + children.length, (i) => i)));
+      original.insertAll(index, children.map((c) => Media(c.uri).uri));
+      expect(native.state.playlist.medias.map((m) => m.uri),
+          orderedEquals(original));
+    }
+
+    await insert(24, ['a', 'b', 'b', 'c']);
+    await insert(2, ['d', 'e']);
+    for (final (i, ms) in [0, 50, 300, 500].indexed) {
+      await Future<void>.delayed(Duration(milliseconds: ms));
+      await adapter
+          .seek(SeekRequest(index: 26 + i, position: Duration.zero))
+          .timeout(const Duration(seconds: 2));
+      expect(
+          await adapter.matchesPlayingTrack(26 + i, original[26 + i]), isTrue);
+      expect(
+          await adapter.matchesPlayingTrack(27 + i, original[26 + i]), isFalse);
+    }
+  });
+
   test('10 second load fallback releases just_audio loading state', () async {
     final native = _DelayedNative()..buffering = true;
     native.releaseOpen.complete();
@@ -173,7 +238,8 @@ void main() {
     expect(native.jumps, [1, 20]);
   });
 
-  test('failed or unconfirmed native jump recovers for subsequent request without corrupting index',
+  test(
+      'failed or unconfirmed native jump recovers for subsequent request without corrupting index',
       () async {
     final native = _DelayedNative();
     native.releaseOpen.complete();

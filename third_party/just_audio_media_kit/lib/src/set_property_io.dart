@@ -9,10 +9,13 @@ Future<int?> playingIndex(Player player) async {
   return int.tryParse(await native.getProperty('playlist-playing-pos'));
 }
 
-Future<String?> playingFilename(Player player) async {
+Future<String> playingPath(Player player) async {
   final native = player.platform;
-  if (native is! NativePlayer) return null;
-  return native.getProperty('filename');
+  if (native is! NativePlayer) {
+    final list = player.state.playlist;
+    return list.medias[list.index].uri;
+  }
+  return native.getProperty('path');
 }
 
 Future<void> setProperty(Player player, String key, dynamic value) async {

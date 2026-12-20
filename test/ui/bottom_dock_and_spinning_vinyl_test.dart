@@ -105,9 +105,8 @@ void main() {
             child: MaterialApp(
               theme: LirveloThemePalette.wada255.dark.toThemeData(),
               builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(
-                  context,
-                ).copyWith(textScaler: TextScaler.linear(scale)),
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: TextScaler.linear(scale)),
                 child: child!,
               ),
               home: const MainNavigationShell(),
@@ -122,7 +121,9 @@ void main() {
       final dockFinder = find.byKey(const Key('floating_nav_dock'));
       final dockRect = tester.getRect(dockFinder);
       final dockInnerRect = tester.getRect(
-        find.descendant(of: dockFinder, matching: find.byType(DecoratedBox)).first,
+        find
+            .descendant(of: dockFinder, matching: find.byType(DecoratedBox))
+            .first,
       );
       final miniCard = find
           .descendant(
@@ -137,6 +138,17 @@ void main() {
 
       expect(dockInnerRect.height, inInclusiveRange(52.0, 56.0));
       expect(miniRect.height, inInclusiveRange(58.0, 64.0));
+      final play = find.byKey(const Key('mini_player_play_button'));
+      final decoration =
+          tester.widget<Container>(play).decoration as BoxDecoration;
+      expect(decoration.shape, BoxShape.circle);
+      final action = tester.widget<IconButton>(
+        find.descendant(of: play, matching: find.byType(IconButton)),
+      );
+      expect(
+        action.style!.shape!.resolve({WidgetState.focused}),
+        isA<CircleBorder>(),
+      );
       expect(playRect.width, inInclusiveRange(40.0, 44.0));
       expect(playRect.height, inInclusiveRange(40.0, 44.0));
       expect(dockRect.bottom - miniRect.top, lessThan(132.0));
@@ -159,16 +171,13 @@ void main() {
               ),
             ),
             lyricsControllerProvider.overrideWith(_StubLyricsNotifier.new),
-            stringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
-            ),
+            stringsProvider.overrideWithValue(const AppStrings(AppLanguage.en)),
           ],
           child: MaterialApp(
             theme: LirveloThemePalette.wada255.dark.toThemeData(),
             builder: (context, child) => MediaQuery(
-              data: MediaQuery.of(
-                context,
-              ).copyWith(textScaler: const TextScaler.linear(2.0)),
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: const TextScaler.linear(2.0)),
               child: child!,
             ),
             home: Scaffold(
@@ -250,9 +259,8 @@ void main() {
             themeAnimationDuration: Duration.zero,
             theme: tokens.toThemeData(),
             builder: (context, child) => MediaQuery(
-              data: MediaQuery.of(
-                context,
-              ).copyWith(disableAnimations: disableAnimations),
+              data: MediaQuery.of(context)
+                  .copyWith(disableAnimations: disableAnimations),
               child: child!,
             ),
             home: TickerMode(
@@ -358,9 +366,7 @@ void main() {
               ),
             ),
             lyricsControllerProvider.overrideWith(_StubLyricsNotifier.new),
-            stringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
-            ),
+            stringsProvider.overrideWithValue(const AppStrings(AppLanguage.en)),
           ],
           child: MaterialApp(
             theme: LirveloThemePalette.wada255.dark.toThemeData(),
@@ -395,9 +401,7 @@ void main() {
             ),
             lyricsControllerProvider.overrideWith(_StubLyricsNotifier.new),
             desktopRootsProvider.overrideWith(_EmptyRootsNotifier.new),
-            stringsProvider.overrideWithValue(
-              const AppStrings(AppLanguage.en),
-            ),
+            stringsProvider.overrideWithValue(const AppStrings(AppLanguage.en)),
           ],
           child: MaterialApp(
             theme: LirveloThemePalette.wada255.dark.toThemeData(),

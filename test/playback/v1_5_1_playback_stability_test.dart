@@ -47,7 +47,10 @@ class _FakePlayer extends AudioPlayer {
   int? get currentIndex => _index;
 
   @override
-  double get speed => 1.0;
+  double get speed => _speed;
+  double _speed = 1.0;
+  Completer<void>? stopGate;
+  final stopStarted = Completer<void>();
 
   @override
   List<AudioSource> get audioSources => _sources;
@@ -163,6 +166,14 @@ class _FakePlayer extends AudioPlayer {
   @override
   Future<void> stop() async {
     stops++;
+    if (!stopStarted.isCompleted) stopStarted.complete();
+    if (stopGate != null) {
+      await stopGate!.future;
+      _sources.clear();
+      _index = null;
+      _position = Duration.zero;
+      _speed = 1;
+    }
     _playing = false;
     _processingState = ProcessingState.idle;
     _stateController.add(PlayerState(false, _processingState));
@@ -191,7 +202,7 @@ class _FakePlayer extends AudioPlayer {
   Future<void> setVolume(double volume) async {}
 
   @override
-  Future<void> setSpeed(double speed) async {}
+  Future<void> setSpeed(double speed) async => _speed = speed;
 
   @override
   Future<void> dispose() async {
@@ -232,6 +243,37 @@ void main() {
   tearDownAll(() async {
     if (tempDir.existsSync()) {
       await tempDir.delete(recursive: true);
+    }
+  });
+
+  test('18 skips followed by single steps retain duplicate queue slots', () async {
+    final player = _FakePlayer();
+    final handler = LirveloAudioHandler.withPlayer(player);
+    addTearDown(handler.dispose);
+    await handler.readyForTest;
+    final tracks = List.generate(24, (i) => _track(i + 1, audioFile.path));
+    tracks[19] = tracks[18];
+    await handler.setQueue(tracks);
+    void check(int slot) {
+      expect(player.currentIndex, slot);
+      expect(handler.currentState.currentIndex, slot);
+      expect(handler.currentState.currentTrack, tracks[slot]);
+      expect(handler.mediaItem.value?.title, tracks[slot].title);
+    }
+
+    await Future.wait([
+      for (var i = 0; i < 18; i++) handler.skipToNext(),
+    ]).timeout(const Duration(seconds: 5));
+    check(18);
+    var index = 18;
+    for (final delta in [1, -1]) {
+      for (final delay in [0, 50, 300, 500, 0]) {
+        await Future<void>.delayed(Duration(milliseconds: delay));
+        await (delta > 0 ? handler.skipToNext() : handler.skipToPrevious())
+            .timeout(const Duration(seconds: 3));
+        index += delta;
+        check(index);
+      }
     }
   });
 
@@ -406,6 +448,44 @@ void main() {
     },
   );
 
+  test('resume during idle stop waits and restores the paused player', () async {
+    final player = _FakePlayer()..stopGate = Completer<void>();
+    final handler = LirveloAudioHandler.withPlayer(player);
+    addTearDown(() async {
+      if (!player.stopGate!.isCompleted) player.stopGate!.complete();
+      await handler.dispose();
+    });
+    handler.idlePauseReleaseDuration = const Duration(milliseconds: 10);
+    final tracks = [_track(1, audioFile.path), _track(2, audioFile.path)];
+    const position = Duration(seconds: 42);
+    await handler.setQueue(tracks, initialIndex: 1, initialPosition: position);
+    await handler.setPlaybackSpeed(1.25);
+    await handler.applyEqualizer(enabled: true, bandGainsDb: [1, 2, 3, 2, 1]);
+    await handler.pause();
+    await player.stopStarted.future.timeout(const Duration(seconds: 2));
+    final plays = player.plays;
+    final effects = <(bool, List<double>, int)>[];
+    handler.onEqualizerAppliedForTest = (enabled, gains) {
+      effects.add((enabled, gains, player.plays));
+    };
+    final resume = handler.play();
+    await Future<void>.delayed(Duration.zero);
+    expect(player.plays, plays);
+    expect(player.playing, isFalse);
+    player.stopGate!.complete();
+    await resume;
+    expect(player.plays, plays + 1);
+    expect(player.playing, isTrue);
+    expect(effects.single.$1, isTrue);
+    expect(effects.single.$2, [1, 2, 3, 2, 1]);
+    expect(effects.single.$3, plays);
+    expect(player.audioSources, hasLength(2));
+    expect(player.currentIndex, 1);
+    expect(player.position, position);
+    expect(player.speed, 1.25);
+    expect(handler.currentState.currentTrack?.id, tracks.last.id);
+  });
+
   test(
     '6. idle pause timer preserves queue/index/position and cancels on resume',
     () async {
@@ -426,17 +506,20 @@ void main() {
       // Pause starts timer; resuming before expiry cancels it.
       await handler.pause();
       expect(handler.hasActiveIdlePauseTimer, isTrue);
-      await handler.play();
+      final resume = handler.play();
       expect(handler.hasActiveIdlePauseTimer, isFalse);
+      await resume;
 
-      // Pause and let timer fire -> AudioService idle emitted, queue/index/position preserved.
+      // Pause and let timer fire -> decoder released, service ready, queue/index/position preserved.
       await handler.pause();
       await Future<void>.delayed(const Duration(milliseconds: 60));
 
       expect(handler.hasActiveIdlePauseTimer, isFalse);
+      expect(player.stops, 1);
+      expect(handler.playbackState.value.playing, isFalse);
       expect(
         handler.playbackState.value.processingState,
-        AudioProcessingState.idle,
+        AudioProcessingState.ready,
       );
       expect(handler.currentState.queue.length, 2);
       expect(handler.currentState.currentIndex, 1);

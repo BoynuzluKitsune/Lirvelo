@@ -20,16 +20,17 @@
 
 [GitHub Releases](https://github.com/BoynuzluKitsune/Lirvelo/releases) sayfasından aynı sürüme ait dosyaları seç.
 
-- **Android 8 ve üzeri (ARM64)** — `Lirvelo-v1.5.0-Android-arm64.apk` dosyasını indirip aç. F-Droid veya IzzyOnDroid kullanıyorsan etkin depolarında `com.lirvelo.app` paketini ara. Paketin bulunabilirliği ve güncelleme zamanı depoya göre değişebilir. İmza anahtarları farklı olabileceğinden güncellemeler için aynı kaynağı kullan.
-- **Windows 10/11 (x64)** — Tek dosyalık WPF kurulum sihirbazını (`Lirvelo-v1.5.0-Windows-x64-Setup.exe`) ve `SHA256SUMS.txt` dosyasını indir. İndirme klasöründe PowerShell ile `Get-FileHash .\Lirvelo-v1.5.0-Windows-x64-Setup.exe -Algorithm SHA256` komutunu çalıştır. Çıktıdaki değerin tamamını listedeki aynı dosyanın değeriyle karşılaştır.
+- **Android 8 ve üzeri (ARM64)** — `Lirvelo-v1.6.0-Android-arm64.apk` dosyasını indirip aç. F-Droid veya IzzyOnDroid kullanıyorsan etkin depolarında `com.lirvelo.app` paketini ara. Paketin bulunabilirliği ve güncelleme zamanı depoya göre değişebilir. İmza anahtarları farklı olabileceğinden güncellemeler için aynı kaynağı kullan.
+- **Windows 10/11 (x64)** — Tek dosyalık WPF kurulum sihirbazını (`Lirvelo-v1.6.0-Windows-x64-Setup.exe`) ve `SHA256SUMS.txt` dosyasını indir. İndirme klasöründe PowerShell ile `Get-FileHash .\Lirvelo-v1.6.0-Windows-x64-Setup.exe -Algorithm SHA256` komutunu çalıştır. Çıktıdaki değerin tamamını listedeki aynı dosyanın değeriyle karşılaştır.
 
 **Windows SmartScreen** bu açık kaynaklı kurulum dosyası imzasız olduğu için uyarı gösterebilir. Yalnızca kaynağa güveniyorsan ve değerler eşleşiyorsa **Ek bilgi → Yine de çalıştır** seçeneğini kullan. Değerler farklıysa kurulumu durdur.
 
-## [1.5.0](CHANGELOG.md) ile gelen yenilikler
+## [1.6.0](CHANGELOG.md) ile gelen yenilikler
 
-- **Windows masaüstü** sürümünde libmpv ile oynatma, FFmpeg ekolayzır, ReplayGain, Windows medya denetimleri (SMTC) ve isteğe bağlı sistem tepsisi desteği bulunur.
-- **Mobilde ve masaüstünde** şarkı sözlerini öne çıkaran görünüm ve hareketli arka plan dahil beş Şimdi Çalıyor teması arasından seçim yapabilirsin.
-- **Android** için beş ana ekran aracı Türkçe ve İngilizce olarak yenilendi. İlk iki aşamadaki pil ve bellek iyileştirmeleriyle oturum kayıtları küçüldü, oynatma tamponları ayarlandı, bellek temizliği ve artımlı MediaStore taraması eklendi.
+- Android Auto’da kitaplığına göz at, sesli arama yap ve şarkıları albüm veya çalma listesi sırasıyla dinle.
+- Ses dosyalarını kitaplığına eklemeden Android uygulamalarından veya Windows komut satırından aç.
+- Masaüstünde beş Şimdi Çalıyor stilinde de şarkı sözlerini göster veya gizle. Art arda parça değiştirdiğinde ekrandaki bilgiler çalan parçayla eşleşir.
+- Tarama yarıda kaldığında mevcut parçalar korunur. Parça içinde gezinirken oluşan hatalardan ve ses kesintilerinden sonra oynatma daha güvenilir biçimde devam eder.
 
 ## Müzik arşivin için
 

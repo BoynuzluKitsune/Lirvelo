@@ -1,3 +1,4 @@
+import 'package:lirvelo/ui/components/action_icons.dart';
 import 'package:lirvelo/library/library_refresh.dart';
 import 'package:lirvelo/ui/components/motion_switcher.dart';
 import 'package:lirvelo/ui/components/motion_routes.dart';
@@ -1301,7 +1302,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                           key: const Key('playlists_favorites_card'),
                           title: strings.smartFavorites,
                           subtitle: strings.trackCountLabel(_favoritesCount),
-                          icon: Icons.favorite_rounded,
+                          icon: ActionIcons.favoriteOn,
                           color: tokens.secondaryAccentColor,
                           tokens: tokens,
                           onTap: () => _openSmartPlaylist(
@@ -1317,7 +1318,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                                     visualDensity: VisualDensity.compact,
                                     tooltip: strings.shuffleAll,
                                     icon: Icon(
-                                      Icons.shuffle_rounded,
+                                      ActionIcons.shuffle,
                                       size: 18,
                                       color: tokens.subtextColor,
                                     ),
@@ -1338,7 +1339,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                                           tokens.secondaryAccentColor,
                                     ),
                                     icon: const Icon(
-                                      Icons.play_arrow_rounded,
+                                      ActionIcons.play,
                                       size: 19,
                                     ),
                                     onPressed: () =>
@@ -1422,7 +1423,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                               ),
                               alignment: Alignment.center,
                               child: Icon(
-                                Icons.favorite_rounded,
+                                ActionIcons.favoriteOn,
                                 color: tokens.accentColor,
                                 size: 22,
                               ),
@@ -1462,7 +1463,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                                 visualDensity: VisualDensity.compact,
                                 tooltip: strings.shuffleAll,
                                 icon: Icon(
-                                  Icons.shuffle_rounded,
+                                  ActionIcons.shuffle,
                                   size: 19,
                                   color: tokens.subtextColor,
                                 ),
@@ -1478,7 +1479,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                                   shape: const CircleBorder(),
                                 ),
                                 icon: const Icon(
-                                  Icons.play_arrow_rounded,
+                                  ActionIcons.play,
                                   size: 20,
                                 ),
                                 onPressed: () =>
@@ -1679,6 +1680,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                         ),
                         alignment: Alignment.center,
                         child: LirveloLogoMark(
+                          tight: true,
                           size: 40,
                           upperColor: tokens.textColor.withValues(alpha: 0.75),
                           lowerColor: tokens.accentColor,
@@ -2004,7 +2006,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                 child: PopupMenuButton<String>(
                   padding: EdgeInsets.zero,
                   icon: Icon(
-                    Icons.more_vert_rounded,
+                    ActionIcons.more,
                     size: 18,
                     color: tokens.subtextColor,
                   ),
@@ -2093,7 +2095,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                 child: PopupMenuButton<String>(
                   padding: EdgeInsets.zero,
                   icon: Icon(
-                    Icons.more_vert_rounded,
+                    ActionIcons.more,
                     size: 19,
                     color: tokens.subtextColor,
                   ),
@@ -2365,7 +2367,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                   PopupMenuButton<String>(
                     key: const Key('playlist_detail_more_btn'),
                     icon: Icon(
-                      Icons.more_horiz_rounded,
+                      ActionIcons.horizontalMenu,
                       color: tokens.textColor,
                     ),
                     onSelected: (action) => _handleUserPlaylistMenuAction(
@@ -2474,7 +2476,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                                       .read(playbackControllerProvider.notifier)
                                       .playTrackList(displayedTracks, 0),
                             icon: const Icon(
-                              Icons.play_arrow_rounded,
+                              ActionIcons.play,
                               size: 20,
                             ),
                             label: Text(strings.playShort),
@@ -2499,7 +2501,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                                 : () => ref
                                       .read(playbackControllerProvider.notifier)
                                       .playShuffled(displayedTracks),
-                            icon: const Icon(Icons.shuffle_rounded, size: 18),
+                            icon: const Icon(ActionIcons.shuffle, size: 18),
                             label: Text(strings.shuffleAll),
                           ),
                           if (displayedTracks.length > 1)
@@ -2619,7 +2621,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                     PopupMenuButton<String>(
                       key: const Key('playlist_detail_more_btn'),
                       icon: Icon(
-                        Icons.more_horiz_rounded,
+                        ActionIcons.horizontalMenu,
                         color: tokens.textColor,
                       ),
                       onSelected: (action) => _handleUserPlaylistMenuAction(
@@ -2713,7 +2715,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                                     .read(playbackControllerProvider.notifier)
                                     .playTrackList(displayedTracks, 0);
                               },
-                        icon: const Icon(Icons.play_arrow_rounded, size: 22),
+                        icon: const Icon(ActionIcons.play, size: 22),
                         label: Text(
                           strings.playShort,
                           maxLines: 1,
@@ -2751,7 +2753,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                                     .read(playbackControllerProvider.notifier)
                                     .playShuffled(displayedTracks);
                               },
-                        icon: const Icon(Icons.shuffle_rounded, size: 19),
+                        icon: const Icon(ActionIcons.shuffle, size: 19),
                         label: Text(
                           strings.shuffleAll,
                           maxLines: 1,
@@ -2989,7 +2991,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                     child: PopupMenuButton<String>(
                       padding: EdgeInsets.zero,
                       icon: Icon(
-                        Icons.more_vert_rounded,
+                        ActionIcons.more,
                         size: 18,
                         color: tokens.subtextColor,
                       ),
@@ -3068,7 +3070,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                           value: 'add_to_playlist',
                           child: Row(
                             children: [
-                              const Icon(Icons.playlist_add_rounded, size: 18),
+                              const Icon(ActionIcons.addToPlaylist, size: 18),
                               const SizedBox(width: 8),
                               Flexible(
                                 child: Text(
@@ -3085,7 +3087,7 @@ class _PlaylistsTabState extends ConsumerState<PlaylistsTab> {
                           child: Row(
                             children: [
                               Icon(
-                                Icons.favorite_rounded,
+                                ActionIcons.favoriteOn,
                                 size: 18,
                                 color: tokens.secondaryAccentColor,
                               ),
@@ -3252,7 +3254,7 @@ class _PlaylistNameDialogState extends State<_PlaylistNameDialog> {
       ),
       title: Row(
         children: [
-          Icon(Icons.playlist_add_rounded, color: tokens.accentColor, size: 22),
+          Icon(ActionIcons.addToPlaylist, color: tokens.accentColor, size: 22),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -3280,7 +3282,7 @@ class _PlaylistNameDialogState extends State<_PlaylistNameDialog> {
           filled: true,
           fillColor: tokens.elevatedSurfaceColor,
           prefixIcon: Icon(
-            Icons.queue_music_rounded,
+            ActionIcons.queue,
             color: tokens.accentColor,
             size: 20,
           ),

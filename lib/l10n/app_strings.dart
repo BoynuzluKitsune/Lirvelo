@@ -14,6 +14,10 @@ class AppStrings {
 
   final AppLanguage language;
 
+  String get playbackSyncFailed => isTurkish
+      ? 'Çalan parça sırayla eşleşmediği için oynatma duraklatıldı. Parçayı tekrar seçin.'
+      : 'Playback paused because the track did not match the queue. Select the track again.';
+
   bool get isTurkish => language == AppLanguage.tr;
 
   // The Android launcher reads these from values[-tr]/strings.xml before Flutter starts.
@@ -82,6 +86,8 @@ class AppStrings {
   String get tabSettings => isTurkish ? 'Ayarlar' : 'Settings';
 
   // Library Sub-tabs
+  String get autoMore => isTurkish ? 'Devamı' : 'More';
+  String get autoSongs => isTurkish ? 'Şarkılar' : 'Songs';
   String get subTabTracks => isTurkish ? 'Şarkılar' : 'Tracks';
   String get subTabAlbums => isTurkish ? 'Albümler' : 'Albums';
   String get subTabArtists => isTurkish ? 'Sanatçılar' : 'Artists';

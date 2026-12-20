@@ -26,6 +26,7 @@ import 'package:lirvelo/ui/components/artwork_thumbnail.dart';
 import 'package:lirvelo/ui/components/playback_motion.dart';
 import 'package:lirvelo/ui/now_playing/synced_lyrics_view.dart';
 import 'package:lirvelo/ui/components/waveform_seekbar.dart';
+import 'package:lirvelo/ui/navigation/desktop_brand.dart';
 import 'package:lirvelo/ui/navigation/desktop_player.dart';
 import 'package:lirvelo/ui/navigation/desktop_settings.dart';
 import 'package:lirvelo/ui/now_playing/ambient_mesh_backdrop.dart';
@@ -151,6 +152,13 @@ void _expectCircularPlay(WidgetTester tester, NowPlayingStyle style) {
     expect(tester.getSize(square), expected, reason: style.name);
     final box = tester.widget<SizedBox>(square).child! as DecoratedBox;
     expect((box.decoration as BoxDecoration).shape, BoxShape.circle);
+    final icon = tester.widget<IconButton>(
+      find.descendant(of: square, matching: find.byType(IconButton)),
+    );
+    expect(
+      icon.style!.shape!.resolve({WidgetState.hovered}),
+      isA<CircleBorder>(),
+    );
   } else {
     final button = find.ancestor(
       of: find.byType(PlayPauseIcon),
@@ -201,6 +209,192 @@ void main() {
   tearDown(() {
     NowPlayingPaletteService.resetForTest();
   });
+
+  for (final desktop in [true, false]) {
+    testWidgets(
+      'Live cover color isolation and shared style button desktop=$desktop',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = desktop
+            ? const Size(1280, 800)
+            : const Size(420, 900);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final track = _sampleTrack(coverPath: '/tmp/live.jpg');
+        final playback = _CountingPlaybackNotifier(
+          PlaybackStateData(
+            currentTrack: track,
+            queue: [track],
+            currentIndex: 0,
+          ),
+        );
+        final container = ProviderContainer(
+          overrides: [
+            libraryProvider.overrideWith(() => _StubLibraryNotifier([track])),
+            desktopRootsProvider.overrideWith(_EmptyRootsNotifier.new),
+            playbackControllerProvider.overrideWith(() => playback),
+            lyricsControllerProvider.overrideWith(_StubLyricsNotifier.new),
+            stringsProvider.overrideWithValue(const AppStrings(AppLanguage.en)),
+          ],
+        );
+        addTearDown(container.dispose);
+        await tester.runAsync(() async {
+          await container.read(playbackControllerProvider.future);
+        });
+        final art = GlobalKey();
+        final palette = NowPlayingPaletteService.fromColor(
+          const Color(0xFFFF0022),
+        );
+        var calls = 0;
+        NowPlayingPaletteService.debugExtractorOverride = (_) async {
+          calls++;
+          return palette;
+        };
+        Future<void> render(
+          bool enabled, {
+          bool light = false,
+          bool contrast = false,
+          bool oled = false,
+        }) async {
+          final base = light
+              ? LirveloThemePalette.wada255.light
+              : LirveloThemePalette.wada255.dark;
+          final theme = base.copyWith(
+            dynamicCoverTheme: enabled,
+            reduceMotion: true,
+            backgroundColor: oled ? Colors.black : base.backgroundColor,
+          );
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: MaterialApp(
+                themeAnimationDuration: Duration.zero,
+                theme: theme.toThemeDataFor(
+                  light ? Brightness.light : Brightness.dark,
+                ),
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(context).copyWith(highContrast: contrast),
+                  child: child!,
+                ),
+                home: RepaintBoundary(
+                  key: const Key('live_surface'),
+                  child: desktop
+                      ? DesktopNowPlayingOverlay(
+                          artworkKey: art,
+                          onClose: () {},
+                        )
+                      : const NowPlayingScreen(),
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 500));
+          expect(tester.takeException(), isNull);
+          expect(
+            find
+                .descendant(
+                  of: find.byKey(
+                    Key(
+                      desktop ? 'desktop_np_style_btn' : 'mobile_np_style_btn',
+                    ),
+                  ),
+                  matching: find.byIcon(Icons.view_carousel_outlined),
+                )
+                .hitTestable(),
+            findsOneWidget,
+          );
+        }
+
+        Future<void> select(NowPlayingStyle style) async {
+          await tester.runAsync(() async {
+            await container
+                .read(appSettingsProvider.notifier)
+                .setNowPlayingStyle(style);
+          });
+        }
+
+        for (final style in NowPlayingStyle.values) {
+          await select(style);
+          await render(false);
+          expect(calls, 0, reason: style.name);
+        }
+        await select(NowPlayingStyle.ambientMesh);
+        Color orb() => tester
+            .widget<AmbientMeshBackdrop>(find.byType(AmbientMeshBackdrop))
+            .spec
+            .orbPrimary;
+        await render(false);
+        final original = orb();
+        await render(true);
+        expect(calls, 1);
+        expect(orb(), isNot(original));
+        await render(false);
+        expect(orb(), original);
+        expect(calls, 1);
+        if (desktop) {
+          await select(NowPlayingStyle.minimalFocus);
+          for (final light in [true, false]) {
+            for (final oled in light ? [false] : [false, true]) {
+              for (final contrast in [false, true]) {
+                for (final enabled in [false, true]) {
+                  await render(
+                    enabled,
+                    light: light,
+                    contrast: contrast,
+                    oled: oled,
+                  );
+                  final bar = find.byKey(const Key('minimal_toolbar'));
+                  final surface = find.byKey(const Key('live_surface'));
+                  final rgba = await _pixel(
+                    tester,
+                    surface,
+                    tester.getTopLeft(bar) -
+                        tester.getTopLeft(surface) +
+                        const Offset(1, 1),
+                  );
+                  final bg = Color.fromARGB(rgba[3], rgba[0], rgba[1], rgba[2]);
+                  expect(bg, tester.widget<Material>(bar).color!);
+                  expect(bg.a, 1);
+                  for (final name in [
+                    'style',
+                    'toggle_lyrics',
+                    'eq',
+                    'speed',
+                    'sleep',
+                    'queue',
+                  ]) {
+                    expect(
+                      find.byKey(Key('desktop_np_${name}_btn')).hitTestable(),
+                      findsOneWidget,
+                    );
+                  }
+                  for (final icon in tester.widgetList<Icon>(
+                    find.descendant(of: bar, matching: find.byType(Icon)),
+                  )) {
+                    expect(
+                      wcagContrastRatio(icon.color!, bg),
+                      greaterThanOrEqualTo(3),
+                    );
+                  }
+                  for (final label in tester.widgetList<Text>(
+                    find.descendant(of: bar, matching: find.byType(Text)),
+                  )) {
+                    expect(
+                      wcagContrastRatio(label.style!.color!, bg),
+                      greaterThanOrEqualTo(4.5),
+                      reason: label.data,
+                    );
+                  }
+                }
+              }
+            }
+          }
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 
   group('Phase 3A: NowPlayingStyle persistence & backup compatibility', () {
     test(
@@ -303,7 +497,7 @@ void main() {
 
   group('Phase 3B/3C/3D: Layout matrix across viewports, text scales, and corner styles', () {
     testWidgets(
-      'Mobile NowPlayingScreen renders all 5 styles across 360x640, 390x844, landscape 640x360, 3 text scales, and both corner styles with zero overflows',
+      'Mobile NowPlayingScreen renders all 5 styles across 360x640, 390x844, landscape 640x360, 4 text scales, and both corner styles with zero overflows',
       (tester) async {
         debugDefaultTargetPlatformOverride = TargetPlatform.android;
         addTearDown(() {
@@ -380,7 +574,7 @@ void main() {
         );
 
         const viewports = [Size(360, 640), Size(390, 844), Size(640, 360)];
-        const scales = [0.85, 1.0, 1.3];
+        const scales = [0.85, 1.0, 1.3, 1.5];
         const cornerRadii = [4.0, 20.0]; // Sharp & Rounded
 
         for (final size in viewports) {
@@ -471,7 +665,7 @@ void main() {
     );
 
     testWidgets(
-      'Windows DesktopNowPlayingOverlay renders all 5 styles across 800x540 (runner minimum) and 1280x800, 3 text scales, and both corner styles with zero overflows',
+      'Windows DesktopNowPlayingOverlay renders all 5 styles across three viewports with lyrics toggles, both themes, high contrast and four scales',
       (tester) async {
         debugDefaultTargetPlatformOverride = TargetPlatform.windows;
         addTearDown(() {
@@ -520,37 +714,50 @@ void main() {
           await container.read(playbackControllerProvider.future);
         });
 
-        final viewConfig = ValueNotifier<(double scale, double radius)>((
-          1.0,
-          4.0,
-        ));
+        final viewConfig =
+            ValueNotifier<
+              (double scale, double radius, bool light, bool contrast)
+            >((1.0, 4.0, false, false));
         addTearDown(viewConfig.dispose);
 
         await tester.pumpWidget(
           UncontrolledProviderScope(
             container: container,
-            child: ValueListenableBuilder<(double scale, double radius)>(
-              valueListenable: viewConfig,
-              builder: (_, cfg, _) => MaterialApp(
-                themeAnimationDuration: Duration.zero,
-                theme: LirveloThemePalette.wada255.dark
-                    .copyWith(cornerRadius: cfg.$2, reduceMotion: true)
-                    .toThemeDataFor(Brightness.dark),
-                builder: (context, child) => MediaQuery(
-                  data: MediaQuery.of(context)
-                      .copyWith(textScaler: TextScaler.linear(cfg.$1)),
-                  child: child!,
+            child:
+                ValueListenableBuilder<
+                  (double scale, double radius, bool light, bool contrast)
+                >(
+                  valueListenable: viewConfig,
+                  builder: (_, cfg, _) => MaterialApp(
+                    themeAnimationDuration: Duration.zero,
+                    theme:
+                        (cfg.$3
+                                ? LirveloThemePalette.wada255.light
+                                : LirveloThemePalette.wada255.dark)
+                            .copyWith(
+                              cornerRadius: cfg.$2,
+                              reduceMotion: !cfg.$3,
+                            )
+                            .toThemeDataFor(
+                              cfg.$3 ? Brightness.light : Brightness.dark,
+                            ),
+                    builder: (context, child) => MediaQuery(
+                      data: MediaQuery.of(context).copyWith(
+                        highContrast: cfg.$4,
+                        textScaler: TextScaler.linear(cfg.$1),
+                      ),
+                      child: child!,
+                    ),
+                    home: DesktopNowPlayingOverlay(
+                      artworkKey: GlobalKey(),
+                      onClose: () {},
+                    ),
+                  ),
                 ),
-                home: DesktopNowPlayingOverlay(
-                  artworkKey: GlobalKey(),
-                  onClose: () {},
-                ),
-              ),
-            ),
           ),
         );
 
-        const viewports = [Size(800, 540), Size(1280, 800)];
+        const viewports = [Size(800, 540), Size(1280, 800), Size(1920, 1080)];
         const scales = [0.85, 1.0, 1.3];
         const cornerRadii = [4.0, 20.0];
 
@@ -564,7 +771,7 @@ void main() {
             });
             for (final scale in scales) {
               for (final radius in cornerRadii) {
-                viewConfig.value = (scale, radius);
+                viewConfig.value = (scale, radius, false, false);
                 await tester.pump();
                 await tester.pump();
 
@@ -694,6 +901,45 @@ void main() {
                         .hairline,
                     isTrue,
                   );
+                }
+              }
+            }
+            final toggle = find.byKey(
+              const Key('desktop_np_toggle_lyrics_btn'),
+            );
+            for (final light in [false, true]) {
+              for (final contrast in [false, true]) {
+                for (final scale in [1.0, 1.5]) {
+                  viewConfig.value = (scale, 20, light, contrast);
+                  await tester.pumpAndSettle();
+                  final initial = tester.widget<IconButton>(toggle).isSelected!;
+                  for (final visible in [!initial, initial]) {
+                    await tester.tap(toggle.hitTestable());
+                    await tester.pumpAndSettle();
+                    final scenario =
+                        '$style $size light=$light contrast=$contrast scale=$scale lyrics=$visible';
+                    expect(tester.takeException(), isNull, reason: scenario);
+                    expect(
+                      tester.widget<IconButton>(toggle).isSelected,
+                      visible,
+                    );
+                    expect(
+                      find.byType(SyncedLyricsView),
+                      visible ? findsOneWidget : findsNothing,
+                      reason: scenario,
+                    );
+                    expect(
+                      find.byType(PlayPauseIcon).hitTestable(),
+                      findsOneWidget,
+                      reason: scenario,
+                    );
+                    _expectCircularPlay(tester, style);
+                    expect(
+                      tester.binding.transientCallbackCount,
+                      0,
+                      reason: scenario,
+                    );
+                  }
                 }
               }
             }
@@ -835,6 +1081,20 @@ void main() {
         await tester.pump();
         final cover = find.byKey(const Key('desktop_classic_cover'));
         final toggle = find.byKey(const Key('desktop_np_toggle_lyrics_btn'));
+        final shadow =
+            tester
+                    .widget<Container>(
+                      find
+                          .ancestor(of: cover, matching: find.byType(Container))
+                          .first,
+                    )
+                    .decoration
+                as BoxDecoration;
+        final artwork = tester.widget<DesktopArtwork>(
+          find.descendant(of: cover, matching: find.byType(DesktopArtwork)),
+        );
+        expect(shadow.boxShadow, isNotEmpty);
+        expect(shadow.borderRadius, BorderRadius.circular(artwork.radius!));
         final dimension = tester.getSize(cover).width.ceil();
         final context = tester.element(cover);
         await tester.runAsync(
@@ -1202,7 +1462,9 @@ void main() {
           UncontrolledProviderScope(
             container: container,
             child: MaterialApp(
-              theme: LirveloThemePalette.wada255.dark.toThemeData(),
+              theme: LirveloThemePalette.wada255.dark
+                  .copyWith(dynamicCoverTheme: true)
+                  .toThemeData(),
               home: const NowPlayingScreen(),
             ),
           ),
@@ -1334,7 +1596,11 @@ void main() {
               builder: (_, cfg, _) => MaterialApp(
                 themeAnimationDuration: Duration.zero,
                 theme: LirveloThemePalette.wada255.dark
-                    .copyWith(reduceMotion: cfg.$1, animationSpeed: cfg.$2)
+                    .copyWith(
+                      dynamicCoverTheme: true,
+                      reduceMotion: cfg.$1,
+                      animationSpeed: cfg.$2,
+                    )
                     .toThemeData(),
                 builder: (context, child) => MediaQuery(
                   data: MediaQuery.of(context)

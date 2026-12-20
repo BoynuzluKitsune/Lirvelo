@@ -1,3 +1,4 @@
+import 'package:lirvelo/ui/components/action_icons.dart';
 import 'desktop_sleeve.dart';
 import 'desktop_motion.dart';
 
@@ -147,13 +148,15 @@ class DesktopPillTabs<T> extends StatelessWidget {
 }
 
 class DesktopBrand extends StatelessWidget {
-  const DesktopBrand({super.key, this.compact = false});
+  const DesktopBrand({super.key, this.compact = false, this.colors});
+
+  final LirveloThemeTokens? colors;
 
   final bool compact;
 
   @override
   Widget build(BuildContext context) {
-    final tokens = LirveloThemeTokens.of(context);
+    final tokens = colors ?? LirveloThemeTokens.of(context);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -570,7 +573,7 @@ class _DesktopWelcomeState extends ConsumerState<DesktopWelcome> {
                                               },
                                         icon: Icon(
                                           _step == 3
-                                              ? Icons.play_arrow_rounded
+                                              ? ActionIcons.play
                                               : Icons.arrow_forward_rounded,
                                           size: 19,
                                         ),
@@ -751,7 +754,7 @@ class _DesktopWelcomeState extends ConsumerState<DesktopWelcome> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              Icons.folder_copy_outlined,
+                              ActionIcons.folders,
                               size: 18,
                               color: tokens.accentColor,
                             ),
@@ -809,7 +812,7 @@ class _DesktopWelcomeState extends ConsumerState<DesktopWelcome> {
                           child: Row(
                             children: [
                               Icon(
-                                Icons.folder_rounded,
+                                ActionIcons.folderActive,
                                 size: 16,
                                 color: tokens.accentColor,
                               ),
@@ -1016,7 +1019,7 @@ class _DesktopWelcomeState extends ConsumerState<DesktopWelcome> {
           ),
           Divider(height: 1, color: tokens.borderColor),
           ListTile(
-            leading: Icon(Icons.folder_outlined, color: tokens.accentColor),
+            leading: Icon(ActionIcons.folderInactive, color: tokens.accentColor),
             title: Text(strings.desktopAddedFolders),
             subtitle: Text(
               roots.isEmpty
@@ -1254,6 +1257,7 @@ class _SetupRecord extends StatelessWidget {
                 angle: -.065,
                 child: Container(
                   decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(tokens.radiusSm),
                     boxShadow: [
                       BoxShadow(
                         color: Colors.black.withValues(alpha: .22),

@@ -250,7 +250,7 @@ void main() {
     });
   });
 
-  group('Phase A v1.5.1 scan integrity & race fixes', () {
+  group('Phase A v1.6.0 scan integrity & race fixes', () {
     rust.Track fakeTrack(int id, String title) => rust.Track(
       id: id,
       path: '/storage/emulated/0/Music/$title.flac',

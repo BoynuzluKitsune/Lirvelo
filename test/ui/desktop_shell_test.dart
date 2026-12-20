@@ -77,7 +77,8 @@ void main() {
         );
         expect(
           uiIsVisible(state, windows: false),
-          state == AppLifecycleState.resumed,
+          state == AppLifecycleState.resumed ||
+              state == AppLifecycleState.inactive,
         );
       }
     },

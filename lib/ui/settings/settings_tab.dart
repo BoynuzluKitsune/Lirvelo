@@ -1,3 +1,4 @@
+import 'package:lirvelo/ui/components/action_icons.dart';
 import 'package:lirvelo/ui/components/motion_bottom_sheet.dart';
 import 'package:lirvelo/ui/components/motion_routes.dart';
 import 'package:lirvelo/core/online_consent.dart';
@@ -230,7 +231,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
         title: strings.seekbarTitle,
         category: strings.settingsCategoryAppearance,
         keywords: 'waveform line progress seekbar dalga ince çizgi ilerleme',
-        icon: Icons.graphic_eq_rounded,
+        icon: ActionIcons.waveform,
         iconColor: tokens.accentColor,
         onTap: openAppearance,
       ),
@@ -262,7 +263,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
         title: strings.densityTitle,
         category: strings.settingsCategoryAppearance,
         keywords: 'density compact comfortable yoğunluk text scale corner language dil türkçe english',
-        icon: Icons.tune_rounded,
+        icon: ActionIcons.tune,
         iconColor: tokens.accentColor,
         onTap: openAppearance,
       ),
@@ -278,7 +279,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
         title: strings.equalizerTitle,
         category: strings.settingsCategoryAudio,
         keywords: 'eq equalizer ekolayzer ekolayzır bass preset frekans',
-        icon: Icons.equalizer_rounded,
+        icon: ActionIcons.equalizer,
         iconColor: tokens.accentColor,
         onTap: () => showEqualizerSheet(context),
       ),
@@ -286,7 +287,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
         title: strings.disableBuiltInDspTitle,
         category: strings.settingsCategoryAudio,
         keywords: 'dsp wavelet poweramp external eq harici ekolayzer',
-        icon: Icons.tune_rounded,
+        icon: ActionIcons.tune,
         iconColor: tokens.accentColor,
         onTap: openAudio,
       ),
@@ -294,7 +295,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
         title: strings.replayGainTitle,
         category: strings.settingsCategoryAudio,
         keywords: 'replaygain normalization preamp clipping ses dengeleme',
-        icon: Icons.volume_up_rounded,
+        icon: ActionIcons.volume,
         iconColor: tokens.accentColor,
         onTap: openAudio,
       ),
@@ -302,7 +303,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
         title: strings.autoContinueTitle,
         category: strings.settingsCategoryAudio,
         keywords: 'auto continue queue end sıra bitince devam et',
-        icon: Icons.queue_music_rounded,
+        icon: ActionIcons.queue,
         iconColor: tokens.accentColor,
         onTap: openAudio,
       ),
@@ -310,7 +311,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
         title: strings.pauseOnDisconnectTitle,
         category: strings.settingsCategoryAudio,
         keywords: 'bluetooth headphone kulaklık interruption skip speed sleep timer uyku',
-        icon: Icons.bedtime_outlined,
+        icon: ActionIcons.sleepTimer,
         iconColor: tokens.accentColor,
         onTap: openAudio,
       ),
@@ -319,7 +320,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
         category: strings.settingsCategoryLyrics,
         keywords:
             'lyrics şarkı sözü romaji transliteration scroll font alignment',
-        icon: Icons.lyrics_outlined,
+        icon: ActionIcons.lyrics,
         iconColor: tokens.accentColor,
         onTap: openLyrics,
       ),
@@ -370,7 +371,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
         title: strings.settingsCategoryAbout,
         category: strings.settingsCategoryAbout,
         keywords: 'about hakkında lirvelo version sürüm gpl license open source bug issue feedback github sorun geri bildirim depo sponsor support destek bağış coffee',
-        icon: Icons.info_outline_rounded,
+        icon: ActionIcons.info,
         iconColor: tokens.accentColor,
         onTap: () => showAboutLirveloDialog(context, strings, tokens),
       ),
@@ -440,7 +441,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                     fontSize: 14,
                   ),
                   prefixIcon: Icon(
-                    Icons.search_rounded,
+                    ActionIcons.search,
                     color: tokens.subtextColor,
                     size: 20,
                   ),
@@ -541,7 +542,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                   const SettingsDivider(),
                   SettingsHubTile(
                     key: const Key('settings_hub_lyrics'),
-                    icon: Icons.lyrics_outlined,
+                    icon: ActionIcons.lyrics,
                     iconColor: tokens.accentColor,
                     title: strings.settingsCategoryLyrics,
                     subtitle: _lyricsSummary(strings, appSettings, lyricsState),
@@ -556,7 +557,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                 children: [
                   SettingsHubTile(
                     key: const Key('settings_hub_library'),
-                    icon: Icons.library_music_outlined,
+                    icon: ActionIcons.libraryInactive,
                     iconColor: tokens.secondaryAccentColor,
                     title: strings.settingsCategoryLibrary,
                     subtitle: _librarySummary(
@@ -632,7 +633,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                 children: [
                   SettingsHubTile(
                     key: const Key('settings_hub_about'),
-                    icon: Icons.info_outline_rounded,
+                    icon: ActionIcons.info,
                     iconColor: tokens.subtextColor,
                     title: strings.settingsCategoryAbout,
                     subtitle: strings.settingsAboutSummary,

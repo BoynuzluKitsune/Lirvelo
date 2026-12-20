@@ -1,1 +1,6 @@
-Ambient Mesh artık varsayılan Şimdi Çalıyor teması olarak geliyor; mevcut tercihler ve yedekler korunuyor. Kitaplık taramasına iki aşamalı kayıt ve Android 11+ birim bazlı MediaStore takibi eklendi. Oynatma kilitlenmeleri, Tekrar Tek hata döngüsü, boşta uyandırma kilidi, offload geçişi, ReplayGain, araç güncellemeleri ve yol gizleme düzeltildi. Masaüstünde sağ panel atmosferi, çalışan Hakkında bağlantıları, sade söz görünümü ve klavye/ses kısayolları eklendi.
+v1.6.0
+• Android Auto’da çevrimdışı kitaplığınıza göz atın ve sesli arama yapın.
+• Android uygulamalarından veya Windows komut satırından ses dosyaları açın.
+• Beş masaüstü oynatıcı stilinde de şarkı sözlerini gösterin veya gizleyin. Yeni varsayılan stil Ambient Mesh.
+• Simgeler, açılış ekranı, klavye ve ses kontrolleri yenilendi.
+• Tarama, hızlı parça geçişi, ReplayGain, ekolayzır ve Android widget’ları iyileştirildi.

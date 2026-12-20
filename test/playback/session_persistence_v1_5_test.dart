@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lirvelo/playback/external_audio.dart';
 import 'package:lirvelo/playback/playback_backend.dart';
 import 'package:lirvelo/playback/playback_controller.dart';
 import 'package:lirvelo/playback/playback_session.dart';
@@ -218,6 +219,58 @@ void main() {
     }
   });
 
+  test('external files play without indexing or replacing the saved session', () async {
+    SharedPreferences.setMockInitialValues({});
+    final db = p.join(tempDir.path, 'external.sqlite');
+    final backend = _SessionSpyBackend();
+    final ctrl = _SessionTestController(
+      backend: backend, dbPath: db, store: PlaybackSessionStore(db), clock: DateTime.now,
+    );
+    final container = ProviderContainer(overrides: [
+      playbackControllerProvider.overrideWith(() => ctrl),
+    ]);
+    addTearDown(container.dispose);
+    await container.read(playbackControllerProvider.future);
+    final file = await File(p.join(tempDir.path, 'Track.WAV')).writeAsBytes([1]);
+    final existing = rust.Track(id: 42, title: 'Indexed', path: file.path,
+        fileModified: 1, addedAt: 1, playCount: 0);
+    final library = List<rust.Track>.unmodifiable([existing]);
+    final external = ExternalAudio(() async => library, ctrl.playTrackList);
+    addTearDown(external.dispose);
+    await external.open(file.path);
+    await Future<void>.delayed(Duration.zero);
+    expect(backend.currentState.currentTrack, same(existing));
+    expect(backend.currentState.isPlaying, isTrue);
+    final writes = ctrl.structuralWrites;
+    expect(writes, greaterThan(0));
+    await external.open('content://provider/42', name: 'Provider.flac');
+    await Future<void>.delayed(Duration.zero);
+    final temporary = backend.currentState.currentTrack!;
+    expect(isExternalContent(temporary), isTrue);
+    expect(temporary.title, 'Provider');
+    expect(backend.currentState.isPlaying, isTrue);
+    await backend.pause();
+    await Future<void>.delayed(Duration.zero);
+    expect(ctrl.structuralWrites, writes);
+    expect(ctrl.positionWrites, 0);
+    final other = await File(p.join(tempDir.path, 'Other.mp3')).writeAsBytes([2]);
+    await external.open(other.path);
+    final transient = backend.currentState.currentTrack!;
+    expect(transient.id, lessThan(0));
+    expect(transient.path, other.path);
+    await external.open('https://example.com/file.mp3');
+    await external.open('content://provider/bad', name: 'bad.exe');
+    await external.open('content://provider/live.m3u8', name: 'fake.mp3');
+    await external.open('content://provider/manifest.mpd', name: 'fake.wav');
+    await external.open(p.join(tempDir.path, 'missing.mp3'));
+    expect(backend.currentState.currentTrack, same(transient));
+    expect(library, [existing]);
+    expect(await File(db).exists(), isFalse);
+    await external.open('content://media/audio/42', name: 'Track.WAV', mediaPath: file.path);
+    expect(backend.currentState.currentTrack, same(existing));
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+  });
+
   test('reads v1.4.0 legacy .session.json without revision and ignores orphan .pos.json', () async {
     final dbPath = p.join(tempDir.path, 'legacy.sqlite');
     await File('$dbPath.session.json').writeAsString(
@@ -320,7 +373,7 @@ void main() {
     expect(cleared?.queueTrackIds, isEmpty);
   });
 
-  test('PlaybackController performs 0 structural rewrites during steady playback ticks and persists position on 45s cadence, seek, and pause', () async {
+  test('PlaybackController performs 0 structural rewrites during steady playback ticks and persists position on 60s cadence, seek, and pause', () async {
     SharedPreferences.setMockInitialValues({});
     var now = DateTime(2026, 12, 16, 12, 0, 0);
     final dbPath = p.join(tempDir.path, 'cadence.sqlite');
@@ -351,8 +404,8 @@ void main() {
     expect(ctrl.structuralWrites, 1);
     expect(ctrl.positionWrites, 0);
 
-    // 44 seconds of 1s ticks -> 0 structural writes, 0 position writes.
-    for (var s = 1; s <= 44; s++) {
+    // 59 seconds of 1s ticks -> 0 structural writes, 0 position writes.
+    for (var s = 1; s <= 59; s++) {
       now = now.add(const Duration(seconds: 1));
       backend.emit(backend.currentState.copyWith(position: Duration(seconds: s)));
       await Future<void>.delayed(Duration.zero);
@@ -360,10 +413,10 @@ void main() {
     expect(ctrl.structuralWrites, 1);
     expect(ctrl.positionWrites, 0);
 
-    // At 45s -> 1 position write, still 1 structural write!
+    // At 60s -> 1 position write, still 1 structural write!
     now = now.add(const Duration(seconds: 1));
     backend.emit(
-      backend.currentState.copyWith(position: const Duration(seconds: 45)),
+      backend.currentState.copyWith(position: const Duration(seconds: 60)),
     );
     await Future<void>.delayed(const Duration(milliseconds: 30));
     expect(ctrl.structuralWrites, 1);

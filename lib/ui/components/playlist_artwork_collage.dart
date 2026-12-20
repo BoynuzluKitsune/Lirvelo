@@ -1,3 +1,4 @@
+import 'package:lirvelo/ui/components/action_icons.dart';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -34,7 +35,7 @@ class PlaylistArtworkCollage extends StatelessWidget {
     this.customCoverPath,
     this.cacheRevision = 0,
     this.radius,
-    this.fallbackIcon = Icons.queue_music_rounded,
+    this.fallbackIcon = ActionIcons.queue,
     this.fallbackIconColor,
   });
 

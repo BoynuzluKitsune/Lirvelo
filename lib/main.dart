@@ -14,6 +14,9 @@ import 'package:lirvelo/core/app_lifecycle_provider.dart';
 import 'package:lirvelo/core/app_logger.dart';
 import 'package:lirvelo/core/memory_hygiene.dart';
 import 'package:lirvelo/playback/playback_controller.dart';
+import 'package:lirvelo/playback/external_audio.dart';
+import 'package:lirvelo/core/app_paths.dart';
+import 'package:lirvelo/src/rust/api/library.dart' as rust;
 import 'package:lirvelo/settings/app_settings_controller.dart';
 import 'package:lirvelo/src/rust/frb_generated.dart';
 import 'package:lirvelo/theme/dynamic_cover_theme_service.dart';
@@ -23,7 +26,7 @@ import 'package:lirvelo/ui/navigation/desktop_brand.dart';
 import 'package:lirvelo/ui/navigation/main_navigation_shell.dart';
 import 'package:lirvelo/ui/onboarding/onboarding_screen.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   if (Platform.isWindows) {
     JustAudioMediaKit.title = 'Lirvelo';
@@ -58,11 +61,12 @@ Future<void> main() async {
   if (Platform.isWindows) {
     await applyDesktopSetupDefaults();
   }
-  runApp(const ProviderScope(child: LirveloApp()));
+  runApp(ProviderScope(child: LirveloApp(arguments: args)));
 }
 
 class LirveloApp extends ConsumerStatefulWidget {
-  const LirveloApp({super.key});
+  const LirveloApp({super.key, this.arguments = const []});
+  final List<String> arguments;
 
   @override
   ConsumerState<LirveloApp> createState() => _LirveloAppState();
@@ -70,6 +74,7 @@ class LirveloApp extends ConsumerStatefulWidget {
 
 class _LirveloAppState extends ConsumerState<LirveloApp>
     with WidgetsBindingObserver {
+  late final ExternalAudio _external;
   Timer? _dynamicCoverDebounce;
   int _dynamicCoverRequestId = 0;
 
@@ -77,6 +82,14 @@ class _LirveloAppState extends ConsumerState<LirveloApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _external = ExternalAudio(
+      () async => rust.searchTracks(dbPath: await AppPaths.databasePath(), query: ''),
+      (tracks, index) async {
+        await ref.read(playbackControllerProvider.future);
+        if (!mounted) return;
+        await ref.read(playbackControllerProvider.notifier).playTrackList(tracks, index);
+      },
+    )..attach(widget.arguments);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final current = WidgetsBinding.instance.lifecycleState;
@@ -87,16 +100,17 @@ class _LirveloAppState extends ConsumerState<LirveloApp>
   @override
   void dispose() {
     _dynamicCoverDebounce?.cancel();
+    _external.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   void _scheduleDynamicCoverSync(String? coverPath, {required bool enabled}) {
     _dynamicCoverDebounce?.cancel();
+    final reqId = ++_dynamicCoverRequestId;
     if (!enabled) return;
 
     _dynamicCoverDebounce = Timer(const Duration(milliseconds: 250), () async {
-      final reqId = ++_dynamicCoverRequestId;
       final seed = await DynamicCoverThemeService.extractSeedFromFile(
         coverPath,
       );
@@ -108,6 +122,9 @@ class _LirveloAppState extends ConsumerState<LirveloApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+      ref.read(playbackControllerProvider.notifier).checkpointPlayingPosition();
+    }
     ref
         .read(appForegroundProvider.notifier)
         .setForeground(uiIsVisible(state, windows: Platform.isWindows));
@@ -139,10 +156,10 @@ class _LirveloAppState extends ConsumerState<LirveloApp>
     ref.listen<bool>(
       themeControllerProvider.select((t) => t.dynamicCoverTheme),
       (prev, enabled) {
-        if (enabled && prev != true) {
+        if (prev != enabled) {
           _scheduleDynamicCoverSync(
             ref.read(playbackControllerProvider).value?.currentTrack?.coverPath,
-            enabled: true,
+            enabled: enabled,
           );
         }
       },

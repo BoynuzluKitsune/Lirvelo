@@ -1,3 +1,5 @@
+import 'package:lirvelo/ui/components/action_icons.dart';
+
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -127,7 +129,10 @@ class SleepTimerBadge extends ConsumerWidget {
 }
 
 class NowPlayingStyleButton extends ConsumerWidget {
+  final bool desktop;
+
   const NowPlayingStyleButton({
+    this.desktop = false,
     super.key,
     required this.strings,
     required this.tokens,
@@ -142,13 +147,17 @@ class NowPlayingStyleButton extends ConsumerWidget {
       appSettingsProvider.select((s) => s.nowPlayingStyle),
     );
     return PopupMenuButton<NowPlayingStyle>(
+      key: desktop
+          ? const Key('desktop_np_style_btn')
+          : const Key('mobile_np_style_btn'),
       tooltip: strings.nowPlayingStyleTitle,
-      icon: Icon(Icons.style_outlined, color: tokens.textColor, size: 21),
+      icon: Icon(ActionIcons.style, color: tokens.textColor, size: 22),
       onSelected: (style) =>
           ref.read(appSettingsProvider.notifier).setNowPlayingStyle(style),
       itemBuilder: (_) => [
         for (final style in NowPlayingStyle.values)
           CheckedPopupMenuItem(
+            key: desktop ? Key('desktop_np_style_opt_${style.name}') : null,
             value: style,
             checked: current == style,
             child: Text(strings.nowPlayingStyleName(style)),
@@ -258,7 +267,7 @@ class NowPlayingTopBar extends StatelessWidget {
                       icon: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.timer_outlined, color: tokens.textColor),
+                          Icon(ActionIcons.sleepTimer, color: tokens.textColor),
                           SleepTimerBadge(
                             key: const Key('sleep_timer_badge'),
                             strings: strings,
@@ -695,9 +704,7 @@ class NowPlayingTrackMetaRow extends StatelessWidget {
               favorite: isFavorite,
               child: IconButton(
                 icon: Icon(
-                  isFavorite
-                      ? Icons.favorite_rounded
-                      : Icons.favorite_border_rounded,
+                  isFavorite ? ActionIcons.favoriteOn : ActionIcons.favoriteOff,
                   color: isFavorite ? tokens.accentColor : tokens.subtextColor,
                 ),
                 onPressed: track != null
@@ -708,7 +715,7 @@ class NowPlayingTrackMetaRow extends StatelessWidget {
             ),
             if (centered) Expanded(child: metaColumn),
             IconButton(
-              icon: Icon(Icons.more_vert_rounded, color: tokens.textColor),
+              icon: Icon(ActionIcons.more, color: tokens.textColor),
               onPressed: actions.onShowMoreMenu,
               tooltip: strings.tooltipMore,
             ),
@@ -791,7 +798,7 @@ class NowPlayingTransportRow extends StatelessWidget {
                   constraints: buttonConstraints,
                   padding: buttonPadding,
                   icon: Icon(
-                    Icons.shuffle_rounded,
+                    ActionIcons.shuffle,
                     size: compact ? 20 : 24,
                     color: isShuffleEnabled ? tokens.accentColor : mutedCtrl,
                   ),
@@ -806,7 +813,7 @@ class NowPlayingTransportRow extends StatelessWidget {
                 constraints: buttonConstraints,
                 padding: buttonPadding,
                 icon: Icon(
-                  Icons.skip_previous_rounded,
+                  ActionIcons.previous,
                   size: skipSize,
                   color: tokens.textColor,
                 ),
@@ -834,6 +841,9 @@ class NowPlayingTransportRow extends StatelessWidget {
                         )
                       : PlaybackMotion(
                           child: IconButton(
+                            style: IconButton.styleFrom(
+                              shape: const CircleBorder(),
+                            ),
                             padding: EdgeInsets.zero,
                             iconSize: playIconSize,
                             icon: PlayPauseIcon(
@@ -856,7 +866,7 @@ class NowPlayingTransportRow extends StatelessWidget {
                 constraints: buttonConstraints,
                 padding: buttonPadding,
                 icon: Icon(
-                  Icons.skip_next_rounded,
+                  ActionIcons.next,
                   size: skipSize,
                   color: tokens.textColor,
                 ),
@@ -873,8 +883,8 @@ class NowPlayingTransportRow extends StatelessWidget {
                   padding: buttonPadding,
                   icon: Icon(
                     repeatMode == RepeatMode.one
-                        ? Icons.repeat_one_rounded
-                        : Icons.repeat_rounded,
+                        ? ActionIcons.repeatOne
+                        : ActionIcons.repeat,
                     size: compact ? 20 : 24,
                     color: repeatMode != RepeatMode.off
                         ? tokens.accentColor
@@ -939,7 +949,7 @@ class MinimalTransport extends StatelessWidget {
             tooltip: strings.tooltipShuffle,
             onPressed: controller.toggleShuffle,
             icon: Icon(
-              Icons.shuffle_rounded,
+              ActionIcons.shuffle,
               color: isShuffleEnabled
                   ? tokens.accentColor
                   : tokens.subtextColor,
@@ -950,8 +960,8 @@ class MinimalTransport extends StatelessWidget {
             onPressed: controller.toggleRepeat,
             icon: Icon(
               repeatMode == RepeatMode.one
-                  ? Icons.repeat_one_rounded
-                  : Icons.repeat_rounded,
+                  ? ActionIcons.repeatOne
+                  : ActionIcons.repeat,
               color: repeatMode != RepeatMode.off
                   ? tokens.accentColor
                   : tokens.subtextColor,
@@ -960,7 +970,7 @@ class MinimalTransport extends StatelessWidget {
           IconButton(
             tooltip: strings.menuQueue,
             onPressed: queue,
-            icon: Icon(Icons.queue_music_rounded, color: tokens.subtextColor),
+            icon: Icon(ActionIcons.queue, color: tokens.subtextColor),
           ),
         ],
       ),
@@ -988,10 +998,10 @@ class NowPlayingVolumeRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final effectiveDisplay = isMuted ? 0.0 : volume;
     final volumeIcon = isMuted || effectiveDisplay == 0
-        ? Icons.volume_off_rounded
+        ? ActionIcons.mute
         : (effectiveDisplay < 0.5
-              ? Icons.volume_down_rounded
-              : Icons.volume_up_rounded);
+              ? ActionIcons.volumeDown
+              : ActionIcons.volume);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 2),
@@ -1436,7 +1446,7 @@ void showNowPlayingQueueSheet(BuildContext parentContext, AppStrings strings) {
                                     children: [
                                       if (isCurrent) ...[
                                         Icon(
-                                          Icons.equalizer_rounded,
+                                          ActionIcons.equalizer,
                                           size: 15,
                                           color: tokens.accentColor,
                                         ),
@@ -1603,7 +1613,7 @@ void showNowPlayingTrackInfoSheet(
                   Row(
                     children: [
                       Icon(
-                        Icons.graphic_eq_rounded,
+                        ActionIcons.waveform,
                         size: 20,
                         color: tokens.accentColor,
                       ),
@@ -1861,8 +1871,8 @@ void showNowPlayingMoreMenu({
                       dense: true,
                       leading: Icon(
                         activeTopTab == 1
-                            ? Icons.album_outlined
-                            : Icons.lyrics_outlined,
+                            ? ActionIcons.albumInactive
+                            : ActionIcons.lyricsOff,
                       ),
                       title: Text(
                         activeTopTab == 1
@@ -1878,7 +1888,7 @@ void showNowPlayingMoreMenu({
                     ListTile(
                       key: const Key('now_playing_menu_add_playlist'),
                       dense: true,
-                      leading: const Icon(Icons.playlist_add_rounded),
+                      leading: const Icon(ActionIcons.addToPlaylist),
                       title: Text(strings.addToPlaylist),
                       onTap: () {
                         Navigator.pop(sheetContext);
@@ -1895,7 +1905,7 @@ void showNowPlayingMoreMenu({
                     ListTile(
                       key: const Key('now_playing_menu_go_album'),
                       dense: true,
-                      leading: const Icon(Icons.album_rounded),
+                      leading: const Icon(ActionIcons.albumActive),
                       title: Text(strings.goToAlbum),
                       onTap: () {
                         Navigator.pop(sheetContext);
@@ -1915,7 +1925,7 @@ void showNowPlayingMoreMenu({
                   ],
                   ListTile(
                     dense: true,
-                    leading: const Icon(Icons.queue_music_rounded),
+                    leading: const Icon(ActionIcons.queue),
                     title: Text(strings.menuQueue),
                     onTap: () {
                       Navigator.pop(sheetContext);
@@ -1931,7 +1941,7 @@ void showNowPlayingMoreMenu({
                 items: [
                   ListTile(
                     dense: true,
-                    leading: const Icon(Icons.graphic_eq_rounded),
+                    leading: const Icon(ActionIcons.equalizer),
                     title: Text(strings.equalizerTitle),
                     onTap: () {
                       Navigator.pop(sheetContext);
@@ -1951,7 +1961,7 @@ void showNowPlayingMoreMenu({
                       return ListTile(
                         key: const Key('now_playing_menu_speed'),
                         dense: true,
-                        leading: const Icon(Icons.speed_rounded),
+                        leading: const Icon(ActionIcons.speed),
                         title: Text(strings.defaultPlaybackSpeedTitle),
                         trailing: PopupMenuButton<double>(
                           onSelected: (v) => unawaited(
@@ -2012,7 +2022,7 @@ void showNowPlayingMoreMenu({
                   ),
                   ListTile(
                     dense: true,
-                    leading: const Icon(Icons.access_time_rounded),
+                    leading: const Icon(ActionIcons.sleepTimer),
                     title: Text(strings.menuSleepTimer),
                     trailing: SleepTimerBadge(strings: strings, tokens: tokens),
                     onTap: () {
@@ -2057,7 +2067,7 @@ void showNowPlayingMoreMenu({
                   ),
                   ListTile(
                     dense: true,
-                    leading: const Icon(Icons.info_outline_rounded),
+                    leading: const Icon(ActionIcons.info),
                     title: Text(strings.menuTrackInfo),
                     onTap: () {
                       Navigator.pop(sheetContext);
@@ -2173,6 +2183,7 @@ class AlbumAmbientBackground extends StatelessWidget {
     final tokens = LirveloThemeTokens.of(context);
     final motion = LirveloMotionSpec.of(context);
     return MotionTween<Decoration>(
+      key: ValueKey(tokens.dynamicCoverTheme),
       duration: motion.fadeDuration(motion.durationAmbient),
       curve: LirveloMotionSpec.curveStandard,
       builder: (_, decoration, _) => DecoratedBox(decoration: decoration),

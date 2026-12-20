@@ -6,7 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 /// Only pause its tickers once the window is actually hidden.
 bool uiIsVisible(AppLifecycleState state, {required bool windows}) =>
     state == AppLifecycleState.resumed ||
-    (windows && state == AppLifecycleState.inactive);
+    state == AppLifecycleState.inactive;
 
 class AppForegroundNotifier extends Notifier<bool> {
   @override

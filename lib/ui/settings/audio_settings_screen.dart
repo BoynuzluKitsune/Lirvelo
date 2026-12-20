@@ -1,3 +1,4 @@
+import 'package:lirvelo/ui/components/action_icons.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -44,7 +45,7 @@ class AudioSettingsScreen extends ConsumerWidget {
           children: [
             SettingsHubTile(
               key: const Key('settings_open_equalizer_tile'),
-              icon: Icons.equalizer_rounded,
+              icon: ActionIcons.equalizer,
               iconColor: tokens.accentColor,
               title: strings.equalizerTitle,
               subtitle: strings.equalizerSubtitle,
@@ -180,7 +181,7 @@ class AudioSettingsScreen extends ConsumerWidget {
                 child: Row(
                   children: [
                     Icon(
-                      Icons.tune_rounded,
+                      ActionIcons.tune,
                       size: 16,
                       color: tokens.accentColor,
                     ),
@@ -329,7 +330,7 @@ class AudioSettingsScreen extends ConsumerWidget {
                   Row(
                     children: [
                       Icon(
-                        Icons.bedtime_outlined,
+                        ActionIcons.sleepTimer,
                         size: 20,
                         color: timerState.isActive
                             ? tokens.accentColor

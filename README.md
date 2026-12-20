@@ -20,16 +20,17 @@
 
 Open [GitHub Releases](https://github.com/BoynuzluKitsune/Lirvelo/releases) and choose the files for the same release.
 
-- **Android 8+ (ARM64)** — Download `Lirvelo-v1.5.0-Android-arm64.apk` and open it to install. If you use F-Droid or IzzyOnDroid, search for `com.lirvelo.app` in your enabled repositories. Availability and update timing vary. Keep using the same source for updates because signing keys can differ.
-- **Windows 10/11 (x64)** — Download the single-file WPF wizard `Lirvelo-v1.5.0-Windows-x64-Setup.exe` and `SHA256SUMS.txt`. In PowerShell, run `Get-FileHash .\Lirvelo-v1.5.0-Windows-x64-Setup.exe -Algorithm SHA256` in the download folder. Compare the full hash with the matching filename in the checksum file.
+- **Android 8+ (ARM64)** — Download `Lirvelo-v1.6.0-Android-arm64.apk` and open it to install. If you use F-Droid or IzzyOnDroid, search for `com.lirvelo.app` in your enabled repositories. Availability and update timing vary. Keep using the same source for updates because signing keys can differ.
+- **Windows 10/11 (x64)** — Download the single-file WPF wizard `Lirvelo-v1.6.0-Windows-x64-Setup.exe` and `SHA256SUMS.txt`. In PowerShell, run `Get-FileHash .\Lirvelo-v1.6.0-Windows-x64-Setup.exe -Algorithm SHA256` in the download folder. Compare the full hash with the matching filename in the checksum file.
 
 **Windows SmartScreen** may warn because this open-source installer is unsigned. Only choose **More info → Run anyway** if you trust the source and the hashes match. Stop if they differ.
 
-## New in [1.5.0](CHANGELOG.md)
+## New in [1.6.0](CHANGELOG.md)
 
-- **Windows desktop** brings libmpv playback, FFmpeg equalization, ReplayGain, Windows media controls (SMTC) and optional system tray playback.
-- **Five Now Playing themes** on mobile and desktop include a lyrics-first view and an animated ambient background.
-- **Android** gets five redesigned widgets in English and Turkish. Phase 1 and 2 optimizations reduce background work with smaller session writes, tuned playback buffers, memory cleanup and incremental MediaStore scans.
+- Browse your library in Android Auto, search by voice and play songs in their album or playlist context.
+- Open individual audio files from Android apps or the Windows command line without importing them.
+- Toggle lyrics in all five desktop Now Playing styles. Rapid skips now keep the displayed song in sync with playback.
+- Library scans protect existing tracks when a scan stops early. Playback recovers more reliably from seek errors and audio interruptions.
 
 ## Built for your local library
 

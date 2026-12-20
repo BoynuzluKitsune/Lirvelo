@@ -205,14 +205,12 @@ class _HandlerBackend implements PlaybackBackend {
   Future<void> applyEqualizer({
     required bool enabled,
     required List<double> bandGainsDb,
-  }) => handler.applyEqualizer(
-    enabled: enabled,
-    bandGainsDb: bandGainsDb,
-  );
+  }) => handler.applyEqualizer(enabled: enabled, bandGainsDb: bandGainsDb);
   @override
   void clearError() => handler.clearError();
   @override
-  Future<void> setDspBypassed(bool bypassed) => handler.setDspBypassed(bypassed);
+  Future<void> setDspBypassed(bool bypassed) =>
+      handler.setDspBypassed(bypassed);
   @override
   Future<void> setAndroidAudioOffloadActive(bool enabled) =>
       handler.setAndroidAudioOffloadActive(enabled);
@@ -305,7 +303,14 @@ Uint8List _solidPng(int r, int g, int b) {
   }
   final compressed = ZLibCodec().encode(rawRows);
   return Uint8List.fromList([
-    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+    0x89,
+    0x50,
+    0x4E,
+    0x47,
+    0x0D,
+    0x0A,
+    0x1A,
+    0x0A,
     ...chunk('IHDR', [...u32be(8), ...u32be(8), 8, 6, 0, 0, 0]),
     ...chunk('IDAT', compressed),
     ...chunk('IEND', const []),
@@ -392,11 +397,16 @@ void main() {
             lyricsControllerProvider.overrideWith(_StubLyrics.new),
             desktopRootsProvider.overrideWith(_EmptyRoots.new),
             playbackControllerProvider.overrideWith(
-              () => _TestPlaybackController(backend, p.join(tmp.path, 'db.sqlite')),
+              () => _TestPlaybackController(
+                backend,
+                p.join(tmp.path, 'db.sqlite'),
+              ),
             ),
           ],
           child: MaterialApp(
-            theme: LirveloThemePalette.wada255.dark.toThemeData(),
+            theme: LirveloThemePalette.wada255.dark
+                .copyWith(dynamicCoverTheme: true)
+                .toThemeData(),
             home: Scaffold(
               body: DesktopShell(
                 index: 0,
@@ -530,10 +540,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 350));
         final overlay = find.byType(DesktopNowPlayingOverlay);
         expect(
-          find.descendant(
-            of: overlay,
-            matching: find.text('Rendered Title 8'),
-          ),
+          find.descendant(of: overlay, matching: find.text('Rendered Title 8')),
           findsOneWidget,
         );
         expect(

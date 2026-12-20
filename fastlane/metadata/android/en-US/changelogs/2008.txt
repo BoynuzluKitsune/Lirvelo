@@ -1,1 +1,6 @@
-Ambient Mesh is now the default Now Playing style while preserving existing preferences and backups. Library scanning adds two-phase commit and per-volume MediaStore tracking on Android 11+. Playback fixes resolve transition/seek deadlocks, Repeat One error loops, idle wake-lock release, offload swaps, ReplayGain restore, widget async updates, and path redaction. Desktop adds right-sidebar atmosphere, working About links, minimalist empty lyrics states, and Now Playing keyboard/volume controls.
+v1.6.0
+• Browse and search your offline library in Android Auto.
+• Open audio files from Android apps or the Windows command line.
+• Show or hide lyrics in all five desktop player styles. Ambient Mesh is the new default.
+• Updated icons, splash screen, keyboard controls and volume controls.
+• Improved scanning, rapid skipping, seek recovery, ReplayGain, equalizer settings and Android widgets.

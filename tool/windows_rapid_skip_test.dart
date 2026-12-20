@@ -1,4 +1,10 @@
 import 'dart:io';
+
+import 'package:just_audio_media_kit/just_audio_media_kit.dart';
+import 'package:lirvelo/playback/queue_manager.dart';
+import 'package:lirvelo/playback/playback_backend.dart';
+import 'package:path/path.dart' as path;
+
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -35,6 +41,9 @@ void main() {
     'Windows mpv file, index and handler metadata agree after rapid skips',
     () async {
       final dll = File('build/windows/x64/runner/Release/libmpv-2.dll');
+      final oldPrefetch = JustAudioMediaKit.prefetchPlaylist;
+      JustAudioMediaKit.prefetchPlaylist = true;
+      addTearDown(() => JustAudioMediaKit.prefetchPlaylist = oldPrefetch);
       final platform = WindowsTestPlatform(dll.absolute.path);
       final dir = await Directory.systemTemp.createTemp('lirvelo rapid ');
       addTearDown(() => dir.delete(recursive: true));
@@ -55,18 +64,83 @@ void main() {
       final handler = LirveloAudioHandler();
       addTearDown(handler.dispose);
       await handler.setQueue(tracks);
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      Future<void> verify(int i) async {
+      Future<void> until(
+        Future<bool> Function() ready,
+        String description,
+      ) async {
+        final clock = Stopwatch()..start();
+        while (!await ready()) {
+          if (clock.elapsed > const Duration(seconds: 5)) {
+            fail(
+              '$description timed out: mpv=${await platform.native.getProperty("playlist-playing-pos")} path=${await platform.native.getProperty("path")} handler=${handler.currentState.currentIndex} error=${handler.currentState.errorMessage}',
+            );
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+      }
+
+      Future<void> verify(
+        int i, {
+        List<rust.Track>? queue,
+        bool paused = false,
+      }) async {
         final native = platform.native;
-        expect(await native.getProperty('playlist-playing-pos'), '$i');
-        expect(await native.getProperty('filename'), '$i.wav');
-        expect(await native.getProperty('pause'), 'no');
-        expect(platform.native.state.playlist.index, i);
-        expect(handler.currentState.currentIndex, i);
-        expect(handler.currentState.currentTrack?.id, i);
-        expect(handler.currentState.currentTrack?.title, 'Song $i');
-        expect(handler.currentState.currentTrack?.coverPath, '$i.jpg');
-        expect(handler.mediaItem.value?.id, '$i');
+        final expected = (queue ?? tracks)[i];
+        await until(() async {
+          final state = handler.currentState;
+          return state.currentIndex == i &&
+              state.currentTrack?.id == expected.id &&
+              handler.mediaItem.value?.id == '${expected.id}' &&
+              native.state.playlist.index == i &&
+              await native.getProperty('playlist-playing-pos') == '$i' &&
+              await native.getProperty('playlist-pos') == '$i' &&
+              path.equals(await native.getProperty('path'), expected.path) &&
+              await native.getProperty('pause') == (paused ? 'yes' : 'no');
+        }, 'slot $i');
+        expect(
+          await native.getProperty('filename'),
+          path.basename(expected.path),
+        );
+        expect(handler.currentState.currentTrack?.title, expected.title);
+        expect(
+          handler.currentState.currentTrack?.coverPath,
+          expected.coverPath,
+        );
+        expect(handler.mediaItem.value?.title, expected.title);
+        expect(handler.currentState.errorMessage, isNull);
+      }
+
+      Future<void> seekNearEnd(int milliseconds) async {
+        // playlist-playing-pos can change before the demuxer can seek.
+        // Prove both readiness and the actual seek before timing a collision.
+        Future<double> seconds() async =>
+            double.tryParse(await platform.native.getProperty('time-pos')) ??
+            -1;
+        await until(
+          () async =>
+              await platform.native.getProperty('seekable') == 'yes' &&
+              await seconds() > 0.02,
+          'seekable demuxer',
+        );
+        // Arm the race while paused: the null audio sink can otherwise
+        // prefetch the successor before the first property read.
+        await handler.pause();
+        await until(
+          () async => await platform.native.getProperty('pause') == 'yes',
+          'paused',
+        );
+        await handler.seek(Duration(milliseconds: milliseconds));
+        await until(() async {
+          final remaining = double.tryParse(
+            await platform.native.getProperty('time-remaining'),
+          );
+          return remaining != null && remaining >= .2 && remaining <= .5;
+        }, 'last 200–500 ms');
+        await handler.play();
+        await until(
+          () async => await platform.native.getProperty('pause') == 'no',
+          'resumed',
+        );
       }
 
       await verify(0);
@@ -82,27 +156,32 @@ void main() {
         for (final i in [18, 3, 9, 22, 11, 17, 8]) handler.skipToQueueItem(i),
       ]);
       await verify(8);
-      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await until(
+        () async =>
+            (handler.currentState.duration.inMilliseconds - 7000).abs() <= 10,
+        'duration',
+      );
       await verify(8);
       expect(handler.currentState.duration.inMilliseconds, closeTo(7000, 10));
-      await handler.seek(const Duration(milliseconds: 6700));
-      await handler.stateStream
-          .firstWhere((s) => s.currentIndex == 9)
-          .timeout(const Duration(seconds: 3));
-      await Future<void>.delayed(const Duration(milliseconds: 150));
+      final advance = handler.stateStream.firstWhere(
+        (s) => s.currentIndex == 9,
+      );
+      await seekNearEnd(6700);
+      await advance.timeout(const Duration(seconds: 3));
+
       await verify(9);
       await Future.wait([
         handler.setQueue(tracks.reversed.toList(), initialIndex: 7),
         handler.setQueue(tracks, initialIndex: 2),
         handler.jumpToIndex(14),
       ]);
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+
       await verify(14);
 
       // Extended native stress matrix: 20 Next, 20 Previous, 50 mixed, 100 rapid across 0..100ms
       for (final intervalMs in [0, 5, 15, 30, 50, 100]) {
         await handler.jumpToIndex(0);
-        await Future<void>.delayed(const Duration(milliseconds: 80));
+        await verify(0);
         final nexts = <Future<void>>[];
         for (var i = 0; i < 20; i++) {
           nexts.add(handler.skipToNext());
@@ -160,14 +239,139 @@ void main() {
         handler.skipToNext(),
         handler.pause(),
       ]);
-      expect(await platform.native.getProperty('playlist-playing-pos'), '17');
-      expect(await platform.native.getProperty('pause'), 'yes');
-      expect(handler.currentState.currentIndex, 17);
+      await verify(17, paused: true);
       expect(handler.currentState.isPlaying, isFalse);
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      expect(await platform.native.getProperty('playlist-playing-pos'), '17');
-      expect(handler.currentState.currentIndex, 17);
+      await verify(17, paused: true);
+
+      // Batch append used to rotate the entire suffix by one. All files
+      // below share a basename, and two adjacent slots share a path.
+      final batch = List.generate(24, (i) {
+        final file = File(path.join(dir.path, 'folder $i', 'same.wav'))
+          ..parent.createSync();
+        file.writeAsBytesSync(_wav(8));
+        return rust.Track(
+          id: 100 + i,
+          path: file.path,
+          title: 'Batch $i',
+          coverPath: 'cover$i.jpg',
+          durationMs: 8000,
+          fileModified: 1,
+          playCount: 0,
+          addedAt: 1,
+        );
+      });
+      batch.insert(3, batch[2]);
+      await handler.setQueue([batch.first]);
+      await handler.addAllToQueue(batch.skip(1).toList());
+      await verify(0, queue: batch);
+      for (var i = 1; i <= 5; i++) {
+        await handler.skipToNext();
+        await verify(i, queue: batch);
+      }
+      await handler.jumpToIndex(0);
+      const intervals = [0, 50, 300, 500];
+      final burst = <Future<void>>[];
+      for (var i = 0; i < 18; i++) {
+        burst.add(handler.skipToNext());
+        if (i < 17) {
+          await Future<void>.delayed(Duration(milliseconds: intervals[i % 4]));
+        }
+      }
+      await Future.wait(burst);
+      await verify(18, queue: batch);
+      var slot = 18;
+      for (final step in [1, -1]) {
+        for (var i = 0; i < 5; i++) {
+          await Future<void>.delayed(Duration(milliseconds: intervals[i % 4]));
+          await (step == 1 ? handler.skipToNext() : handler.skipToPrevious());
+          slot += step;
+          await verify(slot, queue: batch);
+        }
+      }
+      // Live shuffle rebuilds both sides of the current item with batch edits.
+      await handler.jumpToIndex(5);
+      for (final enabled in [true, false]) {
+        await handler.setQueueShuffleMode(enabled);
+        final order = handler.currentState.queue;
+        final active = handler.currentState.currentIndex;
+        await verify(active, queue: order);
+        await handler.skipToNext();
+        await verify(active + 1, queue: order);
+        await handler.skipToPrevious();
+        await verify(active, queue: order);
+      }
+      for (final shuffle in [false, true]) {
+        for (final repeat in RepeatMode.values) {
+          await handler.setQueue(batch, shuffle: shuffle);
+          await handler.setQueueRepeatMode(repeat);
+          final order = handler.currentState.queue;
+          await verify(0, queue: order);
+          expect(handler.currentState.isShuffleEnabled, shuffle);
+          expect(handler.currentState.repeatMode, repeat);
+          for (final ms in intervals) {
+            await handler.jumpToIndex(0);
+            await verify(0, queue: order);
+            await seekNearEnd(7700);
+            await Future<void>.delayed(Duration(milliseconds: ms));
+            final before = handler.currentState.currentIndex;
+            expect(before, repeat == RepeatMode.one ? equals(0) : anyOf(0, 1));
+            await handler.skipToNext();
+            await verify(before + 1, queue: order);
+            await until(
+              () async =>
+                  handler.currentState.position.inSeconds < 2 &&
+                  await platform.native.getProperty('seekable') == 'yes',
+              'successor ready',
+            );
+            await handler.skipToPrevious();
+            await verify(before, queue: order);
+          }
+        }
+      }
+      await handler.setQueueRepeatMode(RepeatMode.all);
+      await handler.setQueue(
+        batch,
+        initialIndex: batch.length - 1,
+        shuffle: false,
+      );
+      await verify(batch.length - 1, queue: batch);
+      await seekNearEnd(7700);
+      await verify(0, queue: batch);
+      await handler.setQueueRepeatMode(RepeatMode.off);
+      await handler.setQueue(batch, shuffle: false);
+      await verify(0, queue: batch);
+      // Replace mpv's playlist behind the adapter, retaining position zero.
+      // The handler must restore the canonical queue even with identical names.
+      Future<void> corrupt() async {
+        await platform.native.command(['loadfile', batch[1].path, 'replace']);
+        await until(
+          () async => path.equals(
+            await platform.native.getProperty('path'),
+            batch[1].path,
+          ),
+          'injected divergence',
+        );
+      }
+
+      await corrupt();
+      await verify(0, queue: batch);
+      await handler.skipToNext();
+      await verify(1, queue: batch);
+      await handler.jumpToIndex(0);
+      await verify(0, queue: batch);
+      await corrupt();
+      await verify(0, queue: batch);
+      await corrupt();
+      await until(
+        () async =>
+            handler.currentState.errorMessage ==
+            PlaybackStateData.identityFailure,
+        'bounded recovery',
+      );
+      expect(handler.currentState.isPlaying, isFalse);
+      expect(await platform.native.getProperty('pause'), 'yes');
     },
+    timeout: const Timeout(Duration(minutes: 3)),
     skip: !Platform.isWindows,
   );
 }

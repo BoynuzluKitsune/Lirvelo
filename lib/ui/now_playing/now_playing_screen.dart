@@ -237,12 +237,18 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
     }
 
     final showGlow =
-        tokens.useDynamicCoverGlow && effect != NowPlayingBgEffect.off;
+        tokens.dynamicCoverTheme &&
+        tokens.useDynamicCoverGlow &&
+        effect != NowPlayingBgEffect.off;
     final needsPalette =
         showGlow ||
         style == NowPlayingStyle.ambientMesh ||
         style == NowPlayingStyle.fullBleed;
-    final revision = needsPalette && coverPath != null && coverPath.isNotEmpty
+    final revision =
+        tokens.dynamicCoverTheme &&
+            needsPalette &&
+            coverPath != null &&
+            coverPath.isNotEmpty
         ? (coverPath, track?.fileModified)
         : null;
 
@@ -598,10 +604,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                   tokens: tokens,
                 ),
                 if (formatInfo.isNotEmpty && tokens.showFormatBadges)
-                  NowPlayingFormatBadge(
-                    formatInfo: formatInfo,
-                    tokens: tokens,
-                  ),
+                  NowPlayingFormatBadge(formatInfo: formatInfo, tokens: tokens),
                 const SizedBox(height: 4),
                 NowPlayingSwipeUpHint(
                   strings: strings,
@@ -698,10 +701,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                   tokens: tokens,
                 ),
                 if (formatInfo.isNotEmpty && tokens.showFormatBadges)
-                  NowPlayingFormatBadge(
-                    formatInfo: formatInfo,
-                    tokens: tokens,
-                  ),
+                  NowPlayingFormatBadge(formatInfo: formatInfo, tokens: tokens),
                 const SizedBox(height: 4),
                 NowPlayingSwipeUpHint(
                   strings: strings,
