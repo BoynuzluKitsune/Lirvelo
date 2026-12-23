@@ -104,6 +104,12 @@ LoadRequest _load(String name) => LoadRequest(
     );
 
 void main() {
+  test('Windows keeps the audio device open between files', () {
+    expect(MediaKitPlayer.windowsAudioOptions, {
+      'gapless-audio': 'yes',
+      'audio-stream-silence': 'yes',
+    });
+  });
   test('full Windows paths preserve folder identity and literal URI characters',
       () {
     final normalize = MediaKitPlayer.normalizedPath;
@@ -152,6 +158,7 @@ void main() {
       expect(
           await adapter.matchesPlayingTrack(27 + i, original[26 + i]), isFalse);
     }
+    expect(native.seeks, isEmpty);
   });
 
   test('10 second load fallback releases just_audio loading state', () async {

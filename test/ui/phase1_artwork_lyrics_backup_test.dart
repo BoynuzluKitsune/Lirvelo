@@ -49,27 +49,39 @@ void main() {
     ArtworkThumbnail.clearCoverValidityCache();
     ArtworkThumbnail.coverValidityDiskChecksForTest = 0;
 
-    // First check hits disk; subsequent checks hit cache (0 disk checks).
+    // Non-blocking sync check does zero disk I/O and returns true optimistically on miss.
     expect(ArtworkThumbnail.isValidCoverFile(validCover.path), isTrue);
-    expect(ArtworkThumbnail.isValidCoverFile(missingCover), isFalse);
+    expect(ArtworkThumbnail.isValidCoverFile(missingCover), isTrue);
+    expect(ArtworkThumbnail.coverValidityDiskChecksForTest, 0);
+
+    // Async validateCoverFile hits disk once; subsequent checks hit cache (0 extra disk checks).
+    expect(await ArtworkThumbnail.validateCoverFile(validCover.path), isTrue);
+    expect(await ArtworkThumbnail.validateCoverFile(missingCover), isFalse);
     expect(ArtworkThumbnail.coverValidityDiskChecksForTest, 2);
 
     for (var i = 0; i < 20; i++) {
       expect(ArtworkThumbnail.isValidCoverFile(validCover.path), isTrue);
       expect(ArtworkThumbnail.isValidCoverFile(missingCover), isFalse);
+      expect(await ArtworkThumbnail.validateCoverFile(validCover.path), isTrue);
+      expect(await ArtworkThumbnail.validateCoverFile(missingCover), isFalse);
     }
     expect(ArtworkThumbnail.coverValidityDiskChecksForTest, 2);
 
-    // Explicit path invalidation forces a fresh disk check.
+    // Explicit path invalidation forces a fresh async disk check.
     ArtworkThumbnail.invalidateCoverPath(missingCover);
     await File(missingCover).writeAsBytes(const [1, 2, 3]);
-    expect(ArtworkThumbnail.isValidCoverFile(missingCover), isTrue);
+    expect(await ArtworkThumbnail.validateCoverFile(missingCover), isTrue);
+    expect(ArtworkThumbnail.coverValidityDiskChecksForTest, 3);
+
+    // markCoverInvalid updates cache without touching disk.
+    ArtworkThumbnail.markCoverInvalid(missingCover);
+    expect(ArtworkThumbnail.isValidCoverFile(missingCover), isFalse);
     expect(ArtworkThumbnail.coverValidityDiskChecksForTest, 3);
 
     // Bounded LRU eviction caps cache at maxCoverValidityCacheEntries.
     ArtworkThumbnail.clearCoverValidityCache();
     for (var i = 0; i < ArtworkThumbnail.maxCoverValidityCacheEntries + 25; i++) {
-      ArtworkThumbnail.isValidCoverFile(p.join(tempDir.path, 'entry_$i.jpg'));
+      await ArtworkThumbnail.validateCoverFile(p.join(tempDir.path, 'entry_$i.jpg'));
     }
     expect(
       ArtworkThumbnail.coverValidityCacheLength,

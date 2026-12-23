@@ -23,6 +23,7 @@ class _FakeLibraryController extends LibraryController {
   scanPathsHandler;
   Future<LibraryState> Function(LibraryState current)? loadFromDatabaseHandler;
   int availableCountToReturn;
+  bool commitSuccess = true;
   final List<String> committedScanIds = [];
   final List<String> discardedScanIds = [];
 
@@ -33,8 +34,9 @@ class _FakeLibraryController extends LibraryController {
   Future<int> countAvailableTracks() async => availableCountToReturn;
 
   @override
-  Future<void> invokeCommitScan(String scanId) async {
+  Future<bool> invokeCommitScan(String scanId) async {
     committedScanIds.add(scanId);
+    return commitSuccess;
   }
 
   @override
@@ -105,6 +107,28 @@ void main() {
       expect(container.read(libraryProvider).value!.error, isNull);
     });
 
+    test('failed snapshot persistence reaches the scan state', () async {
+      final fake = _FakeLibraryController(
+        queryAudioHandler: () async => {
+          'files': [{'path': '/music/a.flac', 'fileModified': 1}],
+          'volumes': [{'scope': '/music', 'completed': true}],
+          'permissionGranted': true,
+          'scanId': 'failed-write',
+        },
+        scanPathsHandler: (_, _) => Stream.value(jsonEncode({
+          'processed': 1, 'total': 1, 'indexed': 1, 'finished': true,
+        })),
+      )..commitSuccess = false;
+      final container = ProviderContainer(
+        overrides: [libraryProvider.overrideWith(() => fake)],
+      );
+      addTearDown(container.dispose);
+      await container.read(libraryProvider.future);
+      await fake.scan();
+      expect(fake.committedScanIds, ['failed-write']);
+      expect(container.read(libraryProvider).value!.error, isNotNull);
+    });
+
     test(
       'resets _scanInFlight and surfaces Rust stream errors cleanly',
       () async {
@@ -114,7 +138,8 @@ void main() {
             'files': [
               {'path': '/storage/emulated/0/Music/a.flac', 'fileModified': 100},
             ],
-            'volumes': [],
+            'permissionGranted': true,
+            'volumes': [{'scope':'/storage/emulated/0','completed':true}],
           },
           scanPathsHandler: (_, _) =>
               Stream.error(StateError('SQLite disk I/O error')),
@@ -139,7 +164,8 @@ void main() {
       () async {
         final fake = _FakeLibraryController(
           permissionToReturn: 'granted',
-          queryAudioHandler: () async => const {'files': [], 'volumes': []},
+          queryAudioHandler: () async => const {'files': [], 'volumes': [], 'permissionGranted':true},
+          scanPathsHandler: (_, _) => fail('Invalid snapshot reached Rust'),
         );
         final container = ProviderContainer(
           overrides: [libraryProvider.overrideWith(() => fake)],
@@ -374,7 +400,7 @@ void main() {
             'files': [
               {'path': '/storage/emulated/0/Music/a.flac', 'fileModified': 100},
             ],
-            'volumes': const [],
+            'volumes': const [{'scope':'/storage/emulated/0','completed':true}],
             'permissionGranted': true,
             'scanId': 'err-scan',
           },
@@ -395,7 +421,7 @@ void main() {
             'files': [
               {'path': '/storage/emulated/0/Music/a.flac', 'fileModified': 100},
             ],
-            'volumes': const [],
+            'volumes': const [{'scope':'/storage/emulated/0','completed':true}],
             'permissionGranted': true,
             'scanId': 'unfinished-scan',
           },
@@ -424,7 +450,7 @@ void main() {
             'files': [
               {'path': '/storage/emulated/0/Music/a.flac', 'fileModified': 100},
             ],
-            'volumes': const [],
+            'volumes': const [{'scope':'/storage/emulated/0','completed':true}],
             'permissionGranted': true,
             'scanId': 'dispose-scan',
           },

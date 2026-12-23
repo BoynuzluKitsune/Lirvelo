@@ -70,6 +70,7 @@ extension _HandlerLifecycle on LirveloAudioHandler {
     _discontinuitySubscription = _player.positionDiscontinuityStream.listen((
       event,
     ) {
+      _lastPlayStatsPosition = null;
       if (event.reason == PositionDiscontinuityReason.autoAdvance &&
           !_isSyncingQueue &&
           !_isDisposed) {
@@ -85,7 +86,11 @@ extension _HandlerLifecycle on LirveloAudioHandler {
       if (_isDisposed) return;
       try {
         _updateState(position: position, isPositionTick: true);
-        _checkPlayStats(position);
+        if (_isSyncingQueue) {
+          _lastPlayStatsPosition = null;
+        } else {
+          _checkPlayStats(position);
+        }
         _pushWidgetProgressIfNeeded(
           position,
           _player.duration ?? _currentState.duration,
@@ -223,15 +228,33 @@ extension _HandlerLifecycle on LirveloAudioHandler {
       }
     }
     try {
-      final session = await AudioSession.instance;
-      if (_isDisposed) return false;
-      final granted = await session.setActive(true);
+      final bool granted;
+      if (sessionSetActiveForTest != null) {
+        granted = await sessionSetActiveForTest!();
+      } else {
+        final session = await AudioSession.instance;
+        if (_isDisposed) return false;
+        granted = await session.setActive(true);
+      }
       return !_isDisposed && granted;
     } on MissingPluginException {
-      return !_isDisposed;
+      return !_isAndroidAudioFocusPlatform && !_isDisposed;
+    } on UnimplementedError {
+      return !_isAndroidAudioFocusPlatform && !_isDisposed;
     } catch (e) {
-      appLog('LirveloAudioHandler', 'AudioSession activate warning: $e');
-      return !_isDisposed;
+      appLog('LirveloAudioHandler', 'AudioSession activate failed: $e');
+      return false;
+    }
+  }
+
+  Future<void> _deactivateAudioSession() async {
+    try {
+      final session = await AudioSession.instance;
+      await session.setActive(false);
+    } on MissingPluginException {
+      // Ignore in headless tests without platform plugin.
+    } catch (e) {
+      appLog('LirveloAudioHandler', 'AudioSession deactivate warning: $e');
     }
   }
 
@@ -307,6 +330,7 @@ extension _HandlerLifecycle on LirveloAudioHandler {
 
   Future<void> _pauseForInterruption() async {
     if (_isDisposed) return;
+    _lastPlayStatsPosition = null;
     // Preserve _wantsPlayback during transient focus loss so end-of-call resumes.
     try {
       await _player.pause();
@@ -363,8 +387,15 @@ extension _HandlerLifecycle on LirveloAudioHandler {
 
   void _onIdlePauseTimeout() {
     _idlePauseTimer = null;
-    if (_isDisposed || _player.playing || _wantsPlayback || _isSyncingQueue ||
-        _idleRelease != null || _queueManager.length == 0) {
+    if (_isDisposed ||
+        _player.playing ||
+        _wantsPlayback ||
+        _idleRelease != null ||
+        _queueManager.length == 0) {
+      return;
+    }
+    if (_isSyncingQueue) {
+      _scheduleIdlePauseTimer();
       return;
     }
     _idleRelease = _releasePausedPlayer().whenComplete(() => _idleRelease = null);
@@ -391,7 +422,7 @@ extension _HandlerLifecycle on LirveloAudioHandler {
       await _player.setSpeed(speed);
       await _applyLoopMode();
       if (!resumePending()) return;
-      if (Platform.isWindows) {
+      if (_useDesktopFilters) {
         _lastDesktopFilterGraph = null;
         await _applyDesktopFilters(immediate: true);
       }

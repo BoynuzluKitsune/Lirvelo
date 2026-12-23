@@ -1,6 +1,7 @@
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/library/library_query_policy.dart';
 import 'package:lirvelo/playback/audio_handler_android_auto.dart';
 import 'package:lirvelo/src/rust/api/library.dart';
 
@@ -18,14 +19,24 @@ Track song(int id) => Track(
 class _Library extends AutoLibrary {
   _Library() : super(() => null);
   List<Track> songs = [song(1), song(2), song(3)];
+  LibraryQueryPolicy testPolicy = const LibraryQueryPolicy.unfiltered();
+  int fullTracksCalls = 0;
+  final List<(String kind, String filter, int limit, int offset)> pageCalls = [];
+
+  @override
+  Future<LibraryQueryPolicy> policy() async => testPolicy;
+
   @override
   Future<AppStrings> strings() async => const AppStrings(AppLanguage.en);
   @override
-  Future<List<Track>> tracks(String query) async => songs
-      .where(
-        (t) => [t.title, t.album!, t.artist!].any((v) => v.contains(query)),
-      )
-      .toList();
+  Future<List<Track>> tracks(String query) async {
+    fullTracksCalls++;
+    return songs
+        .where(
+          (t) => [t.title, t.album!, t.artist!].any((v) => v.contains(query)),
+        )
+        .toList();
+  }
   @override
   Future<List<String>> albums() async => ['İkinci / II'];
   @override
@@ -39,6 +50,102 @@ class _Library extends AutoLibrary {
   Future<List<Track>> favorites() async => [songs[1]];
   @override
   Future<List<Track>> recent() async => songs.reversed.toList();
+
+  List<BrowseTrackRow> _toRows(List<Track> list) {
+    final counts = <int, int>{};
+    return list
+        .map(
+          (t) => BrowseTrackRow(
+            id: t.id,
+            title: t.title,
+            artist: t.artist,
+            album: t.album,
+            occurrence: counts.update(t.id, (v) => v + 1, ifAbsent: () => 0),
+          ),
+        )
+        .toList();
+  }
+
+  @override
+  Future<List<BrowseTrackRow>> tracksPage(
+    String kind,
+    String filter, {
+    required int limit,
+    required int offset,
+    LibraryQueryPolicy? filterPolicy,
+  }) async {
+    pageCalls.add((kind, filter, limit, offset));
+    final raw = switch (kind) {
+      'songs' => songs,
+      'favorites' => await favorites(),
+      'recent' => await recent(),
+      'playlist' => await playlist(int.tryParse(filter) ?? -1),
+      'album' => songs.where((t) => t.album?.trim() == filter).toList(),
+      'artist' => songs.where((t) => t.artist?.trim() == filter).toList(),
+      'search' => songs
+          .where(
+            (t) => [t.title, t.album!, t.artist!].any((v) => v.contains(filter)),
+          )
+          .toList(),
+      _ => const <Track>[],
+    };
+    final list = (kind != 'playlist' && filterPolicy != null)
+        ? filterPolicy.apply(raw)
+        : raw;
+    return _toRows(list).skip(offset).take(limit).toList();
+  }
+
+  @override
+  Future<List<String>> albumsPage({
+    required int limit,
+    required int offset,
+    LibraryQueryPolicy? filterPolicy,
+  }) async {
+    if (filterPolicy == null ||
+        (!filterPolicy.hideDuplicates &&
+            filterPolicy.minTrackDurationSec <= 0 &&
+            filterPolicy.excludedFolders.isEmpty)) {
+      return (await albums()).skip(offset).take(limit).toList();
+    }
+    final allowed = filterPolicy.apply(songs);
+    final names = allowed
+        .map((t) => t.album?.trim() ?? '')
+        .where((a) => a.isNotEmpty)
+        .toSet()
+        .toList();
+    return names.skip(offset).take(limit).toList();
+  }
+
+  @override
+  Future<List<String>> artistsPage({
+    required int limit,
+    required int offset,
+    LibraryQueryPolicy? filterPolicy,
+  }) async {
+    if (filterPolicy == null ||
+        (!filterPolicy.hideDuplicates &&
+            filterPolicy.minTrackDurationSec <= 0 &&
+            filterPolicy.excludedFolders.isEmpty)) {
+      return (await artists()).skip(offset).take(limit).toList();
+    }
+    final allowed = filterPolicy.apply(songs);
+    final names = allowed
+        .map((t) => t.artist?.trim() ?? '')
+        .where((a) => a.isNotEmpty)
+        .toSet()
+        .toList();
+    return names.skip(offset).take(limit).toList();
+  }
+
+  @override
+  Future<List<BrowsePlaylistRow>> playlistsPage({
+    required int limit,
+    required int offset,
+  }) async => (await lists()).entries
+      .map((e) => BrowsePlaylistRow(id: e.key, name: e.value))
+      .skip(offset)
+      .take(limit)
+      .toList();
 }
 
 void main() {
@@ -118,6 +225,7 @@ void main() {
     });
     expect(page, hasLength(5));
     expect(page.first.title, 'Song 11');
+    expect(library.fullTracksCalls, 0);
     await browser.playFromMediaId(page.first.id);
     expect(selected, 10);
     expect(queue, hasLength(151));
@@ -128,6 +236,10 @@ void main() {
     expect(
       await browser.getChildren('auto:songs', {'EXTRA_PAGE': -1}),
       isEmpty,
+    );
+    expect(
+      library.pageCalls.any((c) => c.$1 == 'songs' && c.$3 == 5 && c.$4 == 10),
+      isTrue,
     );
   });
   test(
@@ -162,4 +274,57 @@ void main() {
       expect(queue, isEmpty);
     },
   );
+
+  test('P10: Android Auto browse and search respect LibraryQueryPolicy', () async {
+    Track fullTrack(
+      int id,
+      String path,
+      String title,
+      String artist,
+      String album,
+      int durationMs,
+      String format,
+      int size,
+    ) => Track(
+      id: id,
+      path: path,
+      title: title,
+      artist: artist,
+      album: album,
+      durationMs: durationMs,
+      format: format,
+      fileSize: size,
+      fileModified: 1,
+      addedAt: 1,
+      playCount: 0,
+    );
+
+    library.songs = [
+      fullTrack(1, '/music/ok.flac', 'Echo', 'BandA', 'KeepAlbum', 180000, 'FLAC', 50000),
+      fullTrack(2, '/music/dup.mp3', 'Echo', 'BandA', 'DupAlbum', 180000, 'MP3', 10000),
+      fullTrack(3, '/music/short.mp3', 'EchoShort', 'ShortA', 'ShortAlbum', 10000, 'MP3', 5000),
+      fullTrack(4, '/excluded/echo.mp3', 'EchoExcl', 'ExclA', 'ExclAlbum', 90000, 'MP3', 8000),
+    ];
+    library.testPolicy = const LibraryQueryPolicy(
+      minTrackDurationSec: 30,
+      excludedFolders: ['/excluded'],
+      hideDuplicates: true,
+    );
+
+    final songs = await browser.getChildren('auto:songs');
+    expect(songs.map((e) => e.title), ['Echo']);
+
+    final search = await browser.search('Echo');
+    expect(search.map((e) => e.title), ['Echo']);
+
+    final albums = await browser.getChildren('auto:albums');
+    expect(albums.map((e) => e.title), ['KeepAlbum']);
+
+    final artists = await browser.getChildren('auto:artists');
+    expect(artists.map((e) => e.title), ['BandA']);
+
+    await browser.playFromSearch('Echo');
+    expect(queue, [1]);
+    expect(selected, 0);
+  });
 }

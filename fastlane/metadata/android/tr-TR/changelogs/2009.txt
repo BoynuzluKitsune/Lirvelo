@@ -1,0 +1,5 @@
+v1.6.1
+• Harici yedek dışa aktarma, önizlemeli dosya seçerek geri yükleme ve otomatik güvenlik yedeği.
+• Android Auto'da ortak kitaplık filtreleri (süre, hariç klasörler, yinelenenler) ve sıkı erişim denetimi.
+• Klasör bazlı kapak önbelleği ve sınırlı görsel çözümleme ile daha hızlı tarama.
+• Arama/kapatma kilitlenmeleri, ses odağı hataları, karma sıra kaydı, çalma sayısı ve eski kapak temizliği düzeltildi.

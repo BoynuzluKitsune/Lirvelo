@@ -1069,7 +1069,7 @@ void main() {
         await tester.tap(find.text('Open'));
         await tester.pumpAndSettle();
 
-        expect(find.textContaining('1.6.0'), findsOneWidget);
+        expect(find.textContaining('1.6.1'), findsOneWidget);
         await tester.tap(find.byKey(const Key('about_report_issue_tile')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('about_github_repo_tile')));

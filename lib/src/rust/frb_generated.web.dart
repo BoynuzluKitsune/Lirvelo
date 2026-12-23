@@ -44,6 +44,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  BrowseFilterPolicy dco_decode_box_autoadd_browse_filter_policy(dynamic raw);
+
+  @protected
   double dco_decode_box_autoadd_f_64(dynamic raw);
 
   @protected
@@ -56,7 +59,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SavedPlaybackState dco_decode_box_autoadd_saved_playback_state(dynamic raw);
 
   @protected
+  Track dco_decode_box_autoadd_track(dynamic raw);
+
+  @protected
   int dco_decode_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  BrowseFilterPolicy dco_decode_browse_filter_policy(dynamic raw);
+
+  @protected
+  BrowsePlaylistRow dco_decode_browse_playlist_row(dynamic raw);
+
+  @protected
+  BrowseTrackRow dco_decode_browse_track_row(dynamic raw);
 
   @protected
   BulkDownloadProgress dco_decode_bulk_download_progress(dynamic raw);
@@ -72,6 +87,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<BrowsePlaylistRow> dco_decode_list_browse_playlist_row(dynamic raw);
+
+  @protected
+  List<BrowseTrackRow> dco_decode_list_browse_track_row(dynamic raw);
 
   @protected
   List<LyricLine> dco_decode_list_lyric_line(dynamic raw);
@@ -134,6 +155,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  BrowseFilterPolicy? dco_decode_opt_box_autoadd_browse_filter_policy(
+    dynamic raw,
+  );
+
+  @protected
   double? dco_decode_opt_box_autoadd_f_64(dynamic raw);
 
   @protected
@@ -146,6 +172,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SavedPlaybackState? dco_decode_opt_box_autoadd_saved_playback_state(
     dynamic raw,
   );
+
+  @protected
+  Track? dco_decode_opt_box_autoadd_track(dynamic raw);
 
   @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
@@ -201,6 +230,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  BrowseFilterPolicy sse_decode_box_autoadd_browse_filter_policy(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
@@ -217,7 +251,23 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  Track sse_decode_box_autoadd_track(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  BrowseFilterPolicy sse_decode_browse_filter_policy(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BrowsePlaylistRow sse_decode_browse_playlist_row(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BrowseTrackRow sse_decode_browse_track_row(SseDeserializer deserializer);
 
   @protected
   BulkDownloadProgress sse_decode_bulk_download_progress(
@@ -235,6 +285,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<BrowsePlaylistRow> sse_decode_list_browse_playlist_row(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<BrowseTrackRow> sse_decode_list_browse_track_row(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<LyricLine> sse_decode_list_lyric_line(SseDeserializer deserializer);
@@ -311,6 +371,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  BrowseFilterPolicy? sse_decode_opt_box_autoadd_browse_filter_policy(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
@@ -325,6 +390,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SavedPlaybackState? sse_decode_opt_box_autoadd_saved_playback_state(
     SseDeserializer deserializer,
   );
+
+  @protected
+  Track? sse_decode_opt_box_autoadd_track(SseDeserializer deserializer);
 
   @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
@@ -392,6 +460,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_browse_filter_policy(
+    BrowseFilterPolicy self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
 
   @protected
@@ -413,7 +487,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_track(Track self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_browse_filter_policy(
+    BrowseFilterPolicy self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_browse_playlist_row(
+    BrowsePlaylistRow self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_browse_track_row(
+    BrowseTrackRow self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_bulk_download_progress(
@@ -432,6 +527,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_browse_playlist_row(
+    List<BrowsePlaylistRow> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_browse_track_row(
+    List<BrowseTrackRow> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_lyric_line(
@@ -533,6 +640,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_browse_filter_policy(
+    BrowseFilterPolicy? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);
 
   @protected
@@ -552,6 +665,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     SavedPlaybackState? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_opt_box_autoadd_track(Track? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);

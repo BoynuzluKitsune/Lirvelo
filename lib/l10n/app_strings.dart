@@ -124,6 +124,9 @@ class AppStrings {
   String get scanMusicAction => isTurkish ? 'Müzikleri Tara' : 'Scan Music';
   String get preparingLibrary =>
       isTurkish ? 'Kütüphane hazırlanıyor...' : 'Preparing library...';
+  String get scanSnapshotError => isTurkish
+      ? 'Müzik taraması doğrulanamadı veya kaydedilemedi. Lütfen tekrar deneyin.'
+      : 'Could not verify or save the music scan. Please try again.';
   String get noMusicFound => isTurkish
       ? 'Müzik bulunamadı. Cihazınızı tarayın.'
       : 'No music found. Scan your device.';
@@ -629,6 +632,42 @@ class AppStrings {
       : 'The backup will replace the contents of matching playlists. Tracks absent from the backup or unavailable for matching will be removed from those playlists.';
   String get backupReplacePlaylists =>
       isTurkish ? 'Listeleri Değiştir' : 'Replace Playlists';
+  String get backupExportDialogTitle =>
+      isTurkish ? 'Yedeği Dışa Aktar' : 'Export Backup';
+  String get backupExportDialogBody => isTurkish
+      ? 'Dahil edilenler: favoriler, çalma listeleri, dinleme istatistikleri ve uygulama ayarları.\n\nHariç tutulanlar: ses dosyaları ve kapak önbelleği. Uygulama kaldırıldığında yedeğin korunması için harici bir konum seçin.'
+      : 'Included: favorites, playlists, play statistics, and app settings.\n\nExcluded: audio files and cover cache. Choose an external location so your backup survives app uninstall.';
+  String get backupChooseExternalLocation =>
+      isTurkish ? 'Konum Seç' : 'Choose Location';
+  String get backupSaveLocally =>
+      isTurkish ? 'Uygulama Klasörüne Kaydet' : 'Save to App Folder';
+  String get backupSelectSourceTitle =>
+      isTurkish ? 'Yedek Dosyası Seç' : 'Choose Backup File';
+  String get backupBrowseExternalFile => isTurkish
+      ? 'Cihazdan / Harici Dosya Seç'
+      : 'Browse Device / External File';
+  String get backupLocalBackupsLabel =>
+      isTurkish ? 'Yerel yedekler' : 'Local backups';
+  String get backupPreviewTitle =>
+      isTurkish ? 'Yedek Önizlemesi' : 'Backup Preview';
+  String backupPreviewSummary({
+    required String fileName,
+    required String dateLabel,
+    required int tracks,
+    required int playlists,
+    required int playlistEntries,
+    required int favorites,
+    required int playStats,
+    required int lyrics,
+    required int settings,
+  }) => isTurkish
+      ? 'Dosya: $fileName\nTarih: $dateLabel\nBaşvurulan parçalar: $tracks\nÇalma listeleri: $playlists ($playlistEntries kayıt)\nFavoriler: $favorites\nDinleme istatistikleri: $playStats\nŞarkı sözleri: $lyrics\nAyarlar: $settings\n\nGeri yüklemeden önce otomatik bir yerel güvenlik yedeği oluşturulacaktır.'
+      : 'File: $fileName\nDate: $dateLabel\nReferenced tracks: $tracks\nPlaylists: $playlists ($playlistEntries entries)\nFavorites: $favorites\nPlay statistics: $playStats\nLyrics: $lyrics\nSettings: $settings\n\nAn automatic local safety backup will be created before restoring.';
+  String get backupConfirmRestore =>
+      isTurkish ? 'Yedeği Geri Yükle' : 'Restore Backup';
+  String backupSafetyCreatedNote(String fileName) => isTurkish
+      ? 'Güvenlik yedeği oluşturuldu: $fileName'
+      : 'Safety backup created: $fileName';
 
   // ReplayGain & Crossfade
   String get replayGainTitle => isTurkish

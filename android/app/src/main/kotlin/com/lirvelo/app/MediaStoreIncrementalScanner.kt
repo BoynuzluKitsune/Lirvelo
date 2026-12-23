@@ -1,6 +1,9 @@
 package com.lirvelo.app
 
 import android.content.Context
+import android.util.AtomicFile
+import org.json.JSONObject
+import org.json.JSONArray
 import java.io.File
 import java.util.UUID
 
@@ -82,12 +85,7 @@ class PendingScanCommitStore {
 }
 
 object MediaStoreIncrementalScanner {
-    const val CURRENT_SCHEMA_VERSION = 2
-    private const val PREFS_NAME = "lirvelo_mediastore_scan_v1"
-    private const val KEY_SCHEMA_VERSION = "schema_version"
-    private const val KEY_VOLUMES = "volumes_v2"
-    private const val KEY_EXCLUDED_SIG = "excluded_signature"
-    private const val SNAPSHOT_FILE_NAME = "mediastore_entries_v1.tsv"
+    const val CURRENT_SCHEMA_VERSION = 3
 
     fun decideScanMode(
         sdkInt: Int,
@@ -256,60 +254,60 @@ object MediaStoreIncrementalScanner {
         return entries
     }
 
-    fun loadState(context: Context): MediaStoreScanState? {
-        return try {
-            val appCtx = context.applicationContext
-            val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val schema = prefs.getInt(KEY_SCHEMA_VERSION, -1)
-            if (schema != CURRENT_SCHEMA_VERSION) return null
-            val rawVolumes = prefs.getString(KEY_VOLUMES, null) ?: return null
-            val volumes = decodeVolumes(rawVolumes) ?: return null
-            val excludedSig = prefs.getString(KEY_EXCLUDED_SIG, null) ?: return null
-            val file = File(appCtx.noBackupFilesDir, SNAPSHOT_FILE_NAME)
-            if (!file.isFile) return null
-            val entries = decodeSnapshot(file.readText(Charsets.UTF_8)) ?: return null
-            MediaStoreScanState(
-                schemaVersion = schema,
-                volumes = volumes,
-                excludedSignature = excludedSig,
-                entries = entries
-            )
-        } catch (_: Exception) {
-            null
-        }
-    }
+    private fun snapshot(context: Context) =
+        AtomicFile(File(context.applicationContext.noBackupFilesDir, "mediastore_v3.json"))
 
-    fun saveState(context: Context, state: MediaStoreScanState) {
-        try {
-            val appCtx = context.applicationContext
-            val dir = appCtx.noBackupFilesDir
-            if (!dir.exists()) dir.mkdirs()
-            val target = File(dir, SNAPSHOT_FILE_NAME)
-            val tmp = File(dir, "$SNAPSHOT_FILE_NAME.tmp")
-            tmp.writeText(encodeSnapshot(state.entries), Charsets.UTF_8)
-            if (target.exists()) target.delete()
-            if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
-                tmp.delete()
-            }
-            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putInt(KEY_SCHEMA_VERSION, state.schemaVersion)
-                .putString(KEY_VOLUMES, encodeVolumes(state.volumes))
-                .putString(KEY_EXCLUDED_SIG, state.excludedSignature)
-                .apply()
-        } catch (_: Exception) {
-            // Non-fatal: next scan falls back to full scan.
+    fun loadState(context: Context): MediaStoreScanState? = runCatching {
+        val json = JSONObject(snapshot(context).readFully().decodeToString())
+        require(json.getInt("schema") == CURRENT_SCHEMA_VERSION)
+        val volumes = linkedMapOf<String, MediaStoreVolumeState>()
+        val v = json.getJSONArray("volumes")
+        for (i in 0 until v.length()) {
+            val row = v.getJSONArray(i)
+            val name = row.getString(0)
+            require(volumes.put(name, MediaStoreVolumeState(name, row.getString(1), row.getLong(2))) == null)
         }
-    }
+        val entries = linkedMapOf<Long, MediaStoreTrackEntry>()
+        val e = json.getJSONArray("entries")
+        for (i in 0 until e.length()) {
+            val row = e.getJSONArray(i)
+            val id = row.getLong(0)
+            require(entries.put(id, MediaStoreTrackEntry(id, row.getString(1), row.getLong(2))) == null)
+        }
+        MediaStoreScanState(CURRENT_SCHEMA_VERSION, volumes, json.getString("excludedSignature"), entries)
+    }.getOrNull()
 
-    fun clearState(context: Context) {
+    fun saveState(context: Context, state: MediaStoreScanState): Boolean = runCatching {
+        val file = snapshot(context)
+        val json = JSONObject().put("schema", CURRENT_SCHEMA_VERSION)
+            .put("excludedSignature", state.excludedSignature)
+            .put("volumes", JSONArray().apply {
+                state.volumes.values.forEach { put(JSONArray().put(it.volumeName).put(it.version).put(it.generation)) }
+            })
+            .put("entries", JSONArray().apply {
+                state.entries.values.forEach { put(JSONArray().put(it.id).put(it.path).put(it.fileModified)) }
+            })
+        val bytes = json.toString().encodeToByteArray()
+        val stream = file.startWrite()
+        commitSnapshot(
+            write = {
+                stream.write(bytes)
+                stream.fd.sync()
+            },
+            finish = { file.finishWrite(stream) },
+            rollback = { file.failWrite(stream) }
+        ) && file.readFully().contentEquals(bytes)
+    }.getOrDefault(false)
+
+    internal fun commitSnapshot(write: () -> Unit, finish: () -> Unit, rollback: () -> Unit): Boolean =
         try {
-            val appCtx = context.applicationContext
-            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
-            val target = File(appCtx.noBackupFilesDir, SNAPSHOT_FILE_NAME)
-            if (target.exists()) target.delete()
-        } catch (_: Exception) {
+            write()
+            finish()
+            true
+        } catch (e: Exception) {
+            rollback()
+            false
         }
-    }
+
+    fun clearState(context: Context) = snapshot(context).delete()
 }

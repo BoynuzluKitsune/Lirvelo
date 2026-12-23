@@ -83,7 +83,10 @@ class _LirveloAppState extends ConsumerState<LirveloApp>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _external = ExternalAudio(
-      () async => rust.searchTracks(dbPath: await AppPaths.databasePath(), query: ''),
+      (path) async => rust.findTrackByPath(
+        dbPath: await AppPaths.databasePath(),
+        path: path,
+      ),
       (tracks, index) async {
         await ref.read(playbackControllerProvider.future);
         if (!mounted) return;

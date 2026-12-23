@@ -24,6 +24,8 @@ mod schema;
 
 #[cfg(test)]
 use metadata::*;
+#[flutter_rust_bridge::frb(ignore)]
+pub(crate) use metadata::{decode_cover_bounded, BoundedDecodeResult};
 use scan::run_incremental_scan;
 #[cfg(test)]
 use scan::*;
@@ -40,6 +42,104 @@ pub struct SavedPlaybackState {
     pub queue_track_ids: Vec<i64>,
     pub current_index: i32,
     pub position_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrowseTrackRow {
+    pub id: i64,
+    pub title: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub occurrence: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrowsePlaylistRow {
+    pub id: i64,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrowseFilterPolicy {
+    pub min_duration_ms: i64,
+    pub excluded_folders: Vec<String>,
+    pub hide_duplicates: bool,
+}
+
+#[flutter_rust_bridge::frb(ignore)]
+struct BrowseCandidate {
+    id: i64,
+    path: String,
+    title: String,
+    artist: Option<String>,
+    album: Option<String>,
+    duration_ms: Option<i64>,
+    format: Option<String>,
+    bitrate: Option<i64>,
+    cover_path: Option<String>,
+    file_size: Option<i64>,
+}
+
+fn browse_candidate_meta(c: &BrowseCandidate) -> dedup::DedupMeta<'_> {
+    dedup::DedupMeta {
+        title: &c.title,
+        artist: c.artist.as_deref(),
+        duration_ms: c.duration_ms,
+        format: c.format.as_deref(),
+        file_size: c.file_size,
+        bitrate: c.bitrate,
+        cover_path: c.cover_path.as_deref(),
+        path: &c.path,
+    }
+}
+
+fn normalize_folder_key(raw: &str) -> String {
+    let mut s = raw.trim().replace('\\', "/");
+    while s.len() > 1 && s.ends_with('/') {
+        let b = s.as_bytes();
+        if s.len() == 3 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+            break;
+        }
+        s.pop();
+    }
+    let bytes = s.as_bytes();
+    let is_windows_drive =
+        bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    if cfg!(windows) || is_windows_drive {
+        s.make_ascii_lowercase();
+    }
+    s
+}
+
+fn parent_folder_key(track_path: &str) -> String {
+    let normalized = track_path.trim().replace('\\', "/");
+    match normalized.rfind('/') {
+        Some(0) => "/".to_string(),
+        Some(pos) => normalize_folder_key(&normalized[..pos]),
+        None => String::new(),
+    }
+}
+
+fn excluded_folder_set(policy: &BrowseFilterPolicy) -> HashSet<String> {
+    policy
+        .excluded_folders
+        .iter()
+        .map(|f| normalize_folder_key(f))
+        .filter(|f| !f.is_empty())
+        .collect()
+}
+
+fn is_path_excluded(track_path: &str, excluded: &HashSet<String>) -> bool {
+    if excluded.is_empty() {
+        return false;
+    }
+    excluded.contains(&parent_folder_key(track_path))
+}
+
+fn is_policy_active(policy: Option<&BrowseFilterPolicy>) -> bool {
+    policy.is_some_and(|p| {
+        p.min_duration_ms > 0 || !p.excluded_folders.is_empty() || p.hide_duplicates
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -373,6 +473,504 @@ pub fn search_tracks(
         .map_err(|e| e.to_string())?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())
+}
+
+fn map_browse_track(row: &rusqlite::Row<'_>) -> rusqlite::Result<BrowseTrackRow> {
+    let occ: i64 = row.get(4)?;
+    Ok(BrowseTrackRow {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        artist: row.get(2)?,
+        album: row.get(3)?,
+        occurrence: occ.max(0) as u32,
+    })
+}
+
+pub fn browse_tracks_page(
+    db_path: String,
+    kind: String,
+    filter: String,
+    limit: u32,
+    offset: u32,
+    filter_policy: Option<BrowseFilterPolicy>,
+) -> Result<Vec<BrowseTrackRow>, String> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let conn = get_connection(&db_path)?;
+    let limit_i64 = i64::from(limit.min(200));
+    let offset_i64 = i64::from(offset);
+
+    if kind == "playlist" {
+        let Ok(playlist_id) = filter.trim().parse::<i64>() else {
+            return Ok(Vec::new());
+        };
+        if playlist_id <= 0 {
+            return Ok(Vec::new());
+        }
+        let mut stmt = conn
+            .prepare(
+                "SELECT track_id, title, artist, album, occurrence
+                 FROM (
+                     SELECT t.id AS track_id, t.title, t.artist, t.album,
+                            (ROW_NUMBER() OVER (PARTITION BY pe.track_id ORDER BY pe.position ASC) - 1) AS occurrence,
+                            pe.position
+                     FROM playlist_entries pe
+                     JOIN tracks t ON t.id = pe.track_id
+                     WHERE pe.playlist_id = ?1 AND t.unavailable = 0
+                 )
+                 ORDER BY position ASC
+                 LIMIT ?2 OFFSET ?3",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![playlist_id, limit_i64, offset_i64], map_browse_track)
+            .map_err(|e| e.to_string())?;
+        return rows
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string());
+    }
+
+    if is_policy_active(filter_policy.as_ref()) {
+        let policy = filter_policy.as_ref().expect("active filter policy");
+        let min_dur = policy.min_duration_ms.max(0);
+        let excluded = excluded_folder_set(policy);
+        let recent_cap = if kind == "recent" { Some(500usize) } else { None };
+        let (sql, filter_param): (&str, Option<String>) = match kind.as_str() {
+            "songs" => (
+                "SELECT t.id, t.path, t.title, t.artist, t.album, t.duration_ms, t.format, t.bitrate, t.cover_path, t.file_size
+                 FROM tracks t INDEXED BY tracks_sort_title
+                 WHERE t.unreadable = 0 AND t.unavailable = 0 AND COALESCE(t.duration_ms, 0) >= ?1
+                 ORDER BY t.title_sort, t.id",
+                None,
+            ),
+            "search" => {
+                let trimmed = filter.trim();
+                if trimmed.is_empty() {
+                    return Ok(Vec::new());
+                }
+                let pat = format!("%{}%", escape_like_pattern(&normalize_for_search(trimmed)));
+                (
+                    "SELECT t.id, t.path, t.title, t.artist, t.album, t.duration_ms, t.format, t.bitrate, t.cover_path, t.file_size
+                     FROM tracks t INDEXED BY tracks_sort_title
+                     WHERE t.unreadable = 0 AND t.unavailable = 0 AND COALESCE(t.duration_ms, 0) >= ?1 AND t.search_text LIKE ?2 ESCAPE '\\'
+                     ORDER BY t.title_sort, t.id",
+                    Some(pat),
+                )
+            }
+            "album" => {
+                let trimmed = filter.trim();
+                if trimmed.is_empty() {
+                    return Ok(Vec::new());
+                }
+                (
+                    "SELECT t.id, t.path, t.title, t.artist, t.album, t.duration_ms, t.format, t.bitrate, t.cover_path, t.file_size
+                     FROM tracks t INDEXED BY tracks_sort_title
+                     WHERE t.unreadable = 0 AND t.unavailable = 0 AND COALESCE(t.duration_ms, 0) >= ?1 AND trim(COALESCE(t.album, '')) = ?2
+                     ORDER BY t.title_sort, t.id",
+                    Some(trimmed.to_string()),
+                )
+            }
+            "artist" => {
+                let trimmed = filter.trim();
+                if trimmed.is_empty() {
+                    return Ok(Vec::new());
+                }
+                (
+                    "SELECT t.id, t.path, t.title, t.artist, t.album, t.duration_ms, t.format, t.bitrate, t.cover_path, t.file_size
+                     FROM tracks t INDEXED BY tracks_sort_title
+                     WHERE t.unreadable = 0 AND t.unavailable = 0 AND COALESCE(t.duration_ms, 0) >= ?1 AND trim(COALESCE(t.artist, '')) = ?2
+                     ORDER BY t.title_sort, t.id",
+                    Some(trimmed.to_string()),
+                )
+            }
+            "favorites" => (
+                "SELECT t.id, t.path, t.title, t.artist, t.album, t.duration_ms, t.format, t.bitrate, t.cover_path, t.file_size
+                 FROM tracks t
+                 JOIN favorites f ON f.track_id = t.id
+                 WHERE t.unreadable = 0 AND t.unavailable = 0 AND COALESCE(t.duration_ms, 0) >= ?1
+                 ORDER BY f.added_at DESC",
+                None,
+            ),
+            "recent" => (
+                "SELECT t.id, t.path, t.title, t.artist, t.album, t.duration_ms, t.format, t.bitrate, t.cover_path, t.file_size
+                 FROM tracks t
+                 JOIN play_stats p ON p.track_id = t.id
+                 WHERE t.unreadable = 0 AND t.unavailable = 0 AND COALESCE(t.duration_ms, 0) >= ?1 AND p.last_played IS NOT NULL
+                 ORDER BY p.last_played DESC",
+                None,
+            ),
+            _ => return Ok(Vec::new()),
+        };
+
+        let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+        let map_cand = |row: &rusqlite::Row<'_>| -> rusqlite::Result<BrowseCandidate> {
+            Ok(BrowseCandidate {
+                id: row.get(0)?,
+                path: row.get(1)?,
+                title: row.get(2)?,
+                artist: row.get(3)?,
+                album: row.get(4)?,
+                duration_ms: row.get(5)?,
+                format: row.get(6)?,
+                bitrate: row.get(7)?,
+                cover_path: row.get(8)?,
+                file_size: row.get(9)?,
+            })
+        };
+        let mut rows = match filter_param.as_deref() {
+            Some(p) => stmt.query(params![min_dur, p]).map_err(|e| e.to_string())?,
+            None => stmt.query(params![min_dur]).map_err(|e| e.to_string())?,
+        };
+
+        let limit_usize = limit.min(200) as usize;
+        let offset_usize = offset as usize;
+        if !policy.hide_duplicates {
+            let mut out = Vec::with_capacity(limit_usize);
+            let mut seen_allowed = 0usize;
+            while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+                if recent_cap.is_some_and(|cap| seen_allowed >= cap) {
+                    break;
+                }
+                let cand = map_cand(row).map_err(|e| e.to_string())?;
+                if is_path_excluded(&cand.path, &excluded) {
+                    continue;
+                }
+                if seen_allowed >= offset_usize {
+                    out.push(BrowseTrackRow {
+                        id: cand.id,
+                        title: cand.title,
+                        artist: cand.artist,
+                        album: cand.album,
+                        occurrence: 0,
+                    });
+                    if out.len() >= limit_usize {
+                        break;
+                    }
+                }
+                seen_allowed += 1;
+            }
+            return Ok(out);
+        }
+
+        let mut candidates = Vec::new();
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            if recent_cap.is_some_and(|cap| candidates.len() >= cap) {
+                break;
+            }
+            let cand = map_cand(row).map_err(|e| e.to_string())?;
+            if is_path_excluded(&cand.path, &excluded) {
+                continue;
+            }
+            candidates.push(cand);
+        }
+        let deduped = dedup::deduplicate_items(candidates, browse_candidate_meta);
+        return Ok(deduped
+            .into_iter()
+            .skip(offset_usize)
+            .take(limit_usize)
+            .map(|cand| BrowseTrackRow {
+                id: cand.id,
+                title: cand.title,
+                artist: cand.artist,
+                album: cand.album,
+                occurrence: 0,
+            })
+            .collect());
+    }
+
+    match kind.as_str() {
+        "songs" => {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT t.id, t.title, t.artist, t.album, 0
+                     FROM tracks t INDEXED BY tracks_sort_title
+                     WHERE t.unreadable = 0 AND t.unavailable = 0
+                     ORDER BY t.title_sort, t.id
+                     LIMIT ?1 OFFSET ?2",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![limit_i64, offset_i64], map_browse_track)
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())
+        }
+        "search" => {
+            let trimmed = filter.trim();
+            if trimmed.is_empty() {
+                return Ok(Vec::new());
+            }
+            let pat = format!("%{}%", escape_like_pattern(&normalize_for_search(trimmed)));
+            let mut stmt = conn
+                .prepare(
+                    "SELECT t.id, t.title, t.artist, t.album, 0
+                     FROM tracks t INDEXED BY tracks_sort_title
+                     WHERE t.unreadable = 0 AND t.unavailable = 0 AND t.search_text LIKE ?1 ESCAPE '\\'
+                     ORDER BY t.title_sort, t.id
+                     LIMIT ?2 OFFSET ?3",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![pat, limit_i64, offset_i64], map_browse_track)
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())
+        }
+        "album" => {
+            let trimmed = filter.trim();
+            if trimmed.is_empty() {
+                return Ok(Vec::new());
+            }
+            let mut stmt = conn
+                .prepare(
+                    "SELECT t.id, t.title, t.artist, t.album, 0
+                     FROM tracks t INDEXED BY tracks_sort_title
+                     WHERE t.unreadable = 0 AND t.unavailable = 0 AND trim(COALESCE(t.album, '')) = ?1
+                     ORDER BY t.title_sort, t.id
+                     LIMIT ?2 OFFSET ?3",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![trimmed, limit_i64, offset_i64], map_browse_track)
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())
+        }
+        "artist" => {
+            let trimmed = filter.trim();
+            if trimmed.is_empty() {
+                return Ok(Vec::new());
+            }
+            let mut stmt = conn
+                .prepare(
+                    "SELECT t.id, t.title, t.artist, t.album, 0
+                     FROM tracks t INDEXED BY tracks_sort_title
+                     WHERE t.unreadable = 0 AND t.unavailable = 0 AND trim(COALESCE(t.artist, '')) = ?1
+                     ORDER BY t.title_sort, t.id
+                     LIMIT ?2 OFFSET ?3",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![trimmed, limit_i64, offset_i64], map_browse_track)
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())
+        }
+        "favorites" => {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT t.id, t.title, t.artist, t.album, 0
+                     FROM tracks t
+                     JOIN favorites f ON f.track_id = t.id
+                     WHERE t.unreadable = 0 AND t.unavailable = 0
+                     ORDER BY f.added_at DESC
+                     LIMIT ?1 OFFSET ?2",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![limit_i64, offset_i64], map_browse_track)
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())
+        }
+        "recent" => {
+            if offset_i64 >= 500 {
+                return Ok(Vec::new());
+            }
+            let capped = limit_i64.min(500 - offset_i64);
+            let mut stmt = conn
+                .prepare(
+                    "SELECT t.id, t.title, t.artist, t.album, 0
+                     FROM tracks t
+                     JOIN play_stats p ON p.track_id = t.id
+                     WHERE t.unreadable = 0 AND t.unavailable = 0 AND p.last_played IS NOT NULL
+                     ORDER BY p.last_played DESC
+                     LIMIT ?1 OFFSET ?2",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![capped, offset_i64], map_browse_track)
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())
+        }
+        _ => Ok(Vec::new()),
+    }
+}
+
+pub fn browse_groups_page(
+    db_path: String,
+    kind: String,
+    limit: u32,
+    offset: u32,
+    filter_policy: Option<BrowseFilterPolicy>,
+) -> Result<Vec<String>, String> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let conn = get_connection(&db_path)?;
+    let limit_i64 = i64::from(limit.min(200));
+    let offset_i64 = i64::from(offset);
+
+    if is_policy_active(filter_policy.as_ref()) {
+        let policy = filter_policy.as_ref().expect("active filter policy");
+        let min_dur = policy.min_duration_ms.max(0);
+        let excluded = excluded_folder_set(policy);
+        let (sql, is_album) = match kind.as_str() {
+            "albums" => (
+                "SELECT id, path, title, artist, album, duration_ms, format, bitrate, cover_path, file_size
+                 FROM tracks INDEXED BY tracks_sort_album
+                 WHERE unreadable = 0 AND unavailable = 0 AND album_sort != ''
+                   AND length(CAST(trim(album) AS BLOB)) <= 768
+                   AND COALESCE(duration_ms, 0) >= ?1
+                 ORDER BY album_sort, album, id",
+                true,
+            ),
+            "artists" => (
+                "SELECT id, path, title, artist, album, duration_ms, format, bitrate, cover_path, file_size
+                 FROM tracks INDEXED BY tracks_sort_artist_group
+                 WHERE unreadable = 0 AND unavailable = 0 AND artist_sort != ''
+                   AND length(CAST(trim(artist) AS BLOB)) <= 768
+                   AND COALESCE(duration_ms, 0) >= ?1
+                 ORDER BY artist_sort, artist, id",
+                false,
+            ),
+            _ => return Ok(Vec::new()),
+        };
+        let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+        let mut rows = stmt.query(params![min_dur]).map_err(|e| e.to_string())?;
+        let mut candidates = Vec::new();
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            let cand = BrowseCandidate {
+                id: row.get(0).map_err(|e| e.to_string())?,
+                path: row.get(1).map_err(|e| e.to_string())?,
+                title: row.get(2).map_err(|e| e.to_string())?,
+                artist: row.get(3).map_err(|e| e.to_string())?,
+                album: row.get(4).map_err(|e| e.to_string())?,
+                duration_ms: row.get(5).map_err(|e| e.to_string())?,
+                format: row.get(6).map_err(|e| e.to_string())?,
+                bitrate: row.get(7).map_err(|e| e.to_string())?,
+                cover_path: row.get(8).map_err(|e| e.to_string())?,
+                file_size: row.get(9).map_err(|e| e.to_string())?,
+            };
+            if is_path_excluded(&cand.path, &excluded) {
+                continue;
+            }
+            candidates.push(cand);
+        }
+        let filtered = if policy.hide_duplicates {
+            dedup::deduplicate_items(candidates, browse_candidate_meta)
+        } else {
+            candidates
+        };
+        let mut seen = HashSet::new();
+        let mut groups = Vec::new();
+        for cand in filtered {
+            let raw = if is_album {
+                cand.album.as_deref()
+            } else {
+                cand.artist.as_deref()
+            };
+            if let Some(name) = raw.map(str::trim).filter(|n| !n.is_empty() && n.len() <= 768) {
+                if seen.insert(name.to_string()) {
+                    groups.push(name.to_string());
+                }
+            }
+        }
+        return Ok(groups
+            .into_iter()
+            .skip(offset as usize)
+            .take(limit.min(200) as usize)
+            .collect());
+    }
+
+    let sql = match kind.as_str() {
+        "albums" => {
+            "SELECT trim(album) FROM tracks INDEXED BY tracks_sort_album
+             WHERE unreadable = 0 AND unavailable = 0 AND album_sort != ''
+               AND length(CAST(trim(album) AS BLOB)) <= 768
+             GROUP BY album_sort, album
+             ORDER BY album_sort, album
+             LIMIT ?1 OFFSET ?2"
+        }
+        "artists" => {
+            "SELECT trim(artist) FROM tracks INDEXED BY tracks_sort_artist_group
+             WHERE unreadable = 0 AND unavailable = 0 AND artist_sort != ''
+               AND length(CAST(trim(artist) AS BLOB)) <= 768
+             GROUP BY artist_sort, artist
+             ORDER BY artist_sort, artist
+             LIMIT ?1 OFFSET ?2"
+        }
+        _ => return Ok(Vec::new()),
+    };
+    let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![limit_i64, offset_i64], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
+
+pub fn browse_playlists_page(
+    db_path: String,
+    limit: u32,
+    offset: u32,
+) -> Result<Vec<BrowsePlaylistRow>, String> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let conn = get_connection(&db_path)?;
+    let limit = i64::from(limit.min(200));
+    let offset = i64::from(offset);
+    let mut stmt = conn
+        .prepare("SELECT id, name FROM playlists ORDER BY name COLLATE NOCASE LIMIT ?1 OFFSET ?2")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map(params![limit, offset], |r| {
+            Ok(BrowsePlaylistRow {
+                id: r.get(0)?,
+                name: r.get(1)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+}
+
+pub fn find_track_by_path(db_path: String, path: String) -> Result<Option<Track>, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let conn = get_connection(&db_path)?;
+    let exact_sql = format!(
+        "{TRACK_SELECT} WHERE t.unreadable = 0 AND t.unavailable = 0 AND t.path = ?1 LIMIT 1"
+    );
+    if let Some(track) = conn
+        .query_row(&exact_sql, params![trimmed], map_track)
+        .optional()
+        .map_err(|e| e.to_string())?
+    {
+        return Ok(Some(track));
+    }
+
+    let bytes = trimmed.as_bytes();
+    let looks_windows_drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    if cfg!(windows) || trimmed.contains('\\') || looks_windows_drive {
+        let mut win_norm = trimmed.replace('/', "\\");
+        while win_norm.len() > 3 && win_norm.ends_with('\\') {
+            win_norm.pop();
+        }
+        let norm_sql = format!(
+            "{TRACK_SELECT} WHERE t.unreadable = 0 AND t.unavailable = 0 AND replace(t.path, '/', '\\') = ?1 COLLATE NOCASE LIMIT 1"
+        );
+        return conn
+            .query_row(&norm_sql, params![win_norm], map_track)
+            .optional()
+            .map_err(|e| e.to_string());
+    }
+    Ok(None)
 }
 
 pub fn list_albums(

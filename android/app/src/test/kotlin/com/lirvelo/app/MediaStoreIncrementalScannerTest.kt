@@ -8,6 +8,23 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MediaStoreIncrementalScannerTest {
+    @Test
+    fun failedWriteDiscardsPartialSnapshot() {
+        var committed = "previous"
+        var staging = ""
+        val saved = MediaStoreIncrementalScanner.commitSnapshot(
+            write = {
+                staging = "partial"
+                throw java.io.IOException("disk full")
+            },
+            finish = { committed = staging },
+            rollback = { staging = "" }
+        )
+        assertFalse(saved)
+        assertEquals("previous", committed)
+        assertEquals("", staging)
+    }
+
     private val primaryVol = MediaStoreVolumeState(
         volumeName = "external_primary",
         version = "v100",

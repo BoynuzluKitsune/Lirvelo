@@ -3,34 +3,42 @@
   <img src="assets/icon/logo.svg" width="104" height="104" alt="">
   <h1>Lirvelo</h1>
   <p><strong>Müziğin. Kendi alanın.</strong></p>
-  <p>Android ve Windows için çevrimdışı öncelikli, açık kaynaklı müzik çalar. Her iki sürüm de aynı Flutter ve Rust kodunu kullanır ve telemetri verisi toplamaz.</p>
-  <p>
-    <strong><a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/latest">Android APK ve Windows EXE İndir</a></strong>
-  </p>
-  <p><sub>Android 8.0+ (ARM64) · Windows 10/11 (x64 Kurulum) · <a href="LICENSE">GPL-3.0</a></sub></p>
+  <p>Android ve Windows için açık kaynaklı müzik çalar. Yerel arşivini hesap açmadan, reklamsız ve çevrimdışı dinle.</p>
+  <p><strong><a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/latest">Son sürümü indir</a></strong> · Android ARM64 · Windows x64 · <a href="LICENSE">GPL-3.0</a></p>
 </div>
 
 <p align="center">
-  <img src="docs/readme/screenshots/library.png" width="216" alt="Albüm kapaklarını ve parça listesini gösteren kütüphane ekranı">
-  <img src="docs/readme/screenshots/now-playing.png" width="216" alt="Albüm kapağını ve oynatma denetimlerini gösteren Şimdi Çalıyor ekranı">
-  <img src="docs/readme/screenshots/lyrics.png" width="216" alt="Çalan satırın vurgulandığı zaman eşlemeli şarkı sözleri">
+  <img src="docs/readme/screenshots/windows-albums.png" width="76%" alt="Windows albüm görünümü">
+  <img src="docs/readme/screenshots/android-albums.jpg" width="19%" alt="Android albüm görünümü ve oynatma denetimleri">
 </p>
+
+## v1.6.1’de neler yeni?
+
+- **Yedekleri geri yüklemeden önce incele.** Yedeğin içindeki parça, çalma listesi ve favori sayılarını görebilirsin. Onay verdiğinde Lirvelo önce mevcut arşivinin yerel bir yedeğini alır.
+- **Windows’ta dosyaları aynı pencerede aç.** Lirvelo açıkken Dosya Gezgini’nden açtığın ses dosyası mevcut pencereye gönderilir.
+- **Android Auto’da aynı arşiv filtrelerini kullan.** Minimum parça süresi, hariç tuttuğun klasörler ve kopyaları gizleme tercihin araçta gezinirken ve arama yaparken de geçerli.
+- **Dinleme istatistikleri artık daha doğru.** Parçayı ileri sardığında atladığın süre artık dinleme istatistiklerine eklenmez. Harici dosyalar ve arşiv parçaları aynı sıradaysa Lirvelo arşiv parçalarını sonraki oturum için saklar.
+
+[Tüm değişiklikler (İngilizce)](CHANGELOG.md)
 
 ## İndirme ve kurulum
 
-[GitHub Releases](https://github.com/BoynuzluKitsune/Lirvelo/releases) sayfasından aynı sürüme ait dosyaları seç.
+[Son yayımlanan sürümden](https://github.com/BoynuzluKitsune/Lirvelo/releases/latest) cihazına uygun dosyayı seç. v1.6.1 için beklenen dosya adları aşağıda.
 
-- **Android 8 ve üzeri (ARM64)** — `Lirvelo-v1.6.0-Android-arm64.apk` dosyasını indirip aç. F-Droid veya IzzyOnDroid kullanıyorsan etkin depolarında `com.lirvelo.app` paketini ara. Paketin bulunabilirliği ve güncelleme zamanı depoya göre değişebilir. İmza anahtarları farklı olabileceğinden güncellemeler için aynı kaynağı kullan.
-- **Windows 10/11 (x64)** — Tek dosyalık WPF kurulum sihirbazını (`Lirvelo-v1.6.0-Windows-x64-Setup.exe`) ve `SHA256SUMS.txt` dosyasını indir. İndirme klasöründe PowerShell ile `Get-FileHash .\Lirvelo-v1.6.0-Windows-x64-Setup.exe -Algorithm SHA256` komutunu çalıştır. Çıktıdaki değerin tamamını listedeki aynı dosyanın değeriyle karşılaştır.
+| Platform | Kurulum dosyası |
+| --- | --- |
+| Android 8.0 ve üzeri (ARM64) | `Lirvelo-v1.6.1-Android-arm64.apk` |
+| Windows 10/11 (x64) | `Lirvelo-v1.6.1-Windows-x64-Setup.exe` |
 
-**Windows SmartScreen** bu açık kaynaklı kurulum dosyası imzasız olduğu için uyarı gösterebilir. Yalnızca kaynağa güveniyorsan ve değerler eşleşiyorsa **Ek bilgi → Yine de çalıştır** seçeneğini kullan. Değerler farklıysa kurulumu durdur.
+**Android** için APK dosyasını aç. F-Droid veya IzzyOnDroid kullanıyorsan etkin depolarında `com.lirvelo.app` paketini ara. Yayın tarihleri ve imzalar değişebildiği için güncellemeleri aynı kaynaktan al.
 
-## [1.6.0](CHANGELOG.md) ile gelen yenilikler
+**Windows** için aynı sürümün `SHA256SUMS.txt` dosyasını indir. İndirilenler klasöründe PowerShell’i açıp dosya adını indirdiğin sürüme göre düzenleyerek şu komutu çalıştır.
 
-- Android Auto’da kitaplığına göz at, sesli arama yap ve şarkıları albüm veya çalma listesi sırasıyla dinle.
-- Ses dosyalarını kitaplığına eklemeden Android uygulamalarından veya Windows komut satırından aç.
-- Masaüstünde beş Şimdi Çalıyor stilinde de şarkı sözlerini göster veya gizle. Art arda parça değiştirdiğinde ekrandaki bilgiler çalan parçayla eşleşir.
-- Tarama yarıda kaldığında mevcut parçalar korunur. Parça içinde gezinirken oluşan hatalardan ve ses kesintilerinden sonra oynatma daha güvenilir biçimde devam eder.
+```powershell
+Get-FileHash .\Lirvelo-v1.6.1-Windows-x64-Setup.exe -Algorithm SHA256
+```
+
+İmzalanmamış kurulum dosyası için SmartScreen uyarı verebilir. Yalnızca kaynağa güveniyorsan ve SHA-256 değerinin tamamı dosyanın listedeki değeriyle eşleşiyorsa kuruluma devam et.
 
 ## Müzik arşivin için
 
@@ -38,11 +46,6 @@
 - **Arşivini düzenle.** Türkçe sıralamayla parça, albüm, sanatçı veya klasöre göre gezin. CSV, M3U, XSPF ve JSPF çalma listelerini içe aktar ve listedeki parçaları arşivindekilerle eşleştir.
 - **Şarkı sözlerini takip et.** Gömülü sözleri ve yerel `.lrc` dosyalarını çevrimdışı oku. Eksik sözleri tek tek veya toplu olarak bulmak için çevrimiçi aramayı aç.
 - **Görünümü kişiselleştir.** Albüm kapağına göre değişen temayı veya AMOLED saf siyah temayı seç. Köşe biçimini ve hareket ayarlarını değiştir, yazı tiplerini çevrimdışı kullan ve beş Android ana ekran widget’ıyla oynatmayı denetle.
-
-<p align="center">
-  <img src="docs/readme/screenshots/settings.png" width="216" alt="Oynatma ve görünüm kategorilerini gösteren Ayarlar ekranı">
-  <img src="docs/readme/screenshots/about.png" width="216" alt="Lirvelo logosunu ve proje bilgilerini gösteren Hakkında ekranı">
-</p>
 
 ## Gizlilik
 

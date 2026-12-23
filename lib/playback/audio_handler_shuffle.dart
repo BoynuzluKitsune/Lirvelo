@@ -88,6 +88,12 @@ extension _HandlerShuffle on LirveloAudioHandler {
       );
       await _resyncPlayerPreservingPlayback(waitForShuffle: false);
     } finally {
+      resetTransitionIdentity();
+      if (_playStatsTrackId != null &&
+          _playStatsTrackId == _queueManager.currentTrack?.id.toInt()) {
+        _playStatsQueueGen = _queueGeneration;
+        _playStatsIndex = _queueManager.currentIndex;
+      }
       _endQueueSync();
     }
     if (_isDisposed) return;

@@ -258,7 +258,10 @@ class _DesktopFullBleedNowPlayingState
         fit: BoxFit.cover,
         filterQuality: FilterQuality.high,
         gaplessPlayback: false,
-        errorBuilder: (_, _, _) => sleeve,
+        errorBuilder: (_, _, _) {
+          ArtworkThumbnail.markCoverInvalid(trimmed);
+          return sleeve;
+        },
       );
     }
     return sleeve;

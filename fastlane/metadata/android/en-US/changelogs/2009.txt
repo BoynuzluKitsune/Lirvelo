@@ -1,0 +1,5 @@
+v1.6.1
+• External backup export and file-picked restore with preview and automatic pre-restore safety backup.
+• Unified library filters (duration, excluded folders, duplicates) in Android Auto, plus stricter caller checks.
+• Faster library scanning with per-folder cover caching and bounded cover decoding.
+• Fixed seek/dispose hangs, audio focus errors, mixed-queue persistence, play count accuracy, and stale cover cleanup.

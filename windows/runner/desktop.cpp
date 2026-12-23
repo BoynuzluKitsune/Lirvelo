@@ -1,4 +1,6 @@
 #include "desktop.h"
+#include "utils.h"
+#include <commdlg.h>
 #include <dwmapi.h>
 #include "resource.h"
 #include <flutter/method_channel.h>
@@ -9,6 +11,9 @@
 #include <SystemMediaTransportControlsInterop.h>
 #include <algorithm>
 #include <cctype>
+#include <cwchar>
+#include <cwctype>
+#include <string>
 
 namespace {
 using namespace winrt::Windows::Media;
@@ -57,8 +62,37 @@ void ToggleFullscreen(HWND window) {
 }
 
 std::unique_ptr<Channel> channel;
+std::unique_ptr<Channel> external_audio_channel;
+std::string pending_external_audio;
+bool external_audio_ready = false;
 SystemMediaTransportControls controls{nullptr};
 winrt::event_token buttonSubscription{};
+
+std::optional<std::wstring> ParseExternalAudioCopyData(const COPYDATASTRUCT* cds) {
+  if (!cds || cds->dwData != kLirveloOpenExternalAudioCopyData || !cds->lpData) {
+    return std::nullopt;
+  }
+  constexpr DWORD kMinBytes = static_cast<DWORD>(sizeof(wchar_t) * 2);
+  constexpr DWORD kMaxBytes =
+      static_cast<DWORD>((kMaxExternalAudioPathChars + 1) * sizeof(wchar_t));
+  if (cds->cbData < kMinBytes || cds->cbData > kMaxBytes ||
+      (cds->cbData % sizeof(wchar_t)) != 0) {
+    return std::nullopt;
+  }
+  const size_t wchar_count = cds->cbData / sizeof(wchar_t);
+  const auto* data = static_cast<const wchar_t*>(cds->lpData);
+  if (data[wchar_count - 1] != L'\0') {
+    return std::nullopt;
+  }
+  if (wcsnlen(data, wchar_count) != wchar_count - 1) {
+    return std::nullopt;
+  }
+  std::wstring path(data, wchar_count - 1);
+  if (!IsSupportedLocalAudioPathW(path)) {
+    return std::nullopt;
+  }
+  return path;
+}
 
 void ShowPlayer(HWND window) {
   ShowWindow(window, IsIconic(window) ? SW_RESTORE : SW_SHOW);
@@ -181,6 +215,56 @@ void HandleDesktopCall(const flutter::MethodCall<Value>& call,
     }
     return;
   }
+  if (call.method_name() == "saveBackupFile") {
+    std::wstring suggested = L"lirvelo_backup.json";
+    if (call.arguments()) {
+      if (const auto* args = std::get_if<flutter::EncodableMap>(call.arguments())) {
+        const auto it = args->find(Value("suggestedName"));
+        if (it != args->end()) {
+          if (const auto* s = std::get_if<std::string>(&it->second);
+              s && !s->empty() && s->size() <= 128) {
+            const auto ws = winrt::to_hstring(*s);
+            std::wstring candidate(ws.c_str());
+            if (candidate.find_first_of(L"\\/:*?\"<>|") == std::wstring::npos) {
+              suggested = candidate;
+            }
+          }
+        }
+      }
+    }
+    wchar_t file_buf[4096]{};
+    wcsncpy_s(file_buf, suggested.c_str(), _TRUNCATE);
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = tray.hWnd;
+    ofn.lpstrFilter = L"Lirvelo Backup (*.json)\0*.json\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = file_buf;
+    ofn.nMaxFile = static_cast<DWORD>(std::size(file_buf));
+    ofn.lpstrDefExt = L"json";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (GetSaveFileNameW(&ofn)) {
+      result->Success(Value(Utf8FromUtf16(file_buf)));
+    } else {
+      result->Success();
+    }
+    return;
+  }
+  if (call.method_name() == "pickBackupFile") {
+    wchar_t file_buf[4096]{};
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = tray.hWnd;
+    ofn.lpstrFilter = L"Lirvelo Backup (*.json)\0*.json\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFile = file_buf;
+    ofn.nMaxFile = static_cast<DWORD>(std::size(file_buf));
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (GetOpenFileNameW(&ofn)) {
+      result->Success(Value(Utf8FromUtf16(file_buf)));
+    } else {
+      result->Success();
+    }
+    return;
+  }
   if (call.method_name() == "openExternalUrl" && call.arguments()) {
     const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
     std::string url;
@@ -248,6 +332,27 @@ void StartDesktop(HWND window, flutter::BinaryMessenger* messenger) {
   channel = std::make_unique<Channel>(messenger, "com.lirvelo.app/desktop",
                                      &flutter::StandardMethodCodec::GetInstance());
   channel->SetMethodCallHandler(HandleDesktopCall);
+  external_audio_channel = std::make_unique<Channel>(
+      messenger, "com.lirvelo.app/external_audio",
+      &flutter::StandardMethodCodec::GetInstance());
+  external_audio_channel->SetMethodCallHandler(
+      [](const flutter::MethodCall<Value>& call,
+         std::unique_ptr<flutter::MethodResult<Value>> result) {
+        if (call.method_name() == "take") {
+          external_audio_ready = true;
+          if (!pending_external_audio.empty()) {
+            const std::string path = std::move(pending_external_audio);
+            pending_external_audio.clear();
+            flutter::EncodableMap payload;
+            payload[Value("source")] = Value(path);
+            result->Success(Value(payload));
+            return;
+          }
+          result->Success();
+          return;
+        }
+        result->NotImplemented();
+      });
   tray.cbSize = sizeof(tray);
   tray.hWnd = window;
   DragAcceptFiles(window, TRUE);
@@ -293,9 +398,69 @@ void StopDesktop() {
   }
   if (channel) channel->SetMethodCallHandler(nullptr);
   channel.reset();
+  if (external_audio_channel) {
+    external_audio_channel->SetMethodCallHandler(nullptr);
+  }
+  external_audio_channel.reset();
+  pending_external_audio.clear();
+  external_audio_ready = false;
+}
+
+bool IsSupportedLocalAudioPathW(const std::wstring& path) {
+  if (path.empty() || path.size() > kMaxExternalAudioPathChars) return false;
+  for (wchar_t ch : path) {
+    if (ch < 0x20) return false;
+  }
+  if (path.find(L"://") != std::wstring::npos ||
+      path.rfind(L"\\\\", 0) == 0 ||
+      path.rfind(L"//", 0) == 0) {
+    return false;
+  }
+  const size_t slash = path.find_last_of(L"\\/");
+  const size_t dot = path.find_last_of(L'.');
+  if (dot == std::wstring::npos || (slash != std::wstring::npos && dot <= slash)) {
+    return false;
+  }
+  std::wstring ext = path.substr(dot);
+  std::transform(ext.begin(), ext.end(), ext.begin(), [](wchar_t ch) {
+    return static_cast<wchar_t>(std::towlower(ch));
+  });
+  static constexpr const wchar_t* kAllowedExts[] = {
+      L".mp3", L".wav", L".m4a", L".aac", L".ogg",
+      L".opus", L".flac", L".aiff", L".wv",
+  };
+  bool allowed = false;
+  for (const wchar_t* cand : kAllowedExts) {
+    if (ext == cand) {
+      allowed = true;
+      break;
+    }
+  }
+  if (!allowed) return false;
+  const DWORD attrs = GetFileAttributesW(path.c_str());
+  return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0;
 }
 
 std::optional<LRESULT> DesktopMessage(HWND window, UINT message, WPARAM w, LPARAM l) {
+  if (message == WM_COPYDATA) {
+    const auto* cds = reinterpret_cast<const COPYDATASTRUCT*>(l);
+    if (cds != nullptr && cds->dwData == kLirveloOpenExternalAudioCopyData) {
+      if (auto parsed = ParseExternalAudioCopyData(cds)) {
+        ShowPlayer(window);
+        const std::string utf8 = Utf8FromUtf16(parsed->c_str());
+        if (!utf8.empty()) {
+          if (external_audio_channel && external_audio_ready) {
+            external_audio_channel->InvokeMethod(
+                "open", std::make_unique<Value>(utf8));
+          } else {
+            pending_external_audio = utf8;
+          }
+        }
+      }
+      return TRUE;
+    }
+    return std::nullopt;
+  }
   static const UINT taskbar = RegisterWindowMessageW(L"TaskbarCreated");
   if (message == taskbar && tray.hWnd == window) {
     added = Shell_NotifyIconW(NIM_ADD, &tray) != FALSE;

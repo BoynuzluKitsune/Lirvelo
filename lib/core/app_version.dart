@@ -1,3 +1,3 @@
-const String kLirveloVersionFull = '1.6.0+8';
+const String kLirveloVersionFull = '1.6.1+9';
 
 String get lirveloVersion => kLirveloVersionFull.split('+').first;

@@ -80,7 +80,6 @@ extension _HandlerTransitions on LirveloAudioHandler {
           await adapter.refreshPlayingIndex();
           if (stale()) return;
           if (_player.currentIndex == next) {
-            _preJumpIndex = null;
             handleBackendIndexChanged(next);
             return;
           }
@@ -158,45 +157,40 @@ extension _HandlerTransitions on LirveloAudioHandler {
 
     StreamSubscription<PlayerException>? errorSub;
     Timer? timer;
-
-    errorSub = _player.errorStream.listen((err) {
-      if (completer.isCompleted) return;
-      if (identical(err, priorError)) return;
-      if (err.index != null && err.index != expectedIndex) return;
-      completer.completeError(err, StackTrace.current);
-    }, onError: (Object _) {});
-
-    timer = Timer(seekTimeout, () {
-      if (!completer.isCompleted) {
-        completer.completeError(
-          TimeoutException('Seek timed out', seekTimeout),
-          StackTrace.current,
-        );
-      }
-    });
-
-    unawaited(
-      _disposedSignal.future.then((_) {
-        if (!completer.isCompleted) completer.complete();
-      }),
-    );
-
-    unawaited(
-      seekFuture.then(
-        (_) {
-          if (!completer.isCompleted) completer.complete();
-        },
-        onError: (Object e, StackTrace st) {
-          if (!completer.isCompleted) completer.completeError(e, st);
-        },
-      ),
-    );
-
+    _pendingOperations.add(completer);
     try {
+      errorSub = _player.errorStream.listen((err) {
+        if (completer.isCompleted) return;
+        if (identical(err, priorError)) return;
+        if (err.index != null && err.index != expectedIndex) return;
+        completer.completeError(err, StackTrace.current);
+      }, onError: (Object _) {});
+
+      timer = Timer(seekTimeout, () {
+        if (!completer.isCompleted) {
+          completer.completeError(
+            TimeoutException('Seek timed out', seekTimeout),
+            StackTrace.current,
+          );
+        }
+      });
+
+      unawaited(
+        seekFuture.then(
+          (_) {
+            if (!completer.isCompleted) completer.complete();
+          },
+          onError: (Object e, StackTrace st) {
+            if (!completer.isCompleted) completer.completeError(e, st);
+          },
+        ),
+      );
+
       await completer.future;
     } finally {
-      timer.cancel();
-      await errorSub.cancel();
+      _pendingOperations.remove(completer);
+      timer?.cancel();
+      await errorSub?.cancel();
     }
   }
 
@@ -214,34 +208,36 @@ extension _HandlerTransitions on LirveloAudioHandler {
   }
 
   Future<void> _waitUntilNotLoading(int skipGen, int queueGen) async {
-    if (_player.processingState != ProcessingState.loading) return;
+    if (_isDisposed || _player.processingState != ProcessingState.loading) {
+      return;
+    }
     final done = Completer<void>();
-    final sub = _player.processingStateStream.listen((state) {
-      if (state != ProcessingState.loading && !done.isCompleted) {
-        done.complete();
-      }
-    }, onError: (Object _) {});
-    final timer = Timer(seekTimeout, () {
-      if (!done.isCompleted) done.complete();
-    });
-    final poll = Timer.periodic(const Duration(milliseconds: 10), (_) {
-      if (_isDisposed ||
-          skipGen != _skipGeneration ||
-          queueGen != _queueGeneration) {
-        if (!done.isCompleted) done.complete();
-      }
-    });
-    unawaited(
-      _disposedSignal.future.then((_) {
-        if (!done.isCompleted) done.complete();
-      }),
-    );
+    _pendingOperations.add(done);
+    StreamSubscription<ProcessingState>? sub;
+    Timer? timer;
+    Timer? poll;
     try {
+      sub = _player.processingStateStream.listen((state) {
+        if (state != ProcessingState.loading && !done.isCompleted) {
+          done.complete();
+        }
+      }, onError: (Object _) {});
+      timer = Timer(seekTimeout, () {
+        if (!done.isCompleted) done.complete();
+      });
+      poll = Timer.periodic(const Duration(milliseconds: 10), (_) {
+        if (_isDisposed ||
+            skipGen != _skipGeneration ||
+            queueGen != _queueGeneration) {
+          if (!done.isCompleted) done.complete();
+        }
+      });
       await done.future;
     } finally {
-      timer.cancel();
-      poll.cancel();
-      await sub.cancel();
+      _pendingOperations.remove(done);
+      timer?.cancel();
+      poll?.cancel();
+      await sub?.cancel();
     }
   }
 
@@ -250,27 +246,43 @@ extension _HandlerTransitions on LirveloAudioHandler {
     int skipGen,
     int queueGen,
   ) async {
-    if (_player.currentIndex == targetIndex) return;
+    if (_isDisposed || _player.currentIndex == targetIndex) return;
     final done = Completer<void>();
-    final sub = _player.currentIndexStream.listen((idx) {
-      if (idx == targetIndex && !done.isCompleted) {
-        done.complete();
-      }
-    }, onError: (Object _) {});
-    final timer = Timer(const Duration(milliseconds: 250), () {
-      if (!done.isCompleted) done.complete();
-    });
-    unawaited(
-      _disposedSignal.future.then((_) {
-        if (!done.isCompleted) done.complete();
-      }),
-    );
+    _pendingOperations.add(done);
+    StreamSubscription<int?>? sub;
+    Timer? timer;
     try {
+      sub = _player.currentIndexStream.listen((idx) {
+        if (idx == targetIndex && !done.isCompleted) {
+          done.complete();
+        }
+      }, onError: (Object _) {});
+      timer = Timer(const Duration(milliseconds: 250), () {
+        if (!done.isCompleted) done.complete();
+      });
       await done.future;
     } finally {
-      timer.cancel();
-      await sub.cancel();
+      _pendingOperations.remove(done);
+      timer?.cancel();
+      await sub?.cancel();
     }
+  }
+
+  void _scheduleJumpWorker() {
+    if (_isDisposed || _jumpWorkerScheduled || _requestedIndex == null) return;
+    if (Zone.current[LirveloAudioHandler._transitionZoneKey] == true) {
+      final parent = Zone.current.parent ?? Zone.root;
+      parent.scheduleMicrotask(_scheduleJumpWorker);
+      return;
+    }
+    _jumpWorkerScheduled = true;
+    unawaited(
+      _serializeTransition(_drainRequestedJumps).whenComplete(() {
+        if (!_isDisposed && !_jumpWorkerScheduled && _requestedIndex != null) {
+          _scheduleJumpWorker();
+        }
+      }),
+    );
   }
 
   Future<void> _drainRequestedJumps() async {
@@ -313,8 +325,18 @@ extension _HandlerTransitions on LirveloAudioHandler {
           }
           if (generation != _skipGeneration) continue;
 
-          if (_player.currentIndex != targetIndex &&
-              _player.audioSources.isNotEmpty) {
+          Future<bool> confirmed() async {
+            if (_player.currentIndex != targetIndex) return false;
+            final adapter = Platform.isWindows ? JustAudioMediaKit.activePlayer : null;
+            return adapter == null || await adapter.matchesPlayingTrack(targetIndex, targetTrack.path);
+          }
+          var matched = await confirmed();
+          if (_isDisposed || queueGen != _queueGeneration) {
+            lastResult = false;
+            break;
+          }
+          if (generation != _skipGeneration) continue;
+          if (!matched) {
             await _safeSeek(Duration.zero, index: targetIndex);
             if (_isDisposed || queueGen != _queueGeneration) {
               lastResult = false;
@@ -329,7 +351,20 @@ extension _HandlerTransitions on LirveloAudioHandler {
             if (generation != _skipGeneration) continue;
           }
 
-          _preJumpIndex = _confirmedIndex;
+          if (!matched) matched = await confirmed();
+          if (_isDisposed || queueGen != _queueGeneration) {
+            lastResult = false;
+            break;
+          }
+          if (generation != _skipGeneration) continue;
+          if (!matched || _player.currentIndex != targetIndex) {
+            throw StateError('Playback identity mismatch');
+          }
+          final previous = _confirmedIndex;
+          final sources = _player.audioSources;
+          _departedSource = previous != null && previous >= 0 && previous < sources.length
+              ? (queueGen, generation, sources[previous])
+              : null;
           _confirmedIndex = targetIndex;
           _confirmedQueueGeneration = queueGen;
           _requestedIndex = null;
@@ -384,24 +419,44 @@ extension _HandlerTransitions on LirveloAudioHandler {
           }
           _requestedIndex = null;
           _requestedUserInitiated = false;
-          appLog('LirveloAudioHandler', 'jumpToIndex failed: $e\n$st');
-          if (userInitiated) {
-            _reportError(_formatPlayerError(e));
+          final previous = _confirmedIndex;
+          if (previous != null && _confirmedQueueGeneration == queueGen &&
+              _queueManager.jumpToIndex(previous)) {
+            final track = _queueManager.currentTrack;
+            _lastEmittedIndex = previous;
+            _lastEmittedTrackId = track?.id.toInt();
+            _emitCurrentMediaItem(track);
+            _updateState(currentIndex: previous, currentTrack: track, isLoading: false);
           }
+          appLog('LirveloAudioHandler', 'jumpToIndex failed: $e\n$st');
+          _reportError(_formatPlayerError(e));
           lastResult = false;
           break;
         }
       }
     } finally {
       _jumpWorkerScheduled = false;
-      final waiters = List<Completer<bool>>.of(_pendingJumpWaiters);
-      _pendingJumpWaiters.clear();
-      for (final w in waiters) {
-        if (!w.isCompleted) w.complete(lastResult);
-      }
-      if (!_isDisposed && _requestedIndex != null) {
-        _jumpWorkerScheduled = true;
-        unawaited(_serializeTransition(_drainRequestedJumps));
+      if (_isDisposed || _requestedIndex == null) {
+        final result = _isDisposed ? false : lastResult;
+        final waiters = List<({int queueGen, Completer<bool> completer})>.of(
+          _pendingJumpWaiters,
+        );
+        _pendingJumpWaiters.clear();
+        for (final w in waiters) {
+          if (!w.completer.isCompleted) w.completer.complete(result);
+        }
+      } else {
+        final remaining = <({int queueGen, Completer<bool> completer})>[];
+        for (final w in _pendingJumpWaiters) {
+          if (w.queueGen == _queueGeneration) {
+            remaining.add(w);
+          } else if (!w.completer.isCompleted) {
+            w.completer.complete(false);
+          }
+        }
+        _pendingJumpWaiters
+          ..clear()
+          ..addAll(remaining);
       }
     }
   }

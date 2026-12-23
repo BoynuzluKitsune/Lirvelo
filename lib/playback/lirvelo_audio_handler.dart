@@ -80,7 +80,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
       _player = AudioPlayer(
         handleInterruptions: false,
         androidApplyAudioAttributes: true,
-        handleAudioSessionActivation: true,
+        handleAudioSessionActivation: false,
       );
     }
     _ready = _init();
@@ -108,7 +108,9 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
   late final Future<void> _ready;
   @visibleForTesting
   Future<void> get readyForTest => _ready;
-  final Completer<void> _disposedSignal = Completer<void>();
+  final Set<Completer<void>> _pendingOperations = <Completer<void>>{};
+  @visibleForTesting
+  int get pendingOperationsCountForTest => _pendingOperations.length;
   bool _androidOffloadActive;
   AndroidEqualizer? _equalizer;
   AndroidLoudnessEnhancer? _loudnessEnhancer;
@@ -119,6 +121,15 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
 
   @visibleForTesting
   bool? androidOffloadPlatformOverride;
+
+  @visibleForTesting
+  bool? androidAudioFocusPlatformOverride;
+
+  @visibleForTesting
+  Future<bool> Function()? sessionSetActiveForTest;
+
+  bool get _isAndroidAudioFocusPlatform =>
+      androidAudioFocusPlatformOverride ?? Platform.isAndroid;
 
   bool get _supportsAndroidOffload =>
       androidOffloadPlatformOverride ?? Platform.isAndroid;
@@ -153,7 +164,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
         audioPipeline: AudioPipeline(androidAudioEffects: [eq, loudness]),
         handleInterruptions: false,
         androidApplyAudioAttributes: true,
-        handleAudioSessionActivation: true,
+        handleAudioSessionActivation: false,
         audioLoadConfiguration: _audioLoadConfiguration,
         androidAudioOffloadPreferences: const AndroidAudioOffloadPreferences(
           audioOffloadMode: AndroidAudioOffloadMode.disabled,
@@ -195,7 +206,23 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
   bool _dspBypassed = false;
   bool _isMuted = false;
   bool _autoContinue = true;
+  @visibleForTesting
+  Future<void> Function(int trackId)? recordPlayOverrideForTest;
+  int _accumulatedPlayMs = 0;
+  Duration? _lastPlayStatsPosition;
+  int? _playStatsTrackId;
+  int? _playStatsIndex;
+  int _playStatsQueueGen = -1;
   bool _recordedPlayForCurrentTrack = false;
+
+  void _resetPlayStatsTracking() {
+    _recordedPlayForCurrentTrack = false;
+    _accumulatedPlayMs = 0;
+    _lastPlayStatsPosition = null;
+    _playStatsTrackId = null;
+    _playStatsIndex = null;
+    _playStatsQueueGen = -1;
+  }
   // Reserve relative skips synchronously in QueueManager. Only the newest
   // target may seek after an earlier native operation drains.
   Timer? _identityTimer;
@@ -208,10 +235,24 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
   int? _requestedIndex;
   bool _requestedUserInitiated = true;
   int? _confirmedIndex;
-  int? _preJumpIndex;
+  (int, int, AudioSource)? _departedSource;
+
+  int resetTransitionIdentity({bool replacing = false}) {
+    _identityRevision++;
+    _identityTimer?.cancel();
+    _repairAttempt = null;
+    _departedSource = null;
+    _confirmedIndex = null;
+    _confirmedQueueGeneration = ++_queueGeneration;
+    if (!replacing && _queueManager.currentTrack != null) {
+      _confirmedIndex = _queueManager.currentIndex;
+    }
+    return _queueGeneration;
+  }
   int _confirmedQueueGeneration = 0;
   bool _jumpWorkerScheduled = false;
-  final List<Completer<bool>> _pendingJumpWaiters = <Completer<bool>>[];
+  final List<({int queueGen, Completer<bool> completer})> _pendingJumpWaiters =
+      <({int queueGen, Completer<bool> completer})>[];
   bool _wantsPlayback = false;
   int _playIntentRevision = 0;
   Future<void> _transitionTail = Future.value();
@@ -401,6 +442,15 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
       final effective = _queueManager.effectiveQueue;
       if (index < 0 || index >= effective.length) return;
 
+      final sources = _player.audioSources;
+      if (sources.isNotEmpty) {
+        if (index >= sources.length) return;
+        final source = sources[index];
+        if (source is IndexedAudioSource && source.tag is MediaItem &&
+            (source.tag as MediaItem).id != effective[index].id.toString()) {
+          return;
+        }
+      }
       if (_confirmedIndex != null &&
           _confirmedQueueGeneration == _queueGeneration &&
           index != _confirmedIndex) {
@@ -408,14 +458,17 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
             _queueManager.repeatMode == RepeatMode.all &&
             index == 0 &&
             _confirmedIndex == effective.length - 1;
-        final isStalePreJump = _preJumpIndex != null && index == _preJumpIndex;
         final isBackwardsRegression =
             index < _confirmedIndex! && !isRepeatAllWrap;
-        if (isStalePreJump || isBackwardsRegression) {
+        // A delayed snapshot of the departed playlist entry may arrive
+        // after a burst of Previous commands. Its natural successor is valid.
+        final staleDeparture = sources.isNotEmpty &&
+            _departedSource == (_queueGeneration, _skipGeneration, sources[index]) &&
+            index != _confirmedIndex! + 1 && !isRepeatAllWrap;
+        if (isBackwardsRegression || staleDeparture) {
           return;
         }
       }
-      _preJumpIndex = null;
 
       final prevIndex = _queueManager.currentIndex;
       final prevTrackId = _queueManager.currentTrack?.id.toInt();
@@ -426,12 +479,13 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
       final trackId = track?.id.toInt();
       final indexChanged = index != prevIndex;
       if (indexChanged) {
+        _departedSource = null;
         _repairAttempt = null;
         _scheduleIdentityCheck();
       }
       final trackChanged = trackId != prevTrackId;
       if (indexChanged || trackChanged) {
-        _recordedPlayForCurrentTrack = false;
+        _resetPlayStatsTracking();
       }
 
       if (!indexChanged &&
@@ -535,16 +589,13 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
         .where((t) => t.path.trim().isNotEmpty)
         .toList(growable: false);
 
-    final queueGeneration = ++_queueGeneration;
+    final queueGeneration = resetTransitionIdentity(replacing: true);
     final generation = ++_skipGeneration;
     _requestedIndex = null;
     _requestedUserInitiated = false;
-    _confirmedIndex = null;
-    _preJumpIndex = null;
-    _confirmedQueueGeneration = queueGeneration;
     _failedTrackIds.clear();
     _consecutiveErrorCount = 0;
-    _recordedPlayForCurrentTrack = false;
+    _resetPlayStatsTracking();
     final intentRev = _setPlayIntent(
       validTracks.isEmpty ? false : playImmediately,
     );
@@ -763,6 +814,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> pause() async {
     if (_isDisposed) return;
     _setPlayIntent(false);
+    _lastPlayStatsPosition = null;
     _interruption.onManualPause();
     try {
       await _player.pause();
@@ -784,6 +836,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> stop() async {
     if (_isDisposed) return;
     _setPlayIntent(false);
+    _lastPlayStatsPosition = null;
     _cancelIdlePauseTimer();
     _identityTimer?.cancel();
     _identityRevision++;
@@ -796,6 +849,9 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
       await _player.stop();
     } catch (e, st) {
       appLog('LirveloAudioHandler', 'stop failed: $e\n$st');
+    }
+    if (_isAndroidAudioFocusPlatform) {
+      await _deactivateAudioSession();
     }
     if (_isDisposed) return;
     _updateAudioServicePlaybackState(
@@ -821,6 +877,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
   @override
   Future<void> seek(Duration position) async {
     if (_isDisposed) return;
+    _lastPlayStatsPosition = null;
     final total = _player.duration ?? _currentState.duration;
     final clamped = position < Duration.zero
         ? Duration.zero
@@ -884,7 +941,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     await _serializeTransition(() async {
       if (_isDisposed) return;
       if (_queueManager.effectiveQueue.isEmpty) {
-        final qGen = ++_queueGeneration;
+        final qGen = resetTransitionIdentity(replacing: true);
         final sGen = ++_skipGeneration;
         final intentRev = _setPlayIntent(true);
         await _setQueueUnlocked(
@@ -907,6 +964,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
         _queueManager.effectiveQueue.length,
       );
       _queueManager.playNext(track);
+      resetTransitionIdentity();
       try {
         await _player.insertAudioSource(insertIdx, _trackToAudioSource(track));
       } catch (e, st) {
@@ -933,7 +991,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     await _serializeTransition(() async {
       if (_isDisposed) return;
       if (_queueManager.effectiveQueue.isEmpty) {
-        final qGen = ++_queueGeneration;
+        final qGen = resetTransitionIdentity(replacing: true);
         final sGen = ++_skipGeneration;
         final intentRev = _setPlayIntent(true);
         await _setQueueUnlocked(
@@ -952,6 +1010,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
       }
 
       _queueManager.addToQueue(track);
+      resetTransitionIdentity();
       try {
         await _player.addAudioSource(_trackToAudioSource(track));
       } catch (e, st) {
@@ -982,7 +1041,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     await _serializeTransition(() async {
       if (_isDisposed) return;
       if (_queueManager.effectiveQueue.isEmpty) {
-        final qGen = ++_queueGeneration;
+        final qGen = resetTransitionIdentity(replacing: true);
         final sGen = ++_skipGeneration;
         final intentRev = _setPlayIntent(true);
         await _setQueueUnlocked(
@@ -1001,6 +1060,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
       }
 
       _queueManager.addAllToQueue(valid);
+      resetTransitionIdentity();
       try {
         await _player.addAudioSources(
           valid.map(_trackToAudioSource).toList(growable: false),
@@ -1034,6 +1094,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
       }
 
       _queueManager.reorderQueue(oldIndex, newIndex);
+      resetTransitionIdentity();
       try {
         await _player.moveAudioSource(oldIndex, newIndex);
       } catch (e, st) {
@@ -1060,6 +1121,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
 
       final wasRemovingCurrent = index == _queueManager.currentIndex;
       _queueManager.removeFromQueue(index);
+      resetTransitionIdentity();
 
       if (_queueManager.effectiveQueue.isEmpty) {
         _setPlayIntent(false);
@@ -1089,7 +1151,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
       try {
         await _player.removeAudioSourceAt(index);
         if (wasRemovingCurrent) {
-          _recordedPlayForCurrentTrack = false;
+          _resetPlayStatsTracking();
           _emitCurrentMediaItem(_queueManager.currentTrack);
         }
       } catch (e, st) {
@@ -1115,6 +1177,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
       final cur = _queueManager.currentIndex;
       final len = _queueManager.effectiveQueue.length;
       _queueManager.keepOnlyCurrent();
+      resetTransitionIdentity();
 
       try {
         if (cur + 1 < len) {
@@ -1251,7 +1314,7 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
       _consecutiveErrorCount = 0;
       _setPlayIntent(true);
     }
-    _recordedPlayForCurrentTrack = false;
+    _resetPlayStatsTracking();
     final track = _queueManager.currentTrack;
     _lastEmittedIndex = index;
     _lastEmittedTrackId = track?.id.toInt();
@@ -1269,11 +1332,8 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     );
     _updateAudioServicePlaybackState(overridePosition: Duration.zero);
     final waiter = Completer<bool>();
-    _pendingJumpWaiters.add(waiter);
-    if (!_jumpWorkerScheduled) {
-      _jumpWorkerScheduled = true;
-      unawaited(_serializeTransition(_drainRequestedJumps));
-    }
+    _pendingJumpWaiters.add((queueGen: _queueGeneration, completer: waiter));
+    _scheduleJumpWorker();
     return waiter.future;
   }
 
@@ -1379,9 +1439,19 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
 
   Timer? _desktopFilterDebounce;
   String? _lastDesktopFilterGraph;
+  int _desktopFilterRevision = 0;
+
+  @visibleForTesting
+  Future<void> Function(String graph)? applyDesktopFiltersOverrideForTest;
+
+  @visibleForTesting
+  bool? desktopFiltersPlatformOverride;
+
+  bool get _useDesktopFilters =>
+      desktopFiltersPlatformOverride ?? Platform.isWindows;
 
   Future<EqualizerDeviceInfo?> getEqualizerInfo() async {
-    if (Platform.isWindows && !_isDisposed) {
+    if (_useDesktopFilters && !_isDisposed) {
       return EqualizerDeviceInfo(
         bandCount: desktopBands.length,
         centerFrequenciesHz: desktopBands,
@@ -1446,8 +1516,21 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     _setPlayIntent(false);
     _cancelIdlePauseTimer();
     _desktopFilterDebounce?.cancel();
-    if (!_disposedSignal.isCompleted) {
-      _disposedSignal.complete();
+    _desktopFilterDebounce = null;
+    _desktopFilterRevision++;
+    _requestedIndex = null;
+    _requestedUserInitiated = false;
+    final pendingOps = List<Completer<void>>.of(_pendingOperations);
+    _pendingOperations.clear();
+    for (final op in pendingOps) {
+      if (!op.isCompleted) op.complete();
+    }
+    final jumpWaiters = List<({int queueGen, Completer<bool> completer})>.of(
+      _pendingJumpWaiters,
+    );
+    _pendingJumpWaiters.clear();
+    for (final w in jumpWaiters) {
+      if (!w.completer.isCompleted) w.completer.complete(false);
     }
     try {
       await _ready;
@@ -1457,6 +1540,9 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     await _detachPlayerSubscriptions();
     await _shuffleInProgress;
     await _idleRelease;
+    if (_isAndroidAudioFocusPlatform) {
+      await _deactivateAudioSession();
+    }
     await _player.dispose();
     await _stateController.close();
   }

@@ -22,7 +22,29 @@ class MediaKitPlayer extends AudioPlayerPlatform {
   final _readyCompleter = Completer<void>();
 
   /// Completes when the player is ready
-  Future<void> ready() => _readyCompleter.future;
+  static const windowsAudioOptions = {
+    'gapless-audio': 'yes',
+    'audio-stream-silence': 'yes',
+  };
+
+  late final Future<void> _configured = _configure();
+  Future<void> ready() => _configured;
+
+  Future<void> _configure() async {
+    await _readyCompleter.future;
+    if (UniversalPlatform.isWindows) {
+      for (final option in windowsAudioOptions.entries) {
+        await setProperty(_player, option.key, option.value);
+      }
+    }
+  }
+
+  double _boost = 0;
+  Future<void> setReplayGainBoost(double db) async {
+    if (_boost == db) return;
+    await setProperty(_player, 'volume-gain', db.toString());
+    _boost = db;
+  }
 
   static final _logger = Logger('MediaKitPlayer');
 

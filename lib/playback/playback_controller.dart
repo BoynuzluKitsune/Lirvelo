@@ -66,7 +66,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   String? _lastWidgetFingerprint;
   int _widgetPlaylistsRevision = 0;
   List<WidgetPlaylistShortcut> _cachedWidgetPlaylists = const [];
-  List<rust.Track>? _lastSavedQueueRef;
+  List<int>? _lastSavedPersistentIds;
   bool? _lastSavedShuffle;
   RepeatMode? _lastSavedRepeatMode;
   bool _hasWrittenStructuralSnapshot = false;
@@ -680,25 +680,87 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     );
   }
 
+  @visibleForTesting
+  static ({
+    List<int> queueTrackIds,
+    int? trackId,
+    int currentIndex,
+    int positionMs,
+    bool currentIsPersistent,
+  })?
+  projectPersistableSession(PlaybackStateData data) {
+    if (data.queue.isEmpty) {
+      return (
+        queueTrackIds: const <int>[],
+        trackId: null,
+        currentIndex: 0,
+        positionMs: 0,
+        currentIsPersistent: false,
+      );
+    }
+    final persistentIds = <int>[];
+    final persistentOrigIndices = <int>[];
+    for (var i = 0; i < data.queue.length; i++) {
+      final id = data.queue[i].id.toInt();
+      if (id >= 0) {
+        persistentIds.add(id);
+        persistentOrigIndices.add(i);
+      }
+    }
+    // Pure transient external session: never overwrite the saved library queue.
+    if (persistentIds.isEmpty) return null;
+
+    final rawIndex = data.currentIndex.clamp(0, data.queue.length - 1);
+    final exactPos = persistentOrigIndices.indexOf(rawIndex);
+    if (exactPos >= 0) {
+      return (
+        queueTrackIds: persistentIds,
+        trackId: persistentIds[exactPos],
+        currentIndex: exactPos,
+        positionMs: data.position.inMilliseconds,
+        currentIsPersistent: true,
+      );
+    }
+    var nearest = 0;
+    var bestDist = (persistentOrigIndices[0] - rawIndex).abs();
+    for (var i = 1; i < persistentOrigIndices.length; i++) {
+      final dist = (persistentOrigIndices[i] - rawIndex).abs();
+      if (dist < bestDist) {
+        bestDist = dist;
+        nearest = i;
+      }
+    }
+    return (
+      queueTrackIds: persistentIds,
+      trackId: persistentIds[nearest],
+      currentIndex: nearest,
+      positionMs: 0,
+      currentIsPersistent: false,
+    );
+  }
+
   void _recordStructuralBaseline(PlaybackStateData data) {
-    _lastSavedQueueRef = data.queue;
+    final projected = projectPersistableSession(data);
+    if (projected == null) return;
+    _lastSavedPersistentIds = projected.queueTrackIds;
     _lastSavedShuffle = data.isShuffleEnabled;
     _lastSavedRepeatMode = data.repeatMode;
     _hasWrittenStructuralSnapshot = true;
   }
 
   bool _hasStructuralChange(PlaybackStateData data) {
+    final projected = projectPersistableSession(data);
+    if (projected == null) return false;
     if (!_hasWrittenStructuralSnapshot ||
         data.isShuffleEnabled != _lastSavedShuffle ||
         data.repeatMode != _lastSavedRepeatMode ||
-        _lastSavedQueueRef == null) {
+        _lastSavedPersistentIds == null) {
       return true;
     }
-    if (identical(data.queue, _lastSavedQueueRef)) return false;
-    final prevQueue = _lastSavedQueueRef!;
-    if (data.queue.length != prevQueue.length) return true;
-    for (var i = 0; i < data.queue.length; i++) {
-      if (data.queue[i].id != prevQueue[i].id) return true;
+    final prevIds = _lastSavedPersistentIds!;
+    if (projected.queueTrackIds.length != prevIds.length) return true;
+    for (var i = 0; i < projected.queueTrackIds.length; i++) {
+      if (projected.queueTrackIds[i] != prevIds[i]) return true;
     }
     return false;
   }
@@ -711,7 +773,13 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   }
 
   void _schedulePositionSave(PlaybackStateData data, {required bool immediate}) {
-    if (_disposed || _dbPath == null || data.queue.isEmpty) return;
+    final projected = projectPersistableSession(data);
+    if (_disposed ||
+        _dbPath == null ||
+        projected == null ||
+        projected.queueTrackIds.isEmpty) {
+      return;
+    }
 
     if (!_hasWrittenStructuralSnapshot) {
       _trailingSaveTimer?.cancel();
@@ -747,13 +815,19 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   }
 
   Future<void> _savePositionState(PlaybackStateData data) async {
-    if (data.queue.any((track) => track.id < 0)) return;
-    if (_disposed || _dbPath == null || data.queue.isEmpty) return;
+    final projected = projectPersistableSession(data);
+    if (_disposed ||
+        _dbPath == null ||
+        projected == null ||
+        projected.queueTrackIds.isEmpty ||
+        !projected.currentIsPersistent) {
+      return;
+    }
     try {
       await writeSessionPosition(
-        trackId: data.currentTrack?.id.toInt(),
-        currentIndex: data.currentIndex,
-        positionMs: data.position.inMilliseconds,
+        trackId: projected.trackId,
+        currentIndex: projected.currentIndex,
+        positionMs: projected.positionMs,
       );
     } catch (e, st) {
       appLog('PlaybackController', '_savePositionState failed: $e', e, st);
@@ -761,17 +835,15 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   }
 
   Future<void> _saveState(PlaybackStateData data) async {
-    if (data.queue.any((track) => track.id < 0)) return;
-    if (_disposed || _dbPath == null) return;
+    final projected = projectPersistableSession(data);
+    if (_disposed || _dbPath == null || projected == null) return;
     try {
       await writeSessionSnapshot(
         PlaybackSession(
-          queueTrackIds: data.queue
-              .map((track) => track.id.toInt())
-              .toList(growable: false),
-          trackId: data.currentTrack?.id.toInt(),
-          currentIndex: data.currentIndex,
-          positionMs: data.position.inMilliseconds,
+          queueTrackIds: projected.queueTrackIds,
+          trackId: projected.trackId,
+          currentIndex: projected.currentIndex,
+          positionMs: projected.positionMs,
           shuffle: data.isShuffleEnabled,
           repeatMode: data.repeatMode,
         ),

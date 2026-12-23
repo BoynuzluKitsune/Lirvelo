@@ -1,10 +1,11 @@
 import 'package:lirvelo/ui/components/online_consent_dialog.dart';
 import 'package:lirvelo/ui/components/lirvelo_toast.dart';
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform;
+    show TargetPlatform, defaultTargetPlatform, visibleForTesting;
 import 'package:lirvelo/library/desktop_library.dart';
 
 import 'package:flutter/services.dart';
@@ -20,6 +21,22 @@ import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:lirvelo/ui/components/artwork_thumbnail.dart';
 
 const _metadataLibraryChannel = MethodChannel('com.lirvelo.app/library');
+
+@visibleForTesting
+Future<void> cleanupStalePickedCovers(
+  Iterable<String> paths, {
+  String? keepPath,
+}) async {
+  for (final raw in paths) {
+    if (raw == keepPath) continue;
+    try {
+      final file = File(raw);
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (_) {}
+  }
+}
 
 class MetadataEditorDialog extends ConsumerStatefulWidget {
   const MetadataEditorDialog({
@@ -45,6 +62,8 @@ class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
   List<rust_meta.MetadataCandidate> _candidates = [];
   rust_meta.MetadataCandidate? _selectedCandidate;
   String? _pickedLocalCoverPath;
+  String? _committedCoverPath;
+  final List<String> _tempPickedCovers = <String>[];
   int _coverRevision = 0;
 
   @override
@@ -57,6 +76,12 @@ class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
 
   @override
   void dispose() {
+    unawaited(
+      cleanupStalePickedCovers(
+        _tempPickedCovers,
+        keepPath: _committedCoverPath,
+      ),
+    );
     _titleController.dispose();
     _artistController.dispose();
     _albumController.dispose();
@@ -98,6 +123,9 @@ class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
   }
 
   void _selectCandidate(rust_meta.MetadataCandidate candidate) {
+    final stale = List<String>.of(_tempPickedCovers);
+    _tempPickedCovers.clear();
+    unawaited(cleanupStalePickedCovers(stale));
     setState(() {
       _selectedCandidate = candidate;
       _pickedLocalCoverPath = null;
@@ -119,6 +147,12 @@ class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
               {'outputPath': targetPath},
             );
       if (savedPath == null || savedPath.trim().isEmpty || !mounted) return;
+      _tempPickedCovers.add(savedPath);
+      if (_pickedLocalCoverPath != null && _pickedLocalCoverPath != savedPath) {
+        final prev = _pickedLocalCoverPath!;
+        _tempPickedCovers.remove(prev);
+        unawaited(cleanupStalePickedCovers([prev]));
+      }
       ArtworkThumbnail.invalidateCoverPath(savedPath);
       try {
         await FileImage(File(savedPath)).evict();
@@ -159,6 +193,14 @@ class _MetadataEditorDialogState extends ConsumerState<MetadataEditorDialog> {
         coverUrl: coverToApply,
       );
 
+      _committedCoverPath = updatedTrack.coverPath;
+      unawaited(
+        cleanupStalePickedCovers(
+          _tempPickedCovers,
+          keepPath: _committedCoverPath,
+        ),
+      );
+      _tempPickedCovers.clear();
       ArtworkThumbnail.invalidateCoverPath(widget.track.coverPath);
       ArtworkThumbnail.invalidateCoverPath(_pickedLocalCoverPath);
       ArtworkThumbnail.invalidateCoverPath(updatedTrack.coverPath);

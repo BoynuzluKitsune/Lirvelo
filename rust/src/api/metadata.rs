@@ -532,6 +532,51 @@ fn download_cover_bytes(
     Ok(None)
 }
 
+fn cleanup_stale_track_cover(
+    conn: &rusqlite::Connection,
+    covers_dir: &std::path::Path,
+    old_cover: Option<&str>,
+    new_cover: Option<&str>,
+) {
+    if let (Some(old), Some(new)) = (old_cover.map(str::trim), new_cover.map(str::trim)) {
+        if !old.is_empty() && old != new {
+            let old_path = PathBuf::from(old);
+            let inside_dir = old_path.parent() == Some(covers_dir)
+                && !old_path
+                    .components()
+                    .any(|c| matches!(c, Component::ParentDir));
+            if inside_dir {
+                let ref_count: i64 = conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM tracks WHERE cover_path = ?1",
+                        [old],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(1);
+                if ref_count == 0 {
+                    if let Ok(meta) = fs::symlink_metadata(&old_path) {
+                        if meta.file_type().is_file() {
+                            let _ = fs::remove_file(&old_path);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Ok(entries) = fs::read_dir(covers_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|e| e.to_str()) == Some("tmp") {
+                if let Ok(meta) = fs::symlink_metadata(&p) {
+                    if meta.file_type().is_file() {
+                        let _ = fs::remove_file(&p);
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn apply_track_metadata(
     db_path: String,
@@ -570,7 +615,9 @@ pub fn apply_track_metadata(
                     let seq = COVER_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
                     let tmp_path = dir.join(format!("{hash}.{seq}.tmp"));
 
-                    if let Ok(img) = image::load_from_memory(&bytes) {
+                    if let crate::api::library::BoundedDecodeResult::Decoded(img) =
+                        crate::api::library::decode_cover_bounded(&bytes)
+                    {
                         let thumb_rgb = img.thumbnail(1024, 1024).to_rgb8();
                         if let Ok(mut out_file) = fs::File::create(&tmp_path) {
                             let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(
@@ -594,11 +641,11 @@ pub fn apply_track_metadata(
     }
 
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-    let album_artist: Option<String> = tx
+    let (album_artist, old_cover_path): (Option<String>, Option<String>) = tx
         .query_row(
-            "SELECT album_artist FROM tracks WHERE id = ?1",
+            "SELECT album_artist, cover_path FROM tracks WHERE id = ?1",
             [track_id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map_err(|e| e.to_string())?;
     let (search_text, norm_art, norm_alb) = track_search_fields(
@@ -624,6 +671,14 @@ pub fn apply_track_metadata(
         .query_row(&sql, [track_id], map_track)
         .map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
+    if new_cover_path.is_some() {
+        cleanup_stale_track_cover(
+            &conn,
+            &dir,
+            old_cover_path.as_deref(),
+            new_cover_path.as_deref(),
+        );
+    }
     Ok(updated)
 }
 
@@ -793,5 +848,76 @@ mod tests {
         let releases = vec![bootleg, compilation, reissue, original];
         let best = select_best_release(&releases, Some("OK Computer")).expect("best release");
         assert_eq!(best.id.as_deref(), Some("rel-orig"));
+    }
+
+    #[test]
+    fn test_apply_track_metadata_cleans_up_unreferenced_old_cover_and_preserves_shared() {
+        let dir = std::env::temp_dir().join(format!(
+            "lirvelo_i07_cover_cleanup_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let track_covers = dir.join("track_covers");
+        fs::create_dir_all(&track_covers).unwrap();
+        let old_unique = track_covers.join("old_unique.jpg");
+        let old_shared = track_covers.join("old_shared.jpg");
+        let new_cover = track_covers.join("new_cover.jpg");
+        let stale_tmp = track_covers.join("leftover.tmp");
+        fs::write(&old_unique, b"old1").unwrap();
+        fs::write(&old_shared, b"old2").unwrap();
+        fs::write(&new_cover, b"new").unwrap();
+        fs::write(&stale_tmp, b"tmp").unwrap();
+
+        let db_path = format!(
+            "file:lirvelo_i07_db_{}?mode=memory&cache=shared",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        crate::api::library::initialize_database(db_path.clone()).unwrap();
+        let conn = get_connection(&db_path).unwrap();
+        conn.execute(
+            "INSERT INTO tracks(id, path, title, cover_path, file_modified, added_at)
+             VALUES (1, '/a.mp3', 'A', ?1, 1, 1),
+                    (2, '/b.mp3', 'B', ?2, 1, 1),
+                    (3, '/c.mp3', 'C', ?2, 1, 1)",
+            params![old_unique.to_str().unwrap(), old_shared.to_str().unwrap()],
+        )
+        .unwrap();
+        drop(conn);
+
+        apply_track_metadata(
+            db_path.clone(),
+            track_covers.to_string_lossy().into_owned(),
+            1,
+            "A".to_string(),
+            "Art".to_string(),
+            None,
+            None,
+            Some(new_cover.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+        assert!(!old_unique.exists());
+        assert!(!stale_tmp.exists());
+        assert!(new_cover.exists());
+
+        // Replacing track 2's cover must keep old_shared because track 3 still references it.
+        apply_track_metadata(
+            db_path,
+            track_covers.to_string_lossy().into_owned(),
+            2,
+            "B".to_string(),
+            "Art".to_string(),
+            None,
+            None,
+            Some(new_cover.to_string_lossy().into_owned()),
+        )
+        .unwrap();
+        assert!(old_shared.exists());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

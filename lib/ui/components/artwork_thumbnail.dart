@@ -57,6 +57,18 @@ class ArtworkThumbnail extends StatelessWidget {
     _coverValidityCache.remove(trimmed);
   }
 
+  static void markCoverInvalid(String? path) {
+    final trimmed = path?.trim();
+    if (trimmed == null || trimmed.isEmpty) return;
+    _putCoverValidity(trimmed, false);
+  }
+
+  static void markCoverValid(String? path) {
+    final trimmed = path?.trim();
+    if (trimmed == null || trimmed.isEmpty) return;
+    _putCoverValidity(trimmed, true);
+  }
+
   static void clearCoverValidityCache() {
     _coverValidityCache.clear();
   }
@@ -69,7 +81,21 @@ class ArtworkThumbnail extends StatelessWidget {
     _coverValidityCache[path] = isValid;
   }
 
+  /// Non-blocking cache lookup with zero synchronous disk I/O.
+  /// Uncached paths return true optimistically; Image.errorBuilder marks failures invalid.
   static bool isValidCoverFile(String? path) {
+    final trimmed = path?.trim();
+    if (trimmed == null || trimmed.isEmpty) return false;
+    final cached = _coverValidityCache.remove(trimmed);
+    if (cached != null) {
+      _coverValidityCache[trimmed] = cached;
+      return cached;
+    }
+    return true;
+  }
+
+  /// Async disk validation backed by the bounded LRU cache.
+  static Future<bool> validateCoverFile(String? path) async {
     final trimmed = path?.trim();
     if (trimmed == null || trimmed.isEmpty) return false;
     final cached = _coverValidityCache.remove(trimmed);
@@ -81,7 +107,7 @@ class ArtworkThumbnail extends StatelessWidget {
     bool valid;
     try {
       final f = File(trimmed);
-      valid = f.existsSync() && f.lengthSync() > 0;
+      valid = await f.exists() && await f.length() > 0;
     } catch (_) {
       valid = false;
     }

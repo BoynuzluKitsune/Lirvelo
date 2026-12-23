@@ -1,9 +1,11 @@
 #include <algorithm>
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
+#include <shellapi.h>
 #include <shobjidl.h>
 #include <windows.h>
 
+#include "desktop.h"
 #include "flutter_window.h"
 #include "utils.h"
 
@@ -17,6 +19,32 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
       ::GetLastError() == ERROR_ALREADY_EXISTS) {
     HWND existing = ::FindWindowW(L"LIRVELO_DESKTOP_WINDOW", L"Lirvelo");
     if (existing != nullptr) {
+      int argc = 0;
+      wchar_t** argv = ::CommandLineToArgvW(::GetCommandLineW(), &argc);
+      if (argv != nullptr) {
+        if (argc > 1 && argv[1] != nullptr) {
+          std::wstring full_path(kMaxExternalAudioPathChars + 1, L'\0');
+          const DWORD len = ::GetFullPathNameW(
+              argv[1], static_cast<DWORD>(full_path.size()), full_path.data(),
+              nullptr);
+          if (len > 0 && len <= kMaxExternalAudioPathChars) {
+            full_path.resize(len);
+            if (IsSupportedLocalAudioPathW(full_path)) {
+              COPYDATASTRUCT cds{};
+              cds.dwData = kLirveloOpenExternalAudioCopyData;
+              cds.cbData =
+                  static_cast<DWORD>((full_path.size() + 1) * sizeof(wchar_t));
+              cds.lpData = const_cast<wchar_t*>(full_path.c_str());
+              DWORD_PTR result = 0;
+              ::SendMessageTimeoutW(existing, WM_COPYDATA, 0,
+                                    reinterpret_cast<LPARAM>(&cds),
+                                    SMTO_ABORTIFHUNG | SMTO_BLOCK, 3000,
+                                    &result);
+            }
+          }
+        }
+        ::LocalFree(argv);
+      }
       ::ShowWindow(existing, ::IsIconic(existing) ? SW_RESTORE : SW_SHOW);
       ::SetForegroundWindow(existing);
     }

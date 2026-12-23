@@ -800,7 +800,7 @@ fn parse_year_handles_iso_and_invalid() {
 }
 
 #[test]
-fn incremental_scan_skips_unchanged_reindexes_modified_and_prunes_deleted() {
+fn incremental_scan_skips_unchanged_reindexes_modified_and_hides_deleted() {
     let root = std::env::temp_dir().join(format!("lirvelo_inc_scan_{}", now()));
     let covers = root.join("covers");
     std::fs::create_dir_all(&covers).unwrap();
@@ -834,7 +834,7 @@ fn incremental_scan_skips_unchanged_reindexes_modified_and_prunes_deleted() {
     assert_eq!(stats2.indexed, 0);
     assert_eq!(stats2.skipped, 2);
 
-    // Modify file size of f1 and delete f2 -> f1 re-indexed, f2 removed from DB.
+    // Modify file size of f1 and delete f2 -> f1 re-indexed, f2 hidden from library.
     std::fs::write(&f1, b"dummy audio 1 updated content longer").unwrap();
     std::fs::remove_file(&f2).unwrap();
     let items3 = vec![MediaPath {
@@ -846,7 +846,9 @@ fn incremental_scan_skips_unchanged_reindexes_modified_and_prunes_deleted() {
     assert_eq!(stats3.skipped, 0);
 
     let remaining_count: i64 = conn
-        .query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get(0))
+        .query_row("SELECT COUNT(*) FROM tracks WHERE unavailable=0", [], |r| {
+            r.get(0)
+        })
         .unwrap();
     assert_eq!(remaining_count, 1);
 
@@ -868,13 +870,290 @@ fn cover_cache_deduplicates_identical_bytes_in_memory() {
             .unwrap();
     }
 
-    let cache = Mutex::new(HashMap::new());
+    let cache = CoverScanCache::default();
     let p1 = cache_cover_dedup(&png_bytes, &root, Some(&cache)).unwrap();
     let p2 = cache_cover_dedup(&png_bytes, &root, Some(&cache)).unwrap();
     assert_eq!(p1, p2);
-    assert_eq!(cache.lock().unwrap().len(), 1);
+    assert_eq!(cache.cover_count(), 1);
 
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn p11_coverless_folder_is_scanned_only_once_per_scan_with_negative_cache() {
+    let root = std::env::temp_dir().join(format!(
+        "lirvelo_p11_neg_cache_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let album_dir = root.join("NoCoverAlbum");
+    let covers = root.join("covers");
+    std::fs::create_dir_all(&album_dir).unwrap();
+    std::fs::create_dir_all(&covers).unwrap();
+
+    let wav = test_wav();
+    let mut inputs = Vec::new();
+    for i in 0..20 {
+        let p = album_dir.join(format!("track_{i:02}.wav"));
+        std::fs::write(&p, &wav).unwrap();
+        inputs.push(MediaPath {
+            path: p.to_string_lossy().to_string(),
+            file_modified: 1000 + i,
+        });
+    }
+
+    // Direct cache test verifies negative caching (None) results in exactly 1 dir scan.
+    let cache = CoverScanCache::default();
+    for item in &inputs {
+        let res = find_sidecar_cover_bytes(Path::new(&item.path), Some(&cache));
+        assert!(res.is_none());
+    }
+    assert_eq!(cache.dir_scan_count(), 1);
+
+    // Full incremental scan test verifies parallel workers also share the negative cache.
+    let conn = Connection::open_in_memory().unwrap();
+    migrate(&conn).unwrap();
+    // Other tests scan their own folders concurrently in the same process.
+    *TRACKED_DIR_READS.lock().unwrap() = Some((album_dir, 0));
+    let stats = run_incremental_scan(&conn, &covers, inputs, &[], |_| Ok(())).unwrap();
+    let (_, reads) = TRACKED_DIR_READS.lock().unwrap().take().unwrap();
+    assert_eq!(stats.indexed, 20);
+    assert_eq!(reads, 1);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+fn build_png_chunk(tag: &[u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut crc: u32 = 0xFFFF_FFFF;
+    for b in tag.iter().chain(data.iter()) {
+        crc ^= u32::from(*b);
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    crc ^= 0xFFFF_FFFF;
+
+    let mut out = Vec::with_capacity(12 + data.len());
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(tag);
+    out.extend_from_slice(data);
+    out.extend_from_slice(&crc.to_be_bytes());
+    out
+}
+
+fn build_synthetic_png_header(width: u32, height: u32) -> Vec<u8> {
+    let mut png = Vec::new();
+    png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]); // 8-bit RGBA
+    png.extend_from_slice(&build_png_chunk(b"IHDR", &ihdr));
+    png.extend_from_slice(&build_png_chunk(b"IDAT", &[]));
+    png.extend_from_slice(&build_png_chunk(b"IEND", &[]));
+    png
+}
+
+#[test]
+fn p12_oversized_cover_dimensions_rejected_and_concurrent_decodes_deduplicated() {
+    let root = std::env::temp_dir().join(format!(
+        "lirvelo_p12_bounds_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+
+    let huge_png = build_synthetic_png_header(12_000, 12_000);
+    match decode_cover_bounded(&huge_png) {
+        BoundedDecodeResult::RejectedDimensions { width, height } => {
+            assert_eq!((width, height), (12_000, 12_000));
+        }
+        _ => panic!("expected oversized PNG to be rejected by dimension check"),
+    }
+    let cache = CoverScanCache::default();
+    assert!(cache_cover_dedup(&huge_png, &root, Some(&cache)).is_none());
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+
+    // Concurrent calls for the same valid image must decode only once.
+    let img = image::RgbImage::from_pixel(32, 32, image::Rgb([10, 200, 120]));
+    let mut valid_png = Vec::new();
+    {
+        let mut cursor = std::io::Cursor::new(&mut valid_png);
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut cursor, image::ImageFormat::Png)
+            .unwrap();
+    }
+    let dedup_cache = CoverScanCache::default();
+    let results: Vec<Option<String>> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..4)
+            .map(|_| s.spawn(|| cache_cover_dedup(&valid_png, &root, Some(&dedup_cache))))
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let first = results[0].clone().expect("cover should be cached");
+    assert!(results.iter().all(|r| r.as_deref() == Some(first.as_str())));
+    assert_eq!(dedup_cache.cover_decode_count(), 1);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn i02_browse_pages_return_exact_slices_and_playlist_occurrences() {
+    let db = format!(
+        "file:lirvelo_i02_browse_{}?mode=memory&cache=shared",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    initialize_database(db.clone()).unwrap();
+    let conn = get_connection(&db).unwrap();
+    for i in 1..=120i64 {
+        let title = format!("Track {i:03}");
+        let artist = format!("Artist {:02}", (i % 10) + 1);
+        let album = format!("Album {:02}", (i % 6) + 1);
+        let (search, na, nalb) = track_search_fields(&title, Some(&artist), Some(&album), None);
+        conn.execute(
+            "INSERT INTO tracks(id, path, title, artist, album, file_modified, added_at, search_text, norm_artist, norm_album)
+             VALUES (?1, ?2, ?3, ?4, ?5, 1, ?1, ?6, ?7, ?8)",
+            params![i, format!("/music/{i:03}.flac"), title, artist, album, search, na, nalb],
+        )
+        .unwrap();
+    }
+    conn.execute("INSERT INTO favorites(track_id, added_at) VALUES (5, 100), (10, 200), (15, 300)", []).unwrap();
+    conn.execute("INSERT INTO play_stats(track_id, play_count, last_played) VALUES (1, 1, 50), (2, 1, 90), (3, 1, 70)", []).unwrap();
+    conn.execute("INSERT INTO playlists(id, name, created_at, updated_at) VALUES (7, 'DupMix', 1, 1)", []).unwrap();
+    conn.execute(
+        "INSERT INTO playlist_entries(playlist_id, position, track_id) VALUES (7, 0, 10), (7, 1, 20), (7, 2, 10), (7, 3, 10)",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+
+    let songs_page = browse_tracks_page(db.clone(), "songs".into(), String::new(), 5, 10, None).unwrap();
+    assert_eq!(songs_page.iter().map(|r| r.id).collect::<Vec<_>>(), vec![11, 12, 13, 14, 15]);
+
+    let fav_page = browse_tracks_page(db.clone(), "favorites".into(), String::new(), 2, 0, None).unwrap();
+    assert_eq!(fav_page.iter().map(|r| r.id).collect::<Vec<_>>(), vec![15, 10]);
+
+    let recent_page = browse_tracks_page(db.clone(), "recent".into(), String::new(), 2, 0, None).unwrap();
+    assert_eq!(recent_page.iter().map(|r| r.id).collect::<Vec<_>>(), vec![2, 3]);
+
+    // Paged playlist slice preserves exact 0-based occurrence of duplicate track 10.
+    let pl_page = browse_tracks_page(db.clone(), "playlist".into(), "7".into(), 2, 2, None).unwrap();
+    assert_eq!(pl_page.len(), 2);
+    assert_eq!((pl_page[0].id, pl_page[0].occurrence), (10, 1));
+    assert_eq!((pl_page[1].id, pl_page[1].occurrence), (10, 2));
+
+    let albums = browse_groups_page(db.clone(), "albums".into(), 2, 1, None).unwrap();
+    assert_eq!(albums, vec!["Album 02", "Album 03"]);
+
+    let playlists = browse_playlists_page(db, 10, 0).unwrap();
+    assert_eq!(playlists.len(), 1);
+    assert_eq!(playlists[0].name, "DupMix");
+}
+
+#[test]
+fn p10_browse_filter_policy_excludes_short_excluded_folder_and_duplicates() {
+    let db = format!(
+        "file:lirvelo_p10_filter_{}?mode=memory&cache=shared",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    initialize_database(db.clone()).unwrap();
+    let conn = get_connection(&db).unwrap();
+    let rows = [
+        (1i64, "/music/keep_flac.flac", "Echo", "BandA", "MainAlbum", 180_000i64, "FLAC", 50_000i64),
+        (2, "/music/dup_mp3.mp3", "Echo", "BandA", "DupAlbum", 180_000, "MP3", 10_000),
+        (3, "/music/short.mp3", "ShortClip", "ShortArtist", "ShortAlbum", 10_000, "MP3", 5_000),
+        (4, "/excluded/voice.mp3", "VoiceNote", "ExcludedArtist", "ExcludedAlbum", 90_000, "MP3", 8_000),
+        (5, "/music/other.flac", "Signal", "BandB", "OtherAlbum", 200_000, "FLAC", 60_000),
+    ];
+    for (id, path, title, artist, album, dur, fmt, size) in rows {
+        let (search, na, nalb) = track_search_fields(title, Some(artist), Some(album), None);
+        conn.execute(
+            "INSERT INTO tracks(id, path, title, artist, album, duration_ms, format, file_size, file_modified, added_at, search_text, norm_artist, norm_album)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?1, ?9, ?10, ?11)",
+            params![id, path, title, artist, album, dur, fmt, size, search, na, nalb],
+        )
+        .unwrap();
+    }
+    conn.execute("INSERT INTO favorites(track_id, added_at) VALUES (1, 100), (2, 110), (3, 120), (4, 130)", []).unwrap();
+    conn.execute("INSERT INTO play_stats(track_id, play_count, last_played) VALUES (1, 1, 100), (2, 1, 110), (3, 1, 120), (4, 1, 130)", []).unwrap();
+    conn.execute("INSERT INTO playlists(id, name, created_at, updated_at) VALUES (1, 'Explicit', 1, 1)", []).unwrap();
+    conn.execute("INSERT INTO playlist_entries(playlist_id, position, track_id) VALUES (1, 0, 3), (1, 1, 4)", []).unwrap();
+    drop(conn);
+
+    let policy = Some(BrowseFilterPolicy {
+        min_duration_ms: 30_000,
+        excluded_folders: vec!["/excluded".to_string()],
+        hide_duplicates: true,
+    });
+
+    let songs = browse_tracks_page(db.clone(), "songs".into(), String::new(), 50, 0, policy.clone()).unwrap();
+    assert_eq!(songs.iter().map(|r| r.id).collect::<Vec<_>>(), vec![1, 5]);
+
+    let search = browse_tracks_page(db.clone(), "search".into(), "echo".into(), 50, 0, policy.clone()).unwrap();
+    assert_eq!(search.iter().map(|r| r.id).collect::<Vec<_>>(), vec![1]);
+
+    let favs = browse_tracks_page(db.clone(), "favorites".into(), String::new(), 50, 0, policy.clone()).unwrap();
+    assert_eq!(favs.iter().map(|r| r.id).collect::<Vec<_>>(), vec![1]);
+
+    let recent = browse_tracks_page(db.clone(), "recent".into(), String::new(), 50, 0, policy.clone()).unwrap();
+    assert_eq!(recent.iter().map(|r| r.id).collect::<Vec<_>>(), vec![1]);
+
+    let albums = browse_groups_page(db.clone(), "albums".into(), 50, 0, policy.clone()).unwrap();
+    assert_eq!(albums, vec!["MainAlbum", "OtherAlbum"]);
+
+    let artists = browse_groups_page(db.clone(), "artists".into(), 50, 0, policy.clone()).unwrap();
+    assert_eq!(artists, vec!["BandA", "BandB"]);
+
+    // Explicit playlists preserve user-curated entries even when filtered globally.
+    let pl = browse_tracks_page(db, "playlist".into(), "1".into(), 50, 0, policy).unwrap();
+    assert_eq!(pl.iter().map(|r| r.id).collect::<Vec<_>>(), vec![3, 4]);
+}
+
+#[test]
+fn i03_find_track_by_path_matches_exact_and_windows_case_or_slash_variants() {
+    let db = format!(
+        "file:lirvelo_i03_path_{}?mode=memory&cache=shared",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    initialize_database(db.clone()).unwrap();
+    let conn = get_connection(&db).unwrap();
+    conn.execute(
+        "INSERT INTO tracks(id, path, title, file_modified, added_at, unavailable)
+         VALUES (1, 'C:\\Music\\Album\\Track.mp3', 'WinTrack', 1, 1, 0),
+                (2, 'C:\\Music\\Album\\Hidden.mp3', 'HiddenTrack', 1, 1, 1)",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+
+    let exact = find_track_by_path(db.clone(), r"C:\Music\Album\Track.mp3".into()).unwrap();
+    assert_eq!(exact.as_ref().map(|t| t.id), Some(1));
+
+    let slash = find_track_by_path(db.clone(), "C:/Music/Album/Track.mp3".into()).unwrap();
+    assert_eq!(slash.as_ref().map(|t| t.id), Some(1));
+
+    let case = find_track_by_path(db.clone(), r"c:\music\album\track.mp3".into()).unwrap();
+    assert_eq!(case.as_ref().map(|t| t.id), Some(1));
+
+    assert!(find_track_by_path(db.clone(), r"C:\Music\Album\Hidden.mp3".into()).unwrap().is_none());
+    assert!(find_track_by_path(db, r"C:\Music\Missing.mp3".into()).unwrap().is_none());
 }
 
 fn test_wav() -> Vec<u8> {
@@ -1456,7 +1735,7 @@ fn clear_playback_state_deletes_persisted_session_row() {
 }
 
 #[test]
-fn remove_missing_tracks_preserves_unmounted_sd_volume_and_prunes_mounted_missing() {
+fn remove_missing_tracks_preserves_unmounted_sd_volume_and_hides_mounted_missing() {
     let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch("PRAGMA foreign_keys = ON").unwrap();
     migrate(&conn).unwrap();
@@ -1507,7 +1786,13 @@ fn remove_missing_tracks_preserves_unmounted_sd_volume_and_prunes_mounted_missin
             .map(Result::unwrap)
             .collect()
     };
-    assert_eq!(remaining_ids, vec![1, 3]);
+    assert_eq!(remaining_ids, vec![1, 2, 3, 4]);
+    assert_eq!(
+        conn.query_row("SELECT COUNT(*) FROM tracks WHERE unavailable=1", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        3
+    );
     assert_eq!(
         conn.query_row("SELECT unavailable FROM tracks WHERE id = 3", [], |row| row
             .get::<_, i64>(0))
@@ -1526,7 +1811,7 @@ fn remove_missing_tracks_preserves_unmounted_sd_volume_and_prunes_mounted_missin
             .map(Result::unwrap)
             .collect()
     };
-    assert_eq!(playlist_track_ids, vec![3]);
+    assert_eq!(playlist_track_ids, vec![3, 4]);
 }
 
 #[test]
@@ -1954,4 +2239,83 @@ fn cancellation_at_reconciliation_rolls_back_unavailability_and_deletion() {
         )
         .unwrap();
     assert_eq!(available, 2);
+}
+
+#[test]
+fn rename_and_move_keep_user_data() {
+    let root = std::env::temp_dir().join(format!("lirvelo-move-{}", std::process::id()));
+    let folder = root.join("other");
+    fs::create_dir_all(&folder).unwrap();
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+    migrate(&conn).unwrap();
+    let scan = |p: &Path| {
+        run_incremental_scan(
+            &conn,
+            &root.join("covers"),
+            vec![scan_item(p)],
+            &[scan_volume(&root, true)],
+            |_| Ok(()),
+        )
+        .unwrap()
+    };
+    let mut path = root.join("one.flac");
+    fs::write(&path, b"unique move fixture").unwrap();
+    scan(&path);
+    conn.execute_batch("INSERT INTO playlists VALUES(1,'Roadtrip',1,1);
+        INSERT INTO playlist_entries(playlist_id,position,track_id) VALUES(1,0,1);
+        INSERT INTO favorites VALUES(1,4);
+        INSERT INTO lyrics(track_id,source,plain,status,fetched_at,last_attempt_at) VALUES(1,'manual','custom','found',10,10);
+        INSERT INTO play_stats VALUES(1,7,16);
+        INSERT INTO track_metadata_overrides(track_id,cover_edited) VALUES(1,0);
+        UPDATE tracks SET title='Edited';").unwrap();
+    for next in [root.join("two.flac"), folder.join("two.flac")] {
+        fs::rename(&path, &next).unwrap();
+        scan(&next);
+        assert_eq!(conn.query_row("SELECT count(*) FROM tracks t JOIN favorites f ON f.track_id=t.id
+            JOIN playlist_entries p ON p.track_id=t.id JOIN lyrics l ON l.track_id=t.id JOIN play_stats s ON s.track_id=t.id
+            JOIN track_metadata_overrides m ON m.track_id=t.id
+            WHERE t.id=1 AND t.path=?1 AND t.unavailable=0 AND t.title='Edited' AND l.plain='custom' AND s.play_count=7",
+            [scan_item(&next).path],|r| r.get::<_,i64>(0)).unwrap(),1);
+        path = next;
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn identical_surviving_legacy_copy_prevents_rename_match() {
+    let root = std::env::temp_dir().join(format!("lirvelo-ambiguous-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let conn = Connection::open_in_memory().unwrap();
+    migrate(&conn).unwrap();
+    let original = root.join("original.flac");
+    let copy = root.join("copy.flac");
+    let moved = root.join("moved.flac");
+    fs::write(&original, b"same content").unwrap();
+    fs::copy(&original, &copy).unwrap();
+    let scan = |p: &Path| {
+        run_incremental_scan(
+            &conn,
+            &root.join("covers"),
+            vec![scan_item(p), scan_item(&copy)],
+            &[scan_volume(&root, true)],
+            |_| Ok(()),
+        )
+        .unwrap()
+    };
+    scan(&original);
+    conn.execute("DELETE FROM scan_fingerprints WHERE track_id=2", [])
+        .unwrap();
+    fs::rename(&original, &moved).unwrap();
+    scan(&moved);
+    assert_eq!(
+        conn.query_row(
+            "SELECT unavailable FROM tracks WHERE id=1 AND path=?1",
+            [scan_item(&original).path],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    fs::remove_dir_all(root).unwrap();
 }

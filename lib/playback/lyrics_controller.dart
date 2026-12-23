@@ -646,18 +646,6 @@ class LyricsController extends Notifier<LyricsState> {
     if (_bulkAccepted) await _sendBulkCancel();
   }
 
-  Future<void> clearAll() async {
-    _cancelPendingNetworkDebounce();
-
-    await _ensureDb();
-    if (_dbPath == null) return;
-    await rust_lyrics.clearAllLyrics(dbPath: _dbPath!);
-    refreshCoverage();
-    if (state.trackId != null) {
-      loadLyrics(state.trackId!, allowNetwork: false);
-    }
-  }
-
   /// Clears auto-fetched cached lyrics while preserving manually saved/custom lyrics
   /// and manually marked instrumental tracks. Returns the number of cleared entries.
   Future<int> clearAutoCache() async {

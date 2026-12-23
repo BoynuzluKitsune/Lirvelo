@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:lirvelo/core/app_logger.dart';
 import 'package:lirvelo/src/rust/api/library.dart';
@@ -23,28 +24,61 @@ bool isExternalContent(Track track) =>
 
 /// Resolves a single user-selected source without importing or scanning it.
 class ExternalAudio {
-  ExternalAudio(this.loadLibrary, this.play);
-  final Future<List<Track>> Function() loadLibrary;
+  ExternalAudio(this.findTrackByPath, this.play);
+  final Future<Track?> Function(String path) findTrackByPath;
   final Future<void> Function(List<Track>, int) play;
   static const _channel = MethodChannel('com.lirvelo.app/external_audio');
+  @visibleForTesting
+  static const MethodChannel channelForTest = _channel;
   static int _nextId = -1;
   int _request = 0;
   bool _disposed = false;
+  bool _channelAttached = false;
 
-  void attach(List<String> args) {
+  void attach(List<String> args, {bool? isWindows}) {
+    final windows = isWindows ?? Platform.isWindows;
     if (Platform.isAndroid) {
-      _channel.setMethodCallHandler((call) async {
-        if (call.method == 'available') await _drain();
-      });
+      _channel.setMethodCallHandler(_handleChannelCall);
+      _channelAttached = true;
       unawaited(_drain());
-    } else if (Platform.isWindows && args.isNotEmpty) {
-      unawaited(open(args.first));
+    } else if (windows) {
+      _channel.setMethodCallHandler(_handleChannelCall);
+      _channelAttached = true;
+      if (args.isNotEmpty) {
+        unawaited(open(args.first));
+      }
+      unawaited(_drain());
+    }
+  }
+
+  Future<void> _handleChannelCall(MethodCall call) async {
+    if (_disposed) return;
+    switch (call.method) {
+      case 'available':
+        await _drain();
+      case 'open':
+        final args = call.arguments;
+        if (args is String) {
+          await open(args);
+        } else if (args is Map) {
+          final source = args['source'];
+          if (source is String) {
+            await open(
+              source,
+              name: args['name'] as String?,
+              mediaPath: args['mediaPath'] as String?,
+            );
+          }
+        }
     }
   }
 
   void dispose() {
     _disposed = true;
-    if (Platform.isAndroid) _channel.setMethodCallHandler(null);
+    if (_channelAttached) {
+      _channel.setMethodCallHandler(null);
+      _channelAttached = false;
+    }
   }
 
   Future<void> _drain() async {
@@ -102,12 +136,7 @@ class ExternalAudio {
       Track? indexed;
       if (lookup != null) {
         try {
-          for (final track in await loadLibrary()) {
-            if (p.equals(track.path, lookup)) {
-              indexed = track;
-              break;
-            }
-          }
+          indexed = await findTrackByPath(lookup);
         } catch (e) {
           appLog('ExternalAudio', 'Library lookup unavailable', e);
         }

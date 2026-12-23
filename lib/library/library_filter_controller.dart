@@ -1,8 +1,9 @@
-import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:lirvelo/library/library_query_policy.dart';
 import 'package:lirvelo/src/rust/api/library.dart' as rust;
 import 'package:shared_preferences/shared_preferences.dart';
+
+export 'package:lirvelo/library/library_query_policy.dart';
 
 const Set<String> _kLosslessFormats = {
   'FLAC',
@@ -261,26 +262,17 @@ class LibraryFilterState {
     );
   }
 
-  bool isTrackAllowed(rust.Track track) {
-    if (minTrackDurationSec > 0) {
-      final durSec = (track.durationMs ?? 0) / 1000;
-      if (durSec < minTrackDurationSec) return false;
-    }
+  LibraryQueryPolicy get queryPolicy => LibraryQueryPolicy(
+    minTrackDurationSec: minTrackDurationSec,
+    excludedFolders: excludedFolders,
+    hideDuplicates: hideDuplicates,
+  );
 
-    if (excludedFolders.isNotEmpty) {
-      final parent = File(track.path).parent.path;
-      if (excludedFolders.contains(parent)) return false;
-    }
-
-    return true;
-  }
+  bool isTrackAllowed(rust.Track track) => queryPolicy.isTrackAllowed(track);
 
   /// Applies duration/folder filters and optional 2-tier duplicate hiding.
-  List<rust.Track> applyToLibraryTracks(List<rust.Track> tracks) {
-    final allowed = tracks.where(isTrackAllowed).toList();
-    if (!hideDuplicates) return allowed;
-    return deduplicateTracks(allowed);
-  }
+  List<rust.Track> applyToLibraryTracks(List<rust.Track> tracks) =>
+      queryPolicy.apply(tracks);
 
   /// Returns how many duplicate copies are currently hidden among allowed tracks.
   int countHiddenDuplicates(List<rust.Track> tracks) {
@@ -309,19 +301,11 @@ class LibraryFilterController extends Notifier<LibraryFilterState> {
   }
 
   Future<void> _loadFromPrefs() async {
-    final prefs = await SharedPreferences.getInstance();
-    final minDur =
-        prefs.getInt(_kMinDurKey) ??
-        LibraryFilterState.defaultMinTrackDurationSec;
-    final excluded = prefs.getStringList(_kExcludedFoldersKey) ?? [];
-    final hideDups =
-        prefs.getBool(_kHideDuplicatesKey) ??
-        LibraryFilterState.defaultHideDuplicates;
-
+    final policy = await LibraryQueryPolicy.loadFromPrefs();
     state = LibraryFilterState(
-      minTrackDurationSec: minDur,
-      excludedFolders: excluded,
-      hideDuplicates: hideDups,
+      minTrackDurationSec: policy.minTrackDurationSec,
+      excludedFolders: policy.excludedFolders,
+      hideDuplicates: policy.hideDuplicates,
     );
   }
 
@@ -343,18 +327,6 @@ class LibraryFilterController extends Notifier<LibraryFilterState> {
     state = state.copyWith(minTrackDurationSec: seconds);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_kMinDurKey, seconds);
-  }
-
-  Future<void> toggleExcludedFolder(String folderPath) async {
-    final list = List<String>.from(state.excludedFolders);
-    if (list.contains(folderPath)) {
-      list.remove(folderPath);
-    } else {
-      list.add(folderPath);
-    }
-    state = state.copyWith(excludedFolders: list);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(_kExcludedFoldersKey, list);
   }
 
   Future<void> addExcludedFolder(String folderPath) async {

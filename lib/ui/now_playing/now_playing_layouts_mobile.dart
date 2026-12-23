@@ -121,7 +121,10 @@ class _FullBleedNowPlayingMobileState extends State<FullBleedNowPlayingMobile> {
         alignment: alignment,
         filterQuality: FilterQuality.high,
         gaplessPlayback: true,
-        errorBuilder: (_, _, _) => sleeveFallback,
+        errorBuilder: (_, _, _) {
+          ArtworkThumbnail.markCoverInvalid(trimmed);
+          return sleeveFallback;
+        },
       );
     }
     return sleeveFallback;

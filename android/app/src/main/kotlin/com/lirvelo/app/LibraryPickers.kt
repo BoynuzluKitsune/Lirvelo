@@ -20,16 +20,29 @@ import java.util.UUID
 internal class LibraryPickers(private val activity: Activity) {
     private val pickCoverRequestCode = 7303
     private val pickPlaylistRequestCode = 7304
+    private val saveBackupRequestCode = 7305
+    private val pickBackupRequestCode = 7306
     private val playlistExtensions = setOf("csv", "m3u", "m3u8", "xspf", "jspf")
     private val maxPlaylistBytes = 10 * 1024 * 1024L
+    private val maxBackupBytes = 10 * 1024 * 1024L
     private var pendingCoverResult: MethodChannel.Result? = null
     private var pendingPlaylistResult: MethodChannel.Result? = null
+    private var pendingSaveBackupResult: MethodChannel.Result? = null
+    private var pendingSaveBackupSourcePath: String? = null
+    private var pendingSaveBackupSuggestedName: String? = null
+    private var pendingPickBackupResult: MethodChannel.Result? = null
     private var pendingCoverOutputPath: String? = null
     private val allowedCoverDirs = setOf("playlist_covers", "track_covers")
 
     fun handle(call: MethodCall, result: MethodChannel.Result): Boolean {
         when (call.method) {
             "pickPlaylistFile" -> launchPlaylistPicker(result)
+            "saveBackupFile" -> {
+                val sourcePath = call.argument<String>("sourcePath")
+                val suggestedName = call.argument<String>("suggestedName")
+                launchSaveBackupPicker(sourcePath, suggestedName, result)
+            }
+            "pickBackupFile" -> launchPickBackupPicker(result)
             "pickPlaylistCoverImage" -> {
                 val outputPath = call.argument<String>("outputPath")
                 val targetDir = call.argument<String>("targetDir") ?: "playlist_covers"
@@ -62,6 +75,179 @@ internal class LibraryPickers(private val activity: Activity) {
         MainActivityChannelOwnership.failAndClearPendingResult(pendingPlaylistResult) {
             pendingPlaylistResult = null
         }
+        MainActivityChannelOwnership.failAndClearPendingResult(pendingSaveBackupResult) {
+            pendingSaveBackupResult = null
+            pendingSaveBackupSourcePath = null
+            pendingSaveBackupSuggestedName = null
+        }
+        MainActivityChannelOwnership.failAndClearPendingResult(pendingPickBackupResult) {
+            pendingPickBackupResult = null
+        }
+    }
+
+    private fun isSafeJsonFileName(name: String?): Boolean {
+        if (name.isNullOrEmpty() || name.length > 128) return false
+        if (!name.lowercase(Locale.ROOT).endsWith(".json")) return false
+        return name.none { it == '/' || it == '\\' || it.isISOControl() }
+    }
+
+    private fun launchSaveBackupPicker(
+        rawSourcePath: String?,
+        rawSuggestedName: String?,
+        result: MethodChannel.Result,
+    ) {
+        if (pendingSaveBackupResult != null) {
+            result.error("picker_busy", "Backup save dialog already active", null)
+            return
+        }
+        if (rawSourcePath.isNullOrBlank() || !isSafeJsonFileName(rawSuggestedName)) {
+            result.error("invalid_arg", "Invalid backup export arguments", null)
+            return
+        }
+        val sourceFile = try {
+            val candidate = File(rawSourcePath).canonicalFile
+            val cacheRoot = activity.applicationContext.cacheDir.canonicalFile
+            val filesRoot = activity.applicationContext.filesDir.canonicalFile
+            val insideAllowed = candidate.path.startsWith(cacheRoot.path + File.separator) ||
+                candidate.path.startsWith(filesRoot.path + File.separator)
+            if (!insideAllowed || !candidate.isFile || !candidate.name.lowercase(Locale.ROOT).endsWith(".json")) {
+                null
+            } else {
+                candidate
+            }
+        } catch (_: Exception) {
+            null
+        }
+        if (sourceFile == null) {
+            result.error("invalid_arg", "Invalid backup source path", null)
+            return
+        }
+        pendingSaveBackupResult = result
+        pendingSaveBackupSourcePath = sourceFile.absolutePath
+        pendingSaveBackupSuggestedName = rawSuggestedName
+        try {
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                type = "application/json"
+                addCategory(Intent.CATEGORY_OPENABLE)
+                putExtra(Intent.EXTRA_TITLE, rawSuggestedName)
+            }
+            @Suppress("DEPRECATION")
+            activity.startActivityForResult(intent, saveBackupRequestCode)
+        } catch (e: Exception) {
+            pendingSaveBackupResult = null
+            pendingSaveBackupSourcePath = null
+            pendingSaveBackupSuggestedName = null
+            result.error("picker_error", e.message, null)
+        }
+    }
+
+    private fun launchPickBackupPicker(result: MethodChannel.Result) {
+        if (pendingPickBackupResult != null) {
+            result.error("picker_busy", "Backup picker already active", null)
+            return
+        }
+        pendingPickBackupResult = result
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                type = "*/*"
+                putExtra(
+                    Intent.EXTRA_MIME_TYPES,
+                    arrayOf("application/json", "text/plain", "application/octet-stream"),
+                )
+                addCategory(Intent.CATEGORY_OPENABLE)
+                putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+            }
+            @Suppress("DEPRECATION")
+            activity.startActivityForResult(intent, pickBackupRequestCode)
+        } catch (e: Exception) {
+            pendingPickBackupResult = null
+            result.error("picker_error", e.message, null)
+        }
+    }
+
+    private fun handleSavedBackup(resultCode: Int, uri: Uri?) {
+        val callback = pendingSaveBackupResult ?: return
+        val sourcePath = pendingSaveBackupSourcePath
+        val suggestedName = pendingSaveBackupSuggestedName ?: "lirvelo_backup.json"
+        pendingSaveBackupResult = null
+        pendingSaveBackupSourcePath = null
+        pendingSaveBackupSuggestedName = null
+        if (resultCode != Activity.RESULT_OK || uri == null || sourcePath == null) {
+            callback.success(null)
+            return
+        }
+        Thread {
+            try {
+                val sourceFile = File(sourcePath)
+                if (!sourceFile.isFile || sourceFile.length() <= 0 || sourceFile.length() > maxBackupBytes) {
+                    activity.runOnUiThread { callback.error("backup_file_size", "Invalid backup file size", null) }
+                    return@Thread
+                }
+                val outputStream = checkNotNull(activity.contentResolver.openOutputStream(uri, "wt"))
+                sourceFile.inputStream().use { input ->
+                    outputStream.use { output ->
+                        input.copyTo(output)
+                        output.flush()
+                    }
+                }
+                val displayName = activity.contentResolver.query(
+                    uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
+                )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                activity.runOnUiThread { callback.success(displayName ?: suggestedName) }
+            } catch (e: Exception) {
+                activity.runOnUiThread { callback.error("backup_save_failed", e.message, null) }
+            }
+        }.start()
+    }
+
+    private fun handlePickedBackup(resultCode: Int, uri: Uri?) {
+        val callback = pendingPickBackupResult ?: return
+        pendingPickBackupResult = null
+        if (resultCode != Activity.RESULT_OK || uri == null) {
+            callback.success(null)
+            return
+        }
+        Thread {
+            var errorCode = "backup_file_read"
+            var stagingDir: File? = null
+            var targetFile: File? = null
+            try {
+                val name = activity.contentResolver.query(
+                    uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
+                )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                if (!isSafeJsonFileName(name)) {
+                    activity.runOnUiThread { callback.error("backup_file_type", "Expected a .json backup file", null) }
+                    return@Thread
+                }
+                val dir = File(activity.cacheDir, "backup-import-${UUID.randomUUID()}")
+                check(dir.mkdir())
+                stagingDir = dir
+                val target = File(dir, name!!)
+                targetFile = target
+                val source = checkNotNull(activity.contentResolver.openInputStream(uri))
+                source.use { input ->
+                    target.outputStream().use { output ->
+                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                        var total = 0L
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count == -1) break
+                            total += count
+                            if (total > maxBackupBytes) {
+                                errorCode = "backup_file_size"
+                                error("Backup file exceeds the 10 MiB limit")
+                            }
+                            output.write(buffer, 0, count)
+                        }
+                    }
+                }
+                activity.runOnUiThread { callback.success(target.absolutePath) }
+            } catch (e: Exception) {
+                targetFile?.delete()
+                stagingDir?.delete()
+                activity.runOnUiThread { callback.error(errorCode, e.message, null) }
+            }
+        }.start()
     }
 
     /**
@@ -177,6 +363,14 @@ internal class LibraryPickers(private val activity: Activity) {
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == pickPlaylistRequestCode) {
             handlePickedPlaylist(resultCode, data?.data)
+            return
+        }
+        if (requestCode == saveBackupRequestCode) {
+            handleSavedBackup(resultCode, data?.data)
+            return
+        }
+        if (requestCode == pickBackupRequestCode) {
+            handlePickedBackup(resultCode, data?.data)
             return
         }
         if (requestCode != pickCoverRequestCode) return

@@ -27,6 +27,9 @@ extension _HandlerAudioOutput on LirveloAudioHandler {
       candidateLoudness = bundle.loudnessEnhancer;
     }
 
+    Duration livePosition = position;
+    int finalIdx = targetIdx;
+    bool shouldPlayNow = shouldResume;
     try {
       await candidate.setShuffleModeEnabled(false);
       if (_isDisposed) {
@@ -56,6 +59,53 @@ extension _HandlerAudioOutput on LirveloAudioHandler {
         await candidate.dispose();
         return;
       }
+
+      // Re-read live position, track identity, speed, and latest intent after prepare.
+      livePosition = oldPlayer.position;
+      final liveSpeed = oldPlayer.speed.clamp(0.75, 2.0);
+      final liveIdx = oldPlayer.currentIndex;
+      if (effective.isNotEmpty &&
+          liveIdx != null &&
+          liveIdx >= 0 &&
+          liveIdx < effective.length) {
+        final oldSources = oldPlayer.audioSources;
+        final identityMatches =
+            oldSources.isEmpty ||
+            (liveIdx < oldSources.length &&
+                (oldSources[liveIdx] is! IndexedAudioSource ||
+                    (oldSources[liveIdx] as IndexedAudioSource).tag
+                        is! MediaItem ||
+                    ((oldSources[liveIdx] as IndexedAudioSource).tag
+                                as MediaItem)
+                            .id ==
+                        effective[liveIdx].id.toString()));
+        if (identityMatches) {
+          finalIdx = liveIdx;
+        }
+      }
+      if (liveSpeed != speed) {
+        await candidate.setSpeed(liveSpeed);
+      }
+      if (effective.isNotEmpty) {
+        if (finalIdx != targetIdx) {
+          await candidate.seek(livePosition, index: finalIdx);
+        } else if ((livePosition - position).abs() >
+            const Duration(milliseconds: 50)) {
+          await candidate.seek(livePosition);
+        }
+      }
+      if (_isDisposed) {
+        await candidate.dispose();
+        return;
+      }
+      final intentChanged = _playIntentRevision != intentRev;
+      final oldStillPlaying =
+          oldPlayer.playing &&
+          oldPlayer.processingState != ProcessingState.completed &&
+          oldPlayer.processingState != ProcessingState.idle;
+      shouldPlayNow = intentChanged
+          ? _wantsPlayback
+          : (wasPlaying && oldStillPlaying && _wantsPlayback);
     } catch (e, st) {
       appLog('LirveloAudioHandler', 'Offload mode switch failed: $e\n$st');
       try {
@@ -75,23 +125,39 @@ extension _HandlerAudioOutput on LirveloAudioHandler {
     _androidOffloadActive = enabled;
     _attachPlayerSubscriptions();
 
-    if (effective.isNotEmpty &&
-        shouldResume &&
-        _wantsPlayback &&
-        intentRev == _playIntentRevision) {
-      _firePlay(expectedRevision: intentRev);
+    if (effective.isNotEmpty && finalIdx != targetIdx) {
+      _queueManager.jumpToIndex(finalIdx);
+      _confirmedIndex = finalIdx;
+      _confirmedQueueGeneration = _queueGeneration;
+      _resetPlayStatsTracking();
+      final movedTrack = _queueManager.currentTrack;
+      _lastEmittedIndex = finalIdx;
+      _lastEmittedTrackId = movedTrack?.id.toInt();
+      _emitCurrentMediaItem(movedTrack);
+      _syncAudioServiceQueue(force: false);
+    }
+
+    final playAfterSwap =
+        effective.isNotEmpty &&
+        (_playIntentRevision != intentRev
+            ? _wantsPlayback
+            : (shouldPlayNow && _wantsPlayback));
+    if (playAfterSwap) {
+      _firePlay(expectedRevision: _playIntentRevision);
     }
     try {
       await oldPlayer.dispose();
     } catch (_) {}
 
     _updateAudioServicePlaybackState(
-      overridePosition: position,
-      overridePlaying: shouldResume && _wantsPlayback,
+      overridePosition: livePosition,
+      overridePlaying: playAfterSwap,
     );
     _updateState(
-      position: position,
-      isPlayingOverride: shouldResume && _wantsPlayback,
+      currentTrack: _queueManager.currentTrack,
+      currentIndex: _queueManager.currentIndex,
+      position: livePosition,
+      isPlayingOverride: playAfterSwap,
       forceWidgetSync: true,
     );
   }
@@ -125,7 +191,15 @@ extension _HandlerAudioOutput on LirveloAudioHandler {
       appLog('LirveloAudioHandler', 'setVolume failed: $e');
     }
 
-    if (Platform.isWindows) {
+    if (_useDesktopFilters) {
+      final boost = !_dspBypassed && !_interruption.isDucked && _replayGainMultiplier > 1
+          ? (20 * math.log(_replayGainMultiplier) / math.ln10).clamp(0.0, 12.0)
+          : 0.0;
+      try {
+        await JustAudioMediaKit.activePlayer?.setReplayGainBoost(boost);
+      } catch (e, st) {
+        appLog('DesktopAudio', 'ReplayGain update failed', e, st);
+      }
       await _applyDesktopFilters();
       return;
     }
@@ -152,31 +226,43 @@ extension _HandlerAudioOutput on LirveloAudioHandler {
   }
 
   Future<void> _applyDesktopFilters({bool immediate = false}) async {
+    _desktopFilterDebounce?.cancel();
+    _desktopFilterDebounce = null;
+    final revision = ++_desktopFilterRevision;
     final graph = desktopFilters(
       gains: _eqEnabled ? _eqBandGainsDb : const [],
-      multiplier: _interruption.isDucked ? 1 : _replayGainMultiplier,
+      // Keep the EQ graph stable across track changes.
+      multiplier: 1,
       bypass: _dspBypassed,
     );
     if (graph == _lastDesktopFilterGraph) return;
 
     Future<void> apply() async {
-      if (_isDisposed || graph == _lastDesktopFilterGraph) return;
-      _lastDesktopFilterGraph = graph;
+      if (_isDisposed ||
+          revision != _desktopFilterRevision ||
+          graph == _lastDesktopFilterGraph) {
+        return;
+      }
       try {
-        await JustAudioMediaKit.setAudioFilters(graph);
+        final setter =
+            applyDesktopFiltersOverrideForTest ??
+            JustAudioMediaKit.setAudioFilters;
+        await setter(graph);
+        if (!_isDisposed && revision == _desktopFilterRevision) {
+          _lastDesktopFilterGraph = graph;
+        }
       } catch (e, st) {
         appLog('DesktopAudio', 'Filter update failed', e, st);
       }
     }
 
-    _desktopFilterDebounce?.cancel();
     if (immediate) {
       await apply();
     } else {
-      _desktopFilterDebounce = Timer(
-        const Duration(milliseconds: 140),
-        () => unawaited(apply()),
-      );
+      _desktopFilterDebounce = Timer(const Duration(milliseconds: 140), () {
+        _desktopFilterDebounce = null;
+        unawaited(apply());
+      });
     }
   }
 
@@ -188,7 +274,7 @@ extension _HandlerAudioOutput on LirveloAudioHandler {
   }
 
   Future<void> _applyEqualizerTo(AndroidEqualizer? eq) async {
-    if (Platform.isWindows && !_isDisposed) return _applyDesktopFilters();
+    if (_useDesktopFilters && !_isDisposed) return _applyDesktopFilters();
     if (_isDisposed || eq == null) return;
     try {
       if (_dspBypassed || !_eqEnabled) {

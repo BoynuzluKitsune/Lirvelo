@@ -7,10 +7,9 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `add_track_availability`, `build_parsed_track`, `cache_cover_dedup`, `clean_tag_text`, `ensure_track_metadata_overrides`, `escape_like_pattern`, `find_sidecar_cover_bytes`, `get_connection`, `get_migrated`, `get_pool`, `has_duplicate_copy_marker`, `index_file`, `is_audio`, `is_better_duplicate_copy`, `is_lossless_track`, `is_unknown_artist_for_dedup`, `list_group`, `map_track`, `migrate_library_sort`, `migrate_playlist_entry_ids`, `migrate`, `normalize_dedup_key`, `now`, `open_connection`, `parse_audio_metadata`, `parse_opus_r128`, `parse_replaygain`, `parse_year_str`, `preload_cover_cache`, `removable_storage_volume_root`, `remove_missing_tracks_with_mount_check`, `run_incremental_scan`, `run_scan`, `run_sqlite_idle_maintenance`, `search_tracks_sql`, `shrink_pooled_connections`, `track_search_fields`, `upsert_parsed_track`, `validate_safe_file_path`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `IncrementalScanStats`, `ParsedTrack`, `PooledConn`, `ScanProgress`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `deref_mut`, `deref`, `drop`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
-// These functions are ignored (category: IgnoreBecauseOwnerTyShouldIgnore): `default`
+// These functions are ignored because they are not marked as `pub`: `browse_candidate_meta`, `escape_like_pattern`, `excluded_folder_set`, `get_connection`, `get_migrated`, `get_pool`, `is_path_excluded`, `is_policy_active`, `list_group`, `map_browse_track`, `map_track`, `normalize_folder_key`, `now`, `open_connection`, `parent_folder_key`, `run_sqlite_idle_maintenance`, `search_tracks_sql`, `shrink_pooled_connections`, `track_search_fields`, `validate_safe_file_path`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `BrowseCandidate`, `PooledConn`, `ScanProgress`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `deref_mut`, `deref`, `drop`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 Future<String> normalizeForSearch({required String text}) =>
     RustLib.instance.api.crateApiLibraryNormalizeForSearch(text: text);
@@ -29,6 +28,54 @@ Future<List<Track>> searchTracks({
   dbPath: dbPath,
   query: query,
   sort: sort,
+);
+
+Future<List<BrowseTrackRow>> browseTracksPage({
+  required String dbPath,
+  required String kind,
+  required String filter,
+  required int limit,
+  required int offset,
+  BrowseFilterPolicy? filterPolicy,
+}) => RustLib.instance.api.crateApiLibraryBrowseTracksPage(
+  dbPath: dbPath,
+  kind: kind,
+  filter: filter,
+  limit: limit,
+  offset: offset,
+  filterPolicy: filterPolicy,
+);
+
+Future<List<String>> browseGroupsPage({
+  required String dbPath,
+  required String kind,
+  required int limit,
+  required int offset,
+  BrowseFilterPolicy? filterPolicy,
+}) => RustLib.instance.api.crateApiLibraryBrowseGroupsPage(
+  dbPath: dbPath,
+  kind: kind,
+  limit: limit,
+  offset: offset,
+  filterPolicy: filterPolicy,
+);
+
+Future<List<BrowsePlaylistRow>> browsePlaylistsPage({
+  required String dbPath,
+  required int limit,
+  required int offset,
+}) => RustLib.instance.api.crateApiLibraryBrowsePlaylistsPage(
+  dbPath: dbPath,
+  limit: limit,
+  offset: offset,
+);
+
+Future<Track?> findTrackByPath({
+  required String dbPath,
+  required String path,
+}) => RustLib.instance.api.crateApiLibraryFindTrackByPath(
+  dbPath: dbPath,
+  path: path,
 );
 
 Future<List<String>> listAlbums({
@@ -155,6 +202,86 @@ Future<List<Track>> listMostPlayedTracks({
 /// - Deterministically keeps the single best copy without deleting anything from disk.
 Future<List<Track>> deduplicateTracks({required List<Track> tracks}) =>
     RustLib.instance.api.crateApiLibraryDeduplicateTracks(tracks: tracks);
+
+class BrowseFilterPolicy {
+  final PlatformInt64 minDurationMs;
+  final List<String> excludedFolders;
+  final bool hideDuplicates;
+
+  const BrowseFilterPolicy({
+    required this.minDurationMs,
+    required this.excludedFolders,
+    required this.hideDuplicates,
+  });
+
+  @override
+  int get hashCode =>
+      minDurationMs.hashCode ^
+      excludedFolders.hashCode ^
+      hideDuplicates.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BrowseFilterPolicy &&
+          runtimeType == other.runtimeType &&
+          minDurationMs == other.minDurationMs &&
+          excludedFolders == other.excludedFolders &&
+          hideDuplicates == other.hideDuplicates;
+}
+
+class BrowsePlaylistRow {
+  final PlatformInt64 id;
+  final String name;
+
+  const BrowsePlaylistRow({required this.id, required this.name});
+
+  @override
+  int get hashCode => id.hashCode ^ name.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BrowsePlaylistRow &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name;
+}
+
+class BrowseTrackRow {
+  final PlatformInt64 id;
+  final String title;
+  final String? artist;
+  final String? album;
+  final int occurrence;
+
+  const BrowseTrackRow({
+    required this.id,
+    required this.title,
+    this.artist,
+    this.album,
+    required this.occurrence,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      title.hashCode ^
+      artist.hashCode ^
+      album.hashCode ^
+      occurrence.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BrowseTrackRow &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          title == other.title &&
+          artist == other.artist &&
+          album == other.album &&
+          occurrence == other.occurrence;
+}
 
 class MediaPath {
   final String path;

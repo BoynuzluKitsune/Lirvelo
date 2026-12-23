@@ -173,7 +173,10 @@ class PlaylistArtworkCollage extends StatelessWidget {
         filterQuality: FilterQuality.low,
         fit: BoxFit.cover,
         gaplessPlayback: true,
-        errorBuilder: (_, _, _) => _buildPlaceholder(iconSize: 16),
+        errorBuilder: (_, _, _) {
+          ArtworkThumbnail.markCoverInvalid(path);
+          return _buildPlaceholder(iconSize: 16);
+        },
       ),
     );
   }

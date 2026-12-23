@@ -25,7 +25,9 @@ class WindowsTestPlatform extends JustAudioMediaKit {
     native = player.platform! as NativePlayer;
     await native.setProperty('ao', 'null');
     await native.setProperty('cache-on-disk', 'no');
-    return adapter = MediaKitPlayer(request.id, player: player);
+    adapter = MediaKitPlayer(request.id, player: player);
+    await adapter.ready();
+    return adapter;
   }
 
   @override

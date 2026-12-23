@@ -48,8 +48,7 @@ pub(super) fn run_scan<F, P>(
 ) -> Result<IncrementalScanStats, String>
 where
     F: FnMut(ScanProgress) -> Result<(), String> + Send,
-    P: Fn(&Path, i64, i64, &Path, Option<&Mutex<HashMap<String, String>>>) -> Option<ParsedTrack>
-        + Sync,
+    P: Fn(&Path, i64, i64, &Path, Option<&CoverScanCache>) -> Option<ParsedTrack> + Sync,
 {
     if covers_dir
         .components()
@@ -229,7 +228,7 @@ where
     let parse_results = if to_parse.is_empty() {
         Vec::new()
     } else {
-        let cover_cache = Mutex::new(preload_cover_cache(covers_dir));
+        let cover_cache = CoverScanCache::new(preload_cover_cache(covers_dir));
         let next_idx = AtomicUsize::new(0);
         let worker_count = std::thread::available_parallelism()
             .map(|n| n.get())
@@ -320,12 +319,157 @@ where
     let mut committed_indexed: u32 = 0;
     let ts = now();
 
+    // MediaPath does not carry a volume or MediaStore ID. Persist content
+    // identity independently of editable tags and filename-derived titles.
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS scan_fingerprints(
+        track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+        digest BLOB NOT NULL)",
+    )
+    .map_err(|e| e.to_string())?;
+    let mut old = HashMap::new();
+    let mut legacy = HashMap::new();
+    let mut known = HashSet::new();
+    let mut backfill = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare(
+                "SELECT t.id,t.path,f.digest,t.file_size,t.duration_ms,t.title,t.artist,t.album
+             FROM tracks t LEFT JOIN scan_fingerprints f ON t.id=f.track_id",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                let key = (
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, Option<i64>>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, Option<String>>(6)?,
+                    r.get::<_, Option<String>>(7)?,
+                );
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<Vec<u8>>>(2)?,
+                    key,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (id, path, digest, key) = row.map_err(|e| e.to_string())?;
+            let candidate = Some((id, path.clone()));
+            if digest.is_none() && seen.contains(&path) && existing_map.contains_key(&path) {
+                backfill.push((id, path.clone()));
+            }
+            let fallback = if let Some(hash) = digest {
+                old.entry(hash)
+                    .and_modify(|v| *v = None)
+                    .or_insert(candidate);
+                None
+            } else {
+                candidate
+            };
+            legacy
+                .entry(key)
+                .and_modify(|v| *v = None)
+                .or_insert(fallback);
+            known.insert(path);
+        }
+    }
+    let mut counts = HashMap::new();
+    let mut metadata_counts = HashMap::new();
+    let mut hashes = HashMap::new();
+    let key = |t: &ParsedTrack| {
+        (
+            t.file_size,
+            t.duration_ms,
+            t.title.clone(),
+            t.artist.clone(),
+            t.album.clone(),
+        )
+    };
+    for track in &parsed_tracks {
+        check_delivery()?;
+        *metadata_counts.entry(key(track)).or_insert(0usize) += 1;
+        if let Some(hash) = fingerprint(&track.path) {
+            *counts.entry(hash.clone()).or_insert(0usize) += 1;
+            hashes.insert(&track.path, hash);
+        }
+    }
+    for batch in backfill.chunks(SCAN_CHUNK_SIZE) {
+        let mut updates = Vec::new();
+        for (id, path) in batch {
+            check_delivery()?;
+            if hashes.contains_key(path) || failed.contains(path) {
+                continue;
+            }
+            if let Some(hash) = fingerprint(path) {
+                // A surviving copy rules out transferring a missing row.
+                old.insert(hash.clone(), None);
+                updates.push((id, hash));
+            }
+        }
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        for (id, hash) in updates {
+            tx.execute(
+                "INSERT OR IGNORE INTO scan_fingerprints VALUES(?1,?2)",
+                rusqlite::params![id, hash],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+    }
+    let mut moves = HashMap::new();
+    for track in &parsed_tracks {
+        if known.contains(&track.path) {
+            continue;
+        }
+        let Some(hash) = hashes.get(&track.path) else {
+            continue;
+        };
+        if counts[hash] != 1 {
+            continue;
+        }
+        let identity = key(track);
+        let candidate = old.get(hash).or_else(|| {
+            if track.file_size > 0
+                && track.duration_ms.is_some_and(|ms| ms > 0)
+                && track.artist.is_some()
+                && metadata_counts[&identity] == 1
+            {
+                legacy.get(&identity)
+            } else {
+                None
+            }
+        });
+        let Some(Some((id, path))) = candidate else {
+            continue;
+        };
+        if !seen.contains(path)
+            && !failed.contains(path)
+            && completed_scope(path, volumes).is_some_and(Path::is_dir)
+            && matches!(metadata(Path::new(path)), Err(e) if e.kind()==ErrorKind::NotFound)
+        {
+            moves.insert(&track.path, (*id, path));
+        }
+    }
+
     for chunk in parsed_tracks.chunks(SCAN_CHUNK_SIZE) {
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
         {
             let mut stmt = tx.prepare(UPSERT_TRACK_SQL).map_err(|e| e.to_string())?;
             for track in chunk {
+                if let Some((id, previous)) = moves.get(&track.path) {
+                    tx.execute("UPDATE tracks SET path=?1,file_modified=?2,unavailable=0 WHERE id=?3 AND path=?4",
+                        rusqlite::params![track.path,track.file_modified,id,previous]).map_err(|e| e.to_string())?;
+                }
                 upsert_parsed_track(&tx, &mut stmt, track, ts)?;
+                if let Some(hash) = hashes.get(&track.path) {
+                    tx.execute("INSERT OR REPLACE INTO scan_fingerprints SELECT id,?2 FROM tracks WHERE path=?1",
+                        rusqlite::params![track.path,hash]).map_err(|e| e.to_string())?;
+                } else {
+                    tx.execute("DELETE FROM scan_fingerprints WHERE track_id=(SELECT id FROM tracks WHERE path=?1)",[&track.path]).map_err(|e| e.to_string())?;
+                }
             }
         }
         tx.commit().map_err(|e| e.to_string())?;
@@ -390,6 +534,25 @@ pub(super) fn removable_storage_volume_root(track_path: &str) -> Option<String> 
     Some(format!("/storage/{volume}"))
 }
 
+fn completed_scope<'a>(path: &str, volumes: &'a [ScanVolume]) -> Option<&'a Path> {
+    let track_path = Path::new(path);
+    let removable_root = removable_storage_volume_root(path);
+    let mut matching = volumes.iter().filter(|volume| {
+        let scope = Path::new(&volume.scope);
+        scope.has_root()
+            && scope.parent().is_some()
+            && !scope.components().any(|part| part == Component::ParentDir)
+            && track_path.starts_with(scope)
+            && removable_root
+                .as_deref()
+                .is_none_or(|root| scope == Path::new(root))
+    });
+    matching
+        .next()
+        .filter(|volume| volume.completed && matching.all(|other| other.completed))
+        .map(|volume| Path::new(&volume.scope))
+}
+
 pub(super) fn remove_missing_tracks_with_mount_check(
     conn: &Connection,
     seen: &HashSet<String>,
@@ -423,40 +586,25 @@ pub(super) fn remove_missing_tracks_with_mount_check(
         return before_commit();
     }
 
-    let mut paths_to_delete = Vec::new();
-    let mut paths_unavailable = Vec::new();
-    for path in missing {
-        let track_path = Path::new(&path);
-        let removable_root = removable_storage_volume_root(&path);
-        let mut matching = volumes.iter().filter(|volume| {
-            let scope = Path::new(&volume.scope);
-            scope.has_root()
-                && scope.parent().is_some()
-                && !scope.components().any(|part| part == Component::ParentDir)
-                && track_path.starts_with(scope)
-                && removable_root
-                    .as_deref()
-                    .is_none_or(|root| scope == Path::new(root))
-        });
-        let confirmed_scope = matching
-            .next()
-            .filter(|volume| volume.completed && matching.all(|other| other.completed))
-            .map(|volume| Path::new(&volume.scope));
+    let mut confirmed_count = 0;
+    for path in &missing {
+        let confirmed_scope = completed_scope(path, volumes);
+        let track_path = Path::new(path);
         // Keep the empty-snapshot guard even if the provider reports success.
         let confirmed_missing =
-            !seen.is_empty() && !failed.contains(&path) && confirmed_scope.is_some_and(|scope| {
+            !seen.is_empty() && !failed.contains(path) && confirmed_scope.is_some_and(|scope| {
                 matches!(metadata(track_path), Err(error) if error.kind() == ErrorKind::NotFound)
                     && is_mount_present(scope)
             });
         if confirmed_missing {
-            paths_to_delete.push(path);
-        } else {
-            paths_unavailable.push(path);
+            confirmed_count += 1;
         }
     }
-
-    let delete_json = serde_json::to_string(&paths_to_delete).map_err(|e| e.to_string())?;
-    let unavailable_json = serde_json::to_string(&paths_unavailable).map_err(|e| e.to_string())?;
+    log::debug!(
+        "Hiding {} tracks, {confirmed_count} confirmed missing",
+        missing.len()
+    );
+    let unavailable_json = serde_json::to_string(&missing).map_err(|e| e.to_string())?;
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     tx.execute(
         "UPDATE tracks SET unavailable = 1 WHERE unavailable = 0
@@ -464,13 +612,23 @@ pub(super) fn remove_missing_tracks_with_mount_check(
         [unavailable_json],
     )
     .map_err(|e| e.to_string())?;
-    tx.execute(
-        "DELETE FROM tracks WHERE path IN (SELECT value FROM json_each(?1))",
-        [delete_json],
-    )
-    .map_err(|e| e.to_string())?;
-    // Keep both mutations reversible until the final stream probe succeeds.
     before_commit()?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(())
+}
+
+fn fingerprint(path: &str) -> Option<Vec<u8>> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = fs::File::open(path).ok()?;
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0; 65536];
+    loop {
+        let n = file.read(&mut buffer).ok()?;
+        if n == 0 {
+            break;
+        }
+        digest.update(&buffer[..n]);
+    }
+    Some(digest.finalize().to_vec())
 }

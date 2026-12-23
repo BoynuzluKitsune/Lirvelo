@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:audio_service/audio_service.dart';
 import 'package:lirvelo/core/app_logger.dart';
 import 'package:lirvelo/l10n/app_strings.dart';
+import 'package:lirvelo/library/library_query_policy.dart';
 import 'package:lirvelo/src/rust/api/library.dart' as db;
 import 'package:lirvelo/src/rust/api/playlists.dart' as playlists;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -33,6 +34,48 @@ class AutoLibrary {
   Future<List<db.Track>> favorites() => db.listFavoriteTracks(dbPath: _db);
   Future<List<db.Track>> recent() =>
       db.listRecentlyPlayedTracks(dbPath: _db, limit: 500);
+  Future<LibraryQueryPolicy> policy() => LibraryQueryPolicy.loadFromPrefs();
+
+  Future<List<db.BrowseTrackRow>> tracksPage(
+    String kind,
+    String filter, {
+    required int limit,
+    required int offset,
+    LibraryQueryPolicy? filterPolicy,
+  }) => db.browseTracksPage(
+    dbPath: _db,
+    kind: kind,
+    filter: filter,
+    limit: limit,
+    offset: offset,
+    filterPolicy: filterPolicy?.toRustFilter(),
+  );
+  Future<List<String>> albumsPage({
+    required int limit,
+    required int offset,
+    LibraryQueryPolicy? filterPolicy,
+  }) => db.browseGroupsPage(
+    dbPath: _db,
+    kind: 'albums',
+    limit: limit,
+    offset: offset,
+    filterPolicy: filterPolicy?.toRustFilter(),
+  );
+  Future<List<String>> artistsPage({
+    required int limit,
+    required int offset,
+    LibraryQueryPolicy? filterPolicy,
+  }) => db.browseGroupsPage(
+    dbPath: _db,
+    kind: 'artists',
+    limit: limit,
+    offset: offset,
+    filterPolicy: filterPolicy?.toRustFilter(),
+  );
+  Future<List<db.BrowsePlaylistRow>> playlistsPage({
+    required int limit,
+    required int offset,
+  }) => db.browsePlaylistsPage(dbPath: _db, limit: limit, offset: offset);
 }
 
 class AndroidAutoBrowser {
@@ -51,11 +94,11 @@ class AndroidAutoBrowser {
   Future<List<db.Track>> _queue(String context) async {
     switch (context) {
       case 'songs':
-        return library.tracks('');
+        return (await library.policy()).apply(await library.tracks(''));
       case 'favorites':
-        return library.favorites();
+        return (await library.policy()).apply(await library.favorites());
       case 'recent':
-        return library.recent();
+        return (await library.policy()).apply(await library.recent());
     }
     final parts = context.split(':');
     if (parts.length != 2 || parts.last.isEmpty || parts.last.length > 1024) {
@@ -68,7 +111,7 @@ class AndroidAutoBrowser {
     if (!const {'album', 'artist', 'search'}.contains(parts.first)) return [];
     final value = utf8.decode(base64Url.decode(parts.last));
     if (value.trim().isEmpty) return [];
-    final matches = await library.tracks(value);
+    final matches = (await library.policy()).apply(await library.tracks(value));
     if (parts.first == 'search') return matches;
     return matches
         .where(
@@ -77,7 +120,11 @@ class AndroidAutoBrowser {
         .toList();
   }
 
-  Future<Iterable<MediaItem>> _items(String context) async {
+  Future<List<MediaItem>> _itemsPage(
+    String context, {
+    required int limit,
+    required int offset,
+  }) async {
     switch (context) {
       case 'root':
         final s = await library.strings();
@@ -88,45 +135,86 @@ class AndroidAutoBrowser {
           _folder('playlists', s.playlistsTitle),
           _folder('favorites', s.smartFavorites),
           _folder('recent', s.smartRecentlyPlayed),
-        ];
+        ].skip(offset).take(limit).toList();
       case 'albums':
       case 'artists':
+        final policy = await library.policy();
         final names = context == 'albums'
-            ? await library.albums()
-            : await library.artists();
+            ? await library.albumsPage(
+                limit: limit,
+                offset: offset,
+                filterPolicy: policy,
+              )
+            : await library.artistsPage(
+                limit: limit,
+                offset: offset,
+                filterPolicy: policy,
+              );
         final kind = context == 'albums' ? 'album' : 'artist';
         return names
             .where((n) => n.trim().isNotEmpty && utf8.encode(n).length <= 768)
-            .map((n) => _folder('$kind:${_encode(n)}', n));
+            .map((n) => _folder('$kind:${_encode(n)}', n))
+            .toList();
       case 'playlists':
-        return (await library.lists()).entries.map(
-          (e) => _folder('playlist:${e.key}', e.value),
+        return (await library.playlistsPage(limit: limit, offset: offset))
+            .map((e) => _folder('playlist:${e.id}', e.name))
+            .toList();
+      case 'songs':
+      case 'favorites':
+      case 'recent':
+        final policy = await library.policy();
+        final rows = await library.tracksPage(
+          context,
+          '',
+          limit: limit,
+          offset: offset,
+          filterPolicy: policy,
         );
+        return _browseRowsToItems(context, rows);
     }
-    return _playableItems(context, await _queue(context));
+    final parts = context.split(':');
+    if (parts.length != 2 || parts.last.isEmpty || parts.last.length > 1024) {
+      return [];
+    }
+    if (parts.first == 'playlist') {
+      final id = int.tryParse(parts.last);
+      if (id == null || id <= 0) return [];
+      final rows = await library.tracksPage(
+        'playlist',
+        parts.last,
+        limit: limit,
+        offset: offset,
+      );
+      return _browseRowsToItems(context, rows);
+    }
+    if (!const {'album', 'artist', 'search'}.contains(parts.first)) return [];
+    final value = utf8.decode(base64Url.decode(parts.last));
+    if (value.trim().isEmpty) return [];
+    final policy = await library.policy();
+    final rows = await library.tracksPage(
+      parts.first,
+      value,
+      limit: limit,
+      offset: offset,
+      filterPolicy: policy,
+    );
+    return _browseRowsToItems(context, rows);
   }
 
-  // Count duplicate playlist entries even when a browser skips earlier pages.
-  Iterable<MediaItem> _playableItems(
+  List<MediaItem> _browseRowsToItems(
     String context,
-    List<db.Track> tracks,
-  ) sync* {
-    final occurrences = <int, int>{};
-    for (final t in tracks) {
-      final occurrence = occurrences.update(
-        t.id,
-        (v) => v + 1,
-        ifAbsent: () => 0,
-      );
-      yield MediaItem(
-        id: '$_track${t.id}:$occurrence:$context',
-        title: _label(t.title),
-        album: t.album == null ? null : _label(t.album!),
-        artist: t.artist == null ? null : _label(t.artist!),
-        playable: true,
-      );
-    }
-  }
+    List<db.BrowseTrackRow> rows,
+  ) => rows
+      .map(
+        (r) => MediaItem(
+          id: '$_track${r.id}:${r.occurrence}:$context',
+          title: _label(r.title),
+          album: r.album == null ? null : _label(r.album!),
+          artist: r.artist == null ? null : _label(r.artist!),
+          playable: true,
+        ),
+      )
+      .toList();
 
   Future<List<MediaItem>> getChildren(
     String parent, [
@@ -165,13 +253,22 @@ class AndroidAutoBrowser {
         return [];
       }
       final size = requested.clamp(1, pageSize);
-      final items = (await _items(context)).skip(offset + page * size);
-      if (options?.keys.any((key) => key.contains('PAGE')) == true ||
-          context.startsWith('search:')) {
-        return items.take(size).toList();
+      if (page > 0 && size > 0x7fffffff ~/ page) return [];
+      final start = offset + page * size;
+      if (start < 0 || start > 0x7fffffff) return [];
+      final isPaged =
+          options?.keys.any((key) => key.contains('PAGE')) == true ||
+          context.startsWith('search:');
+      final fetchLimit = isPaged ? size : pageSize + 1;
+      final batch = await _itemsPage(
+        context,
+        limit: fetchLimit,
+        offset: start,
+      );
+      if (isPaged) {
+        return batch.take(size).toList();
       }
       // Some hosts never request pages, so keep the remaining songs reachable.
-      final batch = items.take(pageSize + 1).toList();
       if (batch.length > pageSize) {
         batch.removeRange(pageSize - 1, batch.length);
         batch.add(
@@ -221,7 +318,7 @@ class AndroidAutoBrowser {
     final text = query.trim();
     if (text.isEmpty || text.length > 256) return;
     try {
-      final matches = await library.tracks(text);
+      final matches = (await library.policy()).apply(await library.tracks(text));
       if (matches.isNotEmpty) await play(matches, 0);
     } catch (e) {
       appLog('AndroidAuto', 'Search playback unavailable', e);

@@ -12,6 +12,36 @@ class SettingsBackupReport {
   final int skipped;
 }
 
+class BackupPreviewSummary {
+  const BackupPreviewSummary({
+    required this.fileName,
+    required this.version,
+    required this.exportedAt,
+    required this.uniqueTrackRefsCount,
+    required this.playlistsCount,
+    required this.playlistTracksCount,
+    required this.favoritesCount,
+    required this.playStatsCount,
+    required this.lyricsCount,
+    required this.settingsCount,
+    required this.hasEmbeddedSettings,
+    required this.hasCompanionSettings,
+  });
+
+  final String fileName;
+  final int version;
+  final DateTime? exportedAt;
+  final int uniqueTrackRefsCount;
+  final int playlistsCount;
+  final int playlistTracksCount;
+  final int favoritesCount;
+  final int playStatsCount;
+  final int lyricsCount;
+  final int settingsCount;
+  final bool hasEmbeddedSettings;
+  final bool hasCompanionSettings;
+}
+
 class BackupValidator {
   BackupValidator._();
 
@@ -209,15 +239,10 @@ class BackupValidator {
     return bytes;
   }
 
-  static Future<SettingsBackupReport> inspectSettingsBackup(
-    File file,
+  static SettingsBackupReport inspectSettingsMap(
+    Map<String, dynamic> decoded,
     Map<String, dynamic> expected,
-  ) async {
-    final raw = await _readBoundedBackup(
-      file,
-      maxBytes: maxSettingsBackupBytes,
-    );
-    final decoded = _decodeSettings(raw);
+  ) {
     final settings = <String, dynamic>{};
     for (final entry in decoded.entries) {
       final value = entry.value;
@@ -244,6 +269,108 @@ class BackupValidator {
       expected.keys.where((key) => !decoded.containsKey(key)).length,
       decoded.length - settings.length,
     );
+  }
+
+  static Future<BackupPreviewSummary> inspectLibraryBackupForPreview(
+    File file, {
+    required Map<String, dynamic> expectedSettings,
+    File? companionSettings,
+  }) async {
+    final raw = await _readBoundedBackup(file, maxBytes: maxLibraryBackupBytes);
+    final decoded = validateLibraryBackupJsonString(raw);
+    final stat = await file.stat();
+    final version = decoded['version'] as int;
+    final exportedAtRaw = decoded['exported_at'];
+    final exportedAt = (exportedAtRaw is int && exportedAtRaw > 0)
+        ? DateTime.fromMillisecondsSinceEpoch(exportedAtRaw * 1000)
+        : stat.modified;
+
+    final favorites = decoded['favorites'] as List;
+    final playlists = decoded['playlists'] as List;
+    final playStats = decoded['play_stats'] as List;
+    final lyricsList = decoded['lyrics'] is List ? decoded['lyrics'] as List : const [];
+
+    final uniquePaths = <String>{};
+    for (final fav in favorites) {
+      if (fav is Map && fav['path'] is String) {
+        final path = (fav['path'] as String).trim();
+        if (path.isNotEmpty) uniquePaths.add(path);
+      }
+    }
+    var playlistTracksCount = 0;
+    for (final pl in playlists) {
+      if (pl is! Map) continue;
+      final tracks = pl['tracks'];
+      final paths = pl['track_paths'];
+      if (tracks is List) {
+        playlistTracksCount += tracks.length;
+        for (final entry in tracks) {
+          if (entry is Map && entry['path'] is String) {
+            final path = (entry['path'] as String).trim();
+            if (path.isNotEmpty) uniquePaths.add(path);
+          }
+        }
+      }
+      if (paths is List) {
+        playlistTracksCount += paths.length;
+        for (final entry in paths) {
+          if (entry is String && entry.trim().isNotEmpty) {
+            uniquePaths.add(entry.trim());
+          }
+        }
+      }
+    }
+    for (final ps in playStats) {
+      if (ps is Map && ps['path'] is String) {
+        final path = (ps['path'] as String).trim();
+        if (path.isNotEmpty) uniquePaths.add(path);
+      }
+    }
+
+    var hasEmbeddedSettings = false;
+    var hasCompanionSettings = false;
+    var settingsCount = 0;
+    final embedded = decoded['settings'];
+    if (embedded is Map<String, dynamic>) {
+      hasEmbeddedSettings = true;
+      settingsCount = inspectSettingsMap(embedded, expectedSettings).settings.length;
+    } else if (companionSettings != null && await companionSettings.exists()) {
+      try {
+        final report = await inspectSettingsBackup(
+          companionSettings,
+          expectedSettings,
+        );
+        hasCompanionSettings = true;
+        settingsCount = report.settings.length;
+      } catch (_) {}
+    }
+
+    return BackupPreviewSummary(
+      fileName: p.basename(file.path),
+      version: version,
+      exportedAt: exportedAt,
+      uniqueTrackRefsCount: uniquePaths.length,
+      playlistsCount: playlists.length,
+      playlistTracksCount: playlistTracksCount,
+      favoritesCount: favorites.length,
+      playStatsCount: playStats.length,
+      lyricsCount: lyricsList.length,
+      settingsCount: settingsCount,
+      hasEmbeddedSettings: hasEmbeddedSettings,
+      hasCompanionSettings: hasCompanionSettings,
+    );
+  }
+
+  static Future<SettingsBackupReport> inspectSettingsBackup(
+    File file,
+    Map<String, dynamic> expected,
+  ) async {
+    final raw = await _readBoundedBackup(
+      file,
+      maxBytes: maxSettingsBackupBytes,
+    );
+    final decoded = _decodeSettings(raw);
+    return inspectSettingsMap(decoded, expected);
   }
 
   /// Validates and allowlist-filters companion settings JSON before applying to AppSettings.

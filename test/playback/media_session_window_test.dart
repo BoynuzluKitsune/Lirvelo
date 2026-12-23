@@ -14,6 +14,7 @@ class _WindowTestAudioPlayer extends AudioPlayer {
   Duration _position = Duration.zero;
   final Duration _duration = const Duration(minutes: 3);
   int? _index;
+  bool ignoreSeek = false;
 
   @override
   bool get playing => _playing;
@@ -113,6 +114,7 @@ class _WindowTestAudioPlayer extends AudioPlayer {
 
   @override
   Future<void> seek(Duration? position, {int? index}) async {
+    if (ignoreSeek) return;
     _index = index ?? _index;
     _position = position ?? Duration.zero;
   }
@@ -401,6 +403,30 @@ void main() {
 
     expect(item.id, '42');
     expect(item.artUri, Uri.file(missingCover));
+  });
+
+  test('failed retry rolls back, Previous and removal allow natural advances', () async {
+    final player = _WindowTestAudioPlayer();
+    final handler = LirveloAudioHandler.withPlayer(player);
+    addTearDown(handler.dispose);
+    final tracks = List.generate(14, (i) => _track(i, p.join(tempDir.path, '$i.flac')));
+    await File(tracks.first.path).create();
+    await handler.setQueue(tracks, initialIndex: 10, playImmediately: false);
+    player.ignoreSeek = true;
+    expect(await handler.jumpToIndex(12), isFalse);
+    expect(handler.currentState.currentIndex, 10);
+    expect(handler.currentState.errorMessage, isNotNull);
+    player.ignoreSeek = false;
+    await handler.skipToPrevious();
+    expect(handler.currentState.currentIndex, 9);
+    player._index = 10;
+    handler.handleBackendIndexChanged(10);
+    expect(handler.currentState.currentTrack?.id, 10);
+    await handler.removeFromQueue(0);
+    await handler.removeFromQueue(0);
+    player._index = 9;
+    handler.handleBackendIndexChanged(9);
+    expect(handler.currentState.currentTrack?.id, 11);
   });
 
   test('RED: stale currentIndexStream after seek and skip during setQueue or loading never lag 1 track behind', () async {

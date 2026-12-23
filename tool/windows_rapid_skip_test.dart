@@ -144,6 +144,15 @@ void main() {
       }
 
       await verify(0);
+      expect(await platform.native.getProperty('gapless-audio'), 'yes');
+      expect(await platform.native.getProperty('audio-stream-silence'), 'yes');
+      final graph = await platform.native.getProperty('af');
+      await handler.setReplayGainMultiplier(1.25);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(await platform.native.getProperty('af'), graph);
+      expect(double.parse(await platform.native.getProperty('volume-gain')), greaterThan(0));
+      await handler.setReplayGainMultiplier(1);
+
       final pending = <Future<void>>[];
       for (var i = 0; i < 18; i++) {
         pending.add(handler.skipToNext());

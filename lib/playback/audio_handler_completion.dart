@@ -142,13 +142,14 @@ extension _HandlerCompletion on LirveloAudioHandler {
             final intentRev = _playIntentRevision;
             final firstNewIndex = _queueManager.effectiveQueue.length;
             _queueManager.addAllToQueue(nextBatch);
+            resetTransitionIdentity();
             try {
               await _player.addAudioSources(
                 nextBatch.map(_trackToAudioSource).toList(growable: false),
               );
               if (stale()) return;
               _syncAudioServiceQueue();
-              _recordedPlayForCurrentTrack = false;
+              _resetPlayStatsTracking();
               _queueManager.jumpToIndex(firstNewIndex);
               final nextTrack = _queueManager.currentTrack;
               _emitCurrentMediaItem(nextTrack);
@@ -305,24 +306,88 @@ extension _HandlerCompletion on LirveloAudioHandler {
   }
 
   void _checkPlayStats(Duration position) {
+    if (_isDisposed ||
+        _isSyncingQueue ||
+        _requestedIndex != null ||
+        _jumpWorkerScheduled) {
+      _lastPlayStatsPosition = null;
+      return;
+    }
+    final currentIndex = _queueManager.currentIndex;
     final track = _queueManager.currentTrack;
-    if (track == null || track.id < 0 || _recordedPlayForCurrentTrack || _dbPath == null) {
+    if (track == null ||
+        track.id < 0 ||
+        (_dbPath == null && recordPlayOverrideForTest == null)) {
+      _lastPlayStatsPosition = null;
+      return;
+    }
+    if (_confirmedQueueGeneration != _queueGeneration ||
+        _confirmedIndex != currentIndex ||
+        _player.currentIndex != currentIndex) {
+      _lastPlayStatsPosition = null;
+      return;
+    }
+    final sources = _player.audioSources;
+    if (sources.isNotEmpty) {
+      if (currentIndex < 0 || currentIndex >= sources.length) {
+        _lastPlayStatsPosition = null;
+        return;
+      }
+      final source = sources[currentIndex];
+      if (source is IndexedAudioSource &&
+          source.tag is MediaItem &&
+          (source.tag as MediaItem).id != track.id.toString()) {
+        _lastPlayStatsPosition = null;
+        return;
+      }
+    }
+
+    final trackId = track.id.toInt();
+    if (_playStatsQueueGen != _queueGeneration ||
+        _playStatsIndex != currentIndex ||
+        _playStatsTrackId != trackId) {
+      _playStatsQueueGen = _queueGeneration;
+      _playStatsIndex = currentIndex;
+      _playStatsTrackId = trackId;
+      _accumulatedPlayMs = 0;
+      _recordedPlayForCurrentTrack = false;
+      _lastPlayStatsPosition = null;
+    }
+    if (_recordedPlayForCurrentTrack) return;
+    if (!_isEffectivelyPlaying) {
+      _lastPlayStatsPosition = null;
       return;
     }
 
-    final durationMs = track.durationMs?.toInt() ?? 0;
-    final posMs = position.inMilliseconds;
+    final prev = _lastPlayStatsPosition;
+    _lastPlayStatsPosition = position;
+    if (prev == null) return;
+    final deltaMs = (position - prev).inMilliseconds;
+    if (deltaMs <= 0 || deltaMs > 5000) return;
+    _accumulatedPlayMs += deltaMs;
+
+    final durationMs =
+        track.durationMs?.toInt() ?? _player.duration?.inMilliseconds ?? 0;
     final thresholdMs = durationMs > 0
-        ? (30000 < (durationMs ~/ 2) ? 30000 : (durationMs ~/ 2))
+        ? math.min(30000, durationMs ~/ 2)
         : 30000;
 
-    if (posMs >= thresholdMs) {
+    if (_accumulatedPlayMs >= thresholdMs) {
       _recordedPlayForCurrentTrack = true;
-      unawaited(
-        rust.recordPlay(dbPath: _dbPath!, trackId: track.id).catchError((e) {
-          appLog('LirveloAudioHandler', 'recordPlay failed: $e');
-        }),
-      );
+      final override = recordPlayOverrideForTest;
+      if (override != null) {
+        unawaited(
+          override(trackId).catchError((Object e) {
+            appLog('LirveloAudioHandler', 'recordPlay failed: $e');
+          }),
+        );
+      } else {
+        unawaited(
+          rust.recordPlay(dbPath: _dbPath!, trackId: track.id).catchError((e) {
+            appLog('LirveloAudioHandler', 'recordPlay failed: $e');
+          }),
+        );
+      }
     }
   }
 

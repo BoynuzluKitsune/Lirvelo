@@ -13,6 +13,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 internal class AudioLibraryScanner(private val activity: Activity, private val audioPermission: String) {
+    private companion object { val io = java.util.concurrent.Executors.newSingleThreadExecutor() }
     private val pendingScanStore = PendingScanCommitStore()
     private val supportedAudioExtensions = setOf(
         "mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "aiff", "wv"
@@ -24,7 +25,7 @@ internal class AudioLibraryScanner(private val activity: Activity, private val a
                 val scanTiming = call.argument<Boolean>("scanTiming") == true
                 val forceFull = call.argument<Boolean>("forceFull") == true
                 val excludedSig = call.argument<String>("excludedFoldersSignature") ?: ""
-                Thread {
+                io.execute {
                     try {
                         val start = if (scanTiming) System.nanoTime() else 0L
                         val snapshot = queryAudioFiles(
@@ -43,14 +44,16 @@ internal class AudioLibraryScanner(private val activity: Activity, private val a
                     } catch (e: Exception) {
                         activity.runOnUiThread { result.error("query_failed", e.message, null) }
                     }
-                }.start()
+                }
             }
             "commitScan" -> {
                 val scanId = call.argument<String>("scanId")
                 val toCommit = pendingScanStore.commit(scanId)
                 if (toCommit != null) {
-                    MediaStoreIncrementalScanner.saveState(activity, toCommit)
-                    result.success(true)
+                    io.execute {
+                        val saved = MediaStoreIncrementalScanner.saveState(activity, toCommit)
+                        activity.runOnUiThread { result.success(saved) }
+                    }
                 } else {
                     result.success(false)
                 }
@@ -232,14 +235,6 @@ internal class AudioLibraryScanner(private val activity: Activity, private val a
                     savedVolumes = savedState.volumes
                 )
                 if (reconciled != null) {
-                    val scanId = pendingScanStore.stage(
-                        MediaStoreScanState(
-                            schemaVersion = MediaStoreIncrementalScanner.CURRENT_SCHEMA_VERSION,
-                            volumes = currentVolumes,
-                            excludedSignature = excludedFoldersSignature,
-                            entries = reconciled.entries
-                        )
-                    )
                     val volumePayload = incCompletedVolumes.map { (scope, completed) ->
                         mapOf("scope" to scope, "completed" to completed)
                     }
@@ -251,9 +246,16 @@ internal class AudioLibraryScanner(private val activity: Activity, private val a
                             "incrementalNoop" to true,
                             "scanMode" to "incremental_noop",
                             "generation" to currentGeneration,
-                            "scanId" to scanId,
                         )
                     }
+                    val scanId = pendingScanStore.stage(
+                        MediaStoreScanState(
+                            schemaVersion = MediaStoreIncrementalScanner.CURRENT_SCHEMA_VERSION,
+                            volumes = currentVolumes,
+                            excludedSignature = excludedFoldersSignature,
+                            entries = reconciled.entries
+                        )
+                    )
                     val mergedFiles = reconciled.entries.values.map { entry ->
                         mapOf("path" to entry.path, "fileModified" to entry.fileModified)
                     }
@@ -364,7 +366,7 @@ internal class AudioLibraryScanner(private val activity: Activity, private val a
                 )
             } else {
                 pendingScanStore.clearAll()
-                MediaStoreIncrementalScanner.clearState(activity)
+                // Keep the last committed snapshot until a valid replacement exists.
             }
         }
         val resultMap = mutableMapOf<String, Any>(

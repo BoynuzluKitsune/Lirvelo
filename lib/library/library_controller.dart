@@ -197,19 +197,20 @@ class LibraryController extends AsyncNotifier<LibraryState> {
   }
 
   @protected
-  Future<void> invokeCommitScan(String scanId) async {
+  Future<bool> invokeCommitScan(String scanId) async {
     if (defaultTargetPlatform == TargetPlatform.windows || scanId.isEmpty) {
-      return;
+      return false;
     }
     try {
-      await _nativeLibraryChannel.invokeMethod<void>('commitScan', {
+      return await _nativeLibraryChannel.invokeMethod<bool>('commitScan', {
         'scanId': scanId,
-      });
+      }) == true;
     } on MissingPluginException {
       // Ignored in tests/platforms without native scanner.
     } on PlatformException catch (e) {
       appLog('LibraryController', 'commitScan failed', e.code);
     }
+    return false;
   }
 
   @protected
@@ -499,8 +500,8 @@ class LibraryController extends AsyncNotifier<LibraryState> {
             final id = pendingScanId;
             pendingScanId = null;
             _activeScanId = null;
-            if (id != null) {
-              await invokeCommitScan(id);
+            if (id != null && !await invokeCommitScan(id) && ref.mounted) {
+              throw ref.read(stringsProvider).scanSnapshotError;
             }
             stopwatch.stop();
             final durationMs = stopwatch.elapsedMilliseconds;
@@ -609,6 +610,10 @@ class LibraryController extends AsyncNotifier<LibraryState> {
         }
       }
 
+      if (!validSnapshot || !permissionGranted || !volumes.any((v) => v.completed)) {
+        throw ref.read(stringsProvider).scanSnapshotError;
+      }
+
       // Immediately reflect discovered total count so UI never sits at "0 / 0".
       state = AsyncData(
         (state.value ?? baseline).copyWith(
@@ -625,7 +630,7 @@ class LibraryController extends AsyncNotifier<LibraryState> {
         dbPath: _dbPath ?? '',
         cacheDir: _cacheDir ?? '',
         paths: paths,
-        volumes: validSnapshot ? volumes : const [],
+        volumes: volumes,
       )) {
         if (!ref.mounted) break;
         final decoded = jsonDecode(raw);
@@ -685,7 +690,9 @@ class LibraryController extends AsyncNotifier<LibraryState> {
         pendingScanId = null;
         _activeScanId = null;
         if (id != null) {
-          await invokeCommitScan(id);
+          if (!await invokeCommitScan(id) && ref.mounted) {
+            throw ref.read(stringsProvider).scanSnapshotError;
+          }
         }
       } else {
         await discardPendingScan();

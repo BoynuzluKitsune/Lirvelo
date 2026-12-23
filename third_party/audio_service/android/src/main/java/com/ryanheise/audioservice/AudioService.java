@@ -815,8 +815,38 @@ public class AudioService extends MediaBrowserServiceCompat {
                 .build();
     }
 
+    @SuppressWarnings("deprecation")
+    private boolean isTrustedBrowserInstall(String name) {
+        if (name == null) return false;
+        try {
+            android.content.pm.PackageManager pm = getPackageManager();
+            android.content.pm.PackageInfo info = pm.getPackageInfo(name,
+                    android.content.pm.PackageManager.GET_SIGNATURES);
+            if ((info.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0) {
+                return true;
+            }
+            if (info.signatures == null) return false;
+            for (android.content.pm.Signature signer : info.signatures) {
+                byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(signer.toByteArray());
+                if (BrowserAccess.trustedSigner(new java.math.BigInteger(1, digest).toString(16))) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (android.content.pm.PackageManager.NameNotFoundException |
+                 java.security.NoSuchAlgorithmException | SecurityException e) {
+            return false;
+        }
+    }
+
     @Override
     public BrowserRoot onGetRoot(String clientPackageName, int clientUid, Bundle rootHints) {
+        String[] packages = getPackageManager().getPackagesForUid(clientUid);
+        if (!BrowserAccess.allowed(clientPackageName, clientUid, android.os.Process.myUid(), packages,
+                isTrustedBrowserInstall(clientPackageName))) {
+            return null;
+        }
         Boolean isRecentRequest = rootHints == null ? null : (Boolean)rootHints.getBoolean(BrowserRoot.EXTRA_RECENT);
         if (isRecentRequest == null) isRecentRequest = false;
         Bundle extras = config.getBrowsableRootExtras();

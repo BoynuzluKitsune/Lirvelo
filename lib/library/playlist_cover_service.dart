@@ -31,14 +31,7 @@ class PlaylistCoversState {
   String? coverPathFor(int playlistId) {
     final path = customCovers[playlistId];
     if (path == null || path.trim().isEmpty) return null;
-    try {
-      final file = File(path);
-      if (file.existsSync() && file.lengthSync() > 0) return path;
-    } catch (e) {
-      appLog('PlaylistCoversState', 'coverPathFor stat failed', e);
-      return null;
-    }
-    return null;
+    return path;
   }
 
   int revisionFor(int playlistId) => revisions[playlistId] ?? 0;
@@ -84,7 +77,14 @@ class PlaylistCoversController extends Notifier<PlaylistCoversState> {
         final id = int.tryParse(entry.key);
         final val = entry.value;
         if (id != null && val is String && val.trim().isNotEmpty) {
-          map[id] = val;
+          try {
+            final file = File(val);
+            if (await file.exists() && await file.length() > 0) {
+              map[id] = val;
+            }
+          } catch (e) {
+            appLog('PlaylistCoversController', 'cover stat failed', e);
+          }
         }
       }
       state = state.copyWith(customCovers: map);
@@ -124,14 +124,26 @@ class PlaylistCoversController extends Notifier<PlaylistCoversState> {
     final previous = state.customCovers[playlistId];
     ArtworkThumbnail.invalidateCoverPath(previous);
     ArtworkThumbnail.invalidateCoverPath(path);
-    try {
-      await FileImage(File(path)).evict();
-    } catch (e) {
-      appLog('PlaylistCoversController', 'evict cache skipped', e);
+    final trimmed = path.trim();
+    bool existsAndNonEmpty = false;
+    if (trimmed.isNotEmpty) {
+      try {
+        final file = File(trimmed);
+        existsAndNonEmpty = await file.exists() && await file.length() > 0;
+        if (existsAndNonEmpty) {
+          await FileImage(file).evict();
+        }
+      } catch (e) {
+        appLog('PlaylistCoversController', 'cover validation/evict skipped', e);
+      }
     }
 
-    final nextCovers = Map<int, String>.from(state.customCovers)
-      ..[playlistId] = path;
+    final nextCovers = Map<int, String>.from(state.customCovers);
+    if (existsAndNonEmpty) {
+      nextCovers[playlistId] = trimmed;
+    } else {
+      nextCovers.remove(playlistId);
+    }
     final nextRevs = Map<int, int>.from(state.revisions)
       ..[playlistId] = (state.revisions[playlistId] ?? 0) + 1;
     state = PlaylistCoversState(customCovers: nextCovers, revisions: nextRevs);

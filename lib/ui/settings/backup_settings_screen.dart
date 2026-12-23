@@ -1,3 +1,4 @@
+import 'package:lirvelo/ui/components/action_icons.dart';
 import 'package:lirvelo/ui/components/motion_routes.dart';
 import 'package:lirvelo/ui/components/lirvelo_toast.dart';
 
@@ -6,6 +7,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -25,6 +29,9 @@ import 'package:lirvelo/ui/onboarding/onboarding_screen.dart';
 import 'package:lirvelo/library/library_refresh.dart';
 import 'package:lirvelo/ui/components/artwork_thumbnail.dart';
 import 'package:lirvelo/ui/settings/settings_widgets.dart';
+
+const _backupLibraryChannel = MethodChannel('com.lirvelo.app/library');
+const _backupDesktopChannel = MethodChannel('com.lirvelo.app/desktop');
 
 @visibleForTesting
 Future<({int dbBytes, int coverBytes, int coverFiles})>
@@ -69,7 +76,32 @@ computeBackupStorageStats({
 }
 
 class BackupSettingsScreen extends ConsumerStatefulWidget {
-  const BackupSettingsScreen({super.key});
+  const BackupSettingsScreen({
+    super.key,
+    this.resolveDbPathForTest,
+    this.resolveBackupsDirForTest,
+    this.exportLibraryJsonForTest,
+    this.importLibraryJsonForTest,
+    this.saveExternalBackupForTest,
+    this.pickExternalBackupForTest,
+  });
+
+  final Future<String> Function()? resolveDbPathForTest;
+  final Future<String> Function()? resolveBackupsDirForTest;
+  final Future<void> Function(String dbPath, String outputPath)?
+  exportLibraryJsonForTest;
+  final Future<String> Function({
+    required String dbPath,
+    required String inputPath,
+    required bool allowPlaylistReplacement,
+  })?
+  importLibraryJsonForTest;
+  final Future<String?> Function({
+    required String sourcePath,
+    required String suggestedName,
+  })?
+  saveExternalBackupForTest;
+  final Future<String?> Function()? pickExternalBackupForTest;
 
   @override
   ConsumerState<BackupSettingsScreen> createState() =>
@@ -88,6 +120,32 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
     unawaited(_refreshStorageStats());
   }
 
+  Future<String> _dbPath() =>
+      widget.resolveDbPathForTest?.call() ?? AppPaths.databasePath();
+
+  Future<String> _backupsDir() =>
+      widget.resolveBackupsDirForTest?.call() ?? AppPaths.backupsDir();
+
+  Future<void> _exportLibraryJson(String dbPath, String outputPath) =>
+      widget.exportLibraryJsonForTest?.call(dbPath, outputPath) ??
+      rust_backup.exportBackupJson(dbPath: dbPath, outputFilePath: outputPath);
+
+  Future<String> _importLibraryJson({
+    required String dbPath,
+    required String inputPath,
+    required bool allowPlaylistReplacement,
+  }) =>
+      widget.importLibraryJsonForTest?.call(
+        dbPath: dbPath,
+        inputPath: inputPath,
+        allowPlaylistReplacement: allowPlaylistReplacement,
+      ) ??
+      rust_backup.importBackupJson(
+        dbPath: dbPath,
+        inputFilePath: inputPath,
+        allowPlaylistReplacement: allowPlaylistReplacement,
+      );
+
   String _formatBytes(int bytes) {
     if (bytes <= 0) return '0 B';
     if (bytes < 1024) return '$bytes B';
@@ -97,11 +155,18 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
   }
 
+  String _formatTimestamp(DateTime? dt) {
+    if (dt == null) return '-';
+    final l = dt.toLocal();
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${l.year}-${two(l.month)}-${two(l.day)} ${two(l.hour)}:${two(l.minute)}';
+  }
+
   Future<void> _refreshStorageStats() async {
     if (_storageLoading) return;
     if (mounted) setState(() => _storageLoading = true);
     try {
-      final dbPath = await AppPaths.databasePath();
+      final dbPath = await _dbPath();
       final coversPath = await AppPaths.coversDir();
       final stats = await computeBackupStorageStats(
         dbPath: dbPath,
@@ -147,14 +212,14 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
     }
   }
 
-  List<File> _collectBackupJsonFiles(List<Directory> dirs) {
+  Future<List<File>> _collectBackupJsonFiles(List<Directory> dirs) async {
     final seen = <String>{};
     final matched = <File>[];
     for (final dir in dirs) {
       if (!seen.add(dir.path)) continue;
       try {
-        if (!dir.existsSync()) continue;
-        for (final entity in dir.listSync(followLinks: false)) {
+        if (!await dir.exists()) continue;
+        await for (final entity in dir.list(followLinks: false)) {
           if (entity is File && companionSettingsFile(entity) != null) {
             matched.add(entity);
           }
@@ -163,31 +228,126 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
         appLog('BackupSettingsScreen', 'Skipping unreadable backup dir', e);
       }
     }
-    matched.sort((a, b) {
+    final withMtime = <(File, DateTime)>[];
+    for (final file in matched) {
       try {
-        return b.lastModifiedSync().compareTo(a.lastModifiedSync());
+        final stat = await file.stat();
+        withMtime.add((file, stat.modified));
       } catch (e) {
-        appLog('BackupSettingsScreen', 'Backup mtime compare failed', e);
-        return 0;
+        appLog('BackupSettingsScreen', 'Backup stat failed', e);
+        withMtime.add((file, DateTime.fromMillisecondsSinceEpoch(0)));
       }
+    }
+    withMtime.sort((a, b) => b.$2.compareTo(a.$2));
+    return withMtime.map((e) => e.$1).toList();
+  }
+
+  Future<String?> _saveBackupExternally({
+    required File stagedFile,
+    required String suggestedName,
+  }) async {
+    if (widget.saveExternalBackupForTest != null) {
+      return widget.saveExternalBackupForTest!(
+        sourcePath: stagedFile.path,
+        suggestedName: suggestedName,
+      );
+    }
+    if (defaultTargetPlatform == TargetPlatform.windows) {
+      final destPath = await _backupDesktopChannel.invokeMethod<String>(
+        'saveBackupFile',
+        {'suggestedName': suggestedName},
+      );
+      if (destPath == null || destPath.trim().isEmpty) return null;
+      final destFile = File(destPath);
+      final bytes = await stagedFile.readAsBytes();
+      await destFile.parent.create(recursive: true);
+      await writeBackupBytesAtomically(destFile, bytes);
+      return p.basename(destFile.path);
+    }
+    return _backupLibraryChannel.invokeMethod<String>('saveBackupFile', {
+      'sourcePath': stagedFile.path,
+      'suggestedName': suggestedName,
     });
-    return matched;
+  }
+
+  Future<String?> _pickExternalBackup() async {
+    if (widget.pickExternalBackupForTest != null) {
+      return widget.pickExternalBackupForTest!();
+    }
+    if (defaultTargetPlatform == TargetPlatform.windows) {
+      return _backupDesktopChannel.invokeMethod<String>('pickBackupFile');
+    }
+    return _backupLibraryChannel.invokeMethod<String>('pickBackupFile');
   }
 
   Future<void> _exportBackup(AppStrings strings) async {
+    final choice = await showMotionDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(strings.backupExportDialogTitle),
+        content: Text(strings.backupExportDialogBody),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(strings.cancel),
+          ),
+          TextButton(
+            key: const Key('backup_export_local_btn'),
+            onPressed: () => Navigator.of(dialogContext).pop('local'),
+            child: Text(strings.backupSaveLocally),
+          ),
+          FilledButton(
+            key: const Key('backup_export_external_btn'),
+            onPressed: () => Navigator.of(dialogContext).pop('external'),
+            child: Text(strings.backupChooseExternalLocation),
+          ),
+        ],
+      ),
+    );
+    if (choice == null || !mounted) return;
+
     final settings = ref.read(appSettingsProvider).toJson();
     try {
       BackupValidator.encodeSettingsBackup(settings);
-      final dbPath = await AppPaths.databasePath();
-      final targetDir = await AppPaths.backupsDir();
+      final dbPath = await _dbPath();
       final ts = DateTime.now().millisecondsSinceEpoch;
-      final file = File(p.join(targetDir, 'lirvelo_backup_$ts.json'));
+      final suggestedName = 'lirvelo_backup_$ts.json';
 
-      await rust_backup.exportBackupJson(
-        dbPath: dbPath,
-        outputFilePath: file.path,
-      );
+      if (choice == 'external') {
+        final stagingDir = await Directory.systemTemp.createTemp(
+          'lirvelo_ext_bkp_',
+        );
+        final rawLibFile = File(p.join(stagingDir.path, 'library.json'));
+        final combinedFile = File(p.join(stagingDir.path, suggestedName));
+        try {
+          await _exportLibraryJson(dbPath, rawLibFile.path);
+          await writeCombinedBackupFileAtomically(
+            sourceLibraryBackup: rawLibFile,
+            destination: combinedFile,
+            settings: settings,
+          );
+          final savedLabel = await _saveBackupExternally(
+            stagedFile: combinedFile,
+            suggestedName: suggestedName,
+          );
+          if (savedLabel != null && mounted) {
+            LirveloToast.show(
+              ToastMessage(
+                content: Text('${strings.backupSuccess}: $savedLabel'),
+              ),
+            );
+          }
+        } finally {
+          if (await stagingDir.exists()) {
+            await stagingDir.delete(recursive: true);
+          }
+        }
+        return;
+      }
 
+      final targetDir = await _backupsDir();
+      final file = File(p.join(targetDir, suggestedName));
+      await _exportLibraryJson(dbPath, file.path);
       await writeSettingsBackupAtomically(
         companionSettingsFile(file)!,
         settings,
@@ -223,38 +383,153 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
     }
   }
 
+  Future<(File file, bool cleanupStaging)?> _selectBackupFileToImport(
+    AppStrings strings,
+    String dbPath,
+    String backupsDir,
+  ) async {
+    final supportDir = File(dbPath).parent;
+    final searchDirs = <Directory>[
+      Directory(backupsDir),
+      Directory(p.join(supportDir.path, 'backups')),
+      supportDir,
+      if (defaultTargetPlatform == TargetPlatform.android)
+        Directory('/sdcard/Download'),
+    ];
+    final jsonFiles = await _collectBackupJsonFiles(searchDirs);
+    if (!mounted) return null;
+
+    final chosen = await showMotionDialog<Object>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(strings.backupSelectSourceTitle),
+        content: SizedBox(
+          width: 340,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                FilledButton.icon(
+                  key: const Key('backup_pick_external_btn'),
+                  onPressed: () =>
+                      Navigator.of(dialogContext).pop('__external__'),
+                  icon: const Icon(ActionIcons.openFolder, size: 18),
+                  label: Text(strings.backupBrowseExternalFile),
+                ),
+                if (jsonFiles.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    strings.backupLocalBackupsLabel,
+                    style: Theme.of(dialogContext).textTheme.labelMedium,
+                  ),
+                  const SizedBox(height: 4),
+                  for (final file in jsonFiles)
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.description_outlined, size: 18),
+                      title: Text(
+                        p.basename(file.path),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onTap: () => Navigator.of(dialogContext).pop(file),
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(strings.cancel),
+          ),
+        ],
+      ),
+    );
+    if (chosen == null || !mounted) return null;
+    if (chosen == '__external__') {
+      final pickedPath = await _pickExternalBackup();
+      if (pickedPath == null || pickedPath.trim().isEmpty) return null;
+      return (
+        File(pickedPath),
+        defaultTargetPlatform == TargetPlatform.android,
+      );
+    }
+    return (chosen as File, false);
+  }
+
   Future<void> _importBackup(AppStrings strings) async {
     final refresh = ref.read(libraryRefreshProvider.notifier);
     final settings = ref.read(appSettingsProvider.notifier);
     final expectedSettings = ref.read(appSettingsProvider).toJson();
+    File? selectedFile;
+    var cleanupStaging = false;
     try {
-      final dbPath = await AppPaths.databasePath();
-      final primaryBackupDir = Directory(await AppPaths.backupsDir());
-      final supportDir = File(dbPath).parent;
-      final searchDirs = <Directory>[
-        primaryBackupDir,
-        Directory(p.join(supportDir.path, 'backups')),
-        supportDir,
-        Directory('/sdcard/Download'),
-      ];
+      final dbPath = await _dbPath();
+      final backupsDir = await _backupsDir();
+      final picked = await _selectBackupFileToImport(
+        strings,
+        dbPath,
+        backupsDir,
+      );
+      if (picked == null || !mounted) return;
+      selectedFile = picked.$1;
+      cleanupStaging = picked.$2;
 
-      final jsonFiles = _collectBackupJsonFiles(searchDirs);
+      final companion = companionSettingsFile(selectedFile);
+      final preview = await BackupValidator.inspectLibraryBackupForPreview(
+        selectedFile,
+        expectedSettings: expectedSettings,
+        companionSettings: companion,
+      );
+      if (!mounted) return;
+      final confirmedPreview = await showMotionDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          key: const Key('backup_preview_dialog'),
+          title: Text(strings.backupPreviewTitle),
+          content: Text(
+            strings.backupPreviewSummary(
+              fileName: preview.fileName,
+              dateLabel: _formatTimestamp(preview.exportedAt),
+              tracks: preview.uniqueTrackRefsCount,
+              playlists: preview.playlistsCount,
+              playlistEntries: preview.playlistTracksCount,
+              favorites: preview.favoritesCount,
+              playStats: preview.playStatsCount,
+              lyrics: preview.lyricsCount,
+              settings: preview.settingsCount,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(strings.cancel),
+            ),
+            FilledButton(
+              key: const Key('backup_confirm_restore_btn'),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(strings.backupConfirmRestore),
+            ),
+          ],
+        ),
+      );
+      if (confirmedPreview != true || !mounted) return;
 
-      if (jsonFiles.isEmpty) {
-        if (mounted) {
-          LirveloToast.show(ToastMessage(content: Text(strings.noBackupFound)));
-        }
-        return;
-      }
+      final safetyFile = await createPreRestoreSafetyBackup(
+        dbPath: dbPath,
+        backupsDir: backupsDir,
+        settings: expectedSettings,
+        exportLibraryJson: _exportLibraryJson,
+      );
 
-      await BackupValidator.validateLibraryBackupFile(jsonFiles.first);
-
-      Future<String> restore({required bool replace}) =>
-          rust_backup.importBackupJson(
-            dbPath: dbPath,
-            inputFilePath: jsonFiles.first.path,
-            allowPlaylistReplacement: replace,
-          );
+      Future<String> restore({required bool replace}) => _importLibraryJson(
+        dbPath: dbPath,
+        inputPath: selectedFile!.path,
+        allowPlaylistReplacement: replace,
+      );
       String reportJson;
       try {
         reportJson = await restore(replace: false);
@@ -289,8 +564,23 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
       final unmatched = report['unmatched_track_references'] as int;
       String settingsStatus;
       try {
-        final companion = companionSettingsFile(jsonFiles.first);
-        if (companion == null || !await companion.exists()) {
+        final rawLib = await selectedFile.readAsString();
+        final decodedLib = jsonDecode(rawLib) as Map<String, dynamic>;
+        final embedded = decodedLib['settings'];
+        if (embedded is Map<String, dynamic>) {
+          final result = BackupValidator.inspectSettingsMap(
+            embedded,
+            expectedSettings,
+          );
+          if (result.settings.isNotEmpty) {
+            await settings.applyJson(result.settings);
+          }
+          settingsStatus = strings.backupSettingsReport(
+            result.settings.length,
+            result.missing,
+            result.skipped,
+          );
+        } else if (companion == null || !await companion.exists()) {
           settingsStatus = strings.backupSettingsMissing;
         } else {
           final result = await BackupValidator.inspectSettingsBackup(
@@ -309,7 +599,7 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
       } catch (e, st) {
         appLog(
           'BackupSettingsScreen',
-          'Companion settings restore incomplete',
+          'Settings restore incomplete',
           e,
           st,
         );
@@ -326,6 +616,7 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
               [
                 strings.backupUnmatchedTracks(unmatched),
                 settingsStatus,
+                strings.backupSafetyCreatedNote(p.basename(safetyFile.path)),
               ].join('\n'),
             ),
             actions: [
@@ -361,6 +652,17 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
         LirveloToast.show(
           ToastMessage(content: Text(strings.errorMessageLabel(e))),
         );
+      }
+    } finally {
+      if (cleanupStaging && selectedFile != null) {
+        try {
+          if (await selectedFile.exists()) await selectedFile.delete();
+          final parent = selectedFile.parent;
+          if (p.basename(parent.path).startsWith('backup-import-') &&
+              await parent.exists()) {
+            await parent.delete();
+          }
+        } catch (_) {}
       }
     }
   }
@@ -472,6 +774,7 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
             ),
             const SettingsDivider(),
             ListTile(
+              key: const Key('backup_export_tile'),
               leading: Icon(
                 Icons.upload_file_rounded,
                 color: tokens.accentColor,
@@ -492,6 +795,7 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
             ),
             const SettingsDivider(),
             ListTile(
+              key: const Key('backup_import_tile'),
               leading: Icon(Icons.download_rounded, color: tokens.accentColor),
               title: Text(
                 strings.importBackup,

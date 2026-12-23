@@ -1,4 +1,218 @@
 use super::*;
+use std::sync::Condvar;
+
+pub(super) const MAX_COVER_DIMENSION: u32 = 4096;
+pub(super) const MAX_COVER_PIXELS: u64 = 16_777_216; // 4096 * 4096
+pub(super) const MAX_COVER_DECODE_ALLOC_BYTES: u64 = 80 * 1024 * 1024;
+
+#[flutter_rust_bridge::frb(ignore)]
+pub(crate) enum BoundedDecodeResult {
+    Decoded(image::DynamicImage),
+    RejectedDimensions {
+        #[cfg_attr(not(test), allow(dead_code))]
+        width: u32,
+        #[cfg_attr(not(test), allow(dead_code))]
+        height: u32,
+    },
+    DecodeFailed,
+}
+
+#[flutter_rust_bridge::frb(ignore)]
+pub(crate) fn decode_cover_bounded(bytes: &[u8]) -> BoundedDecodeResult {
+    let reader = match image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format() {
+        Ok(r) => r,
+        Err(_) => return BoundedDecodeResult::DecodeFailed,
+    };
+    let (width, height) = match reader.into_dimensions() {
+        Ok(dims) => dims,
+        Err(_) => return BoundedDecodeResult::DecodeFailed,
+    };
+    let pixels = u64::from(width) * u64::from(height);
+    if width == 0
+        || height == 0
+        || width > MAX_COVER_DIMENSION
+        || height > MAX_COVER_DIMENSION
+        || pixels > MAX_COVER_PIXELS
+    {
+        log::warn!(
+            "Rejecting oversized cover image dimensions: {width}x{height} ({pixels} pixels)"
+        );
+        return BoundedDecodeResult::RejectedDimensions { width, height };
+    }
+    let mut reader = match image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()
+    {
+        Ok(r) => r,
+        Err(_) => return BoundedDecodeResult::DecodeFailed,
+    };
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_COVER_DIMENSION);
+    limits.max_image_height = Some(MAX_COVER_DIMENSION);
+    limits.max_alloc = Some(MAX_COVER_DECODE_ALLOC_BYTES);
+    reader.limits(limits);
+    match reader.decode() {
+        Ok(img) => BoundedDecodeResult::Decoded(img),
+        Err(_) => BoundedDecodeResult::DecodeFailed,
+    }
+}
+
+struct InFlightGuard<'a, T: Eq + std::hash::Hash> {
+    lock: &'a Mutex<HashSet<T>>,
+    cv: &'a Condvar,
+    key: Option<T>,
+}
+
+impl<T: Eq + std::hash::Hash> Drop for InFlightGuard<'_, T> {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take() {
+            if let Ok(mut set) = self.lock.lock() {
+                set.remove(&key);
+            }
+            self.cv.notify_all();
+        }
+    }
+}
+
+#[flutter_rust_bridge::frb(ignore)]
+pub(super) struct CoverScanCache {
+    covers: Mutex<HashMap<String, Option<String>>>,
+    in_flight_covers: (Mutex<HashSet<String>>, Condvar),
+    dir_covers: Mutex<HashMap<PathBuf, Option<PathBuf>>>,
+    in_flight_dirs: (Mutex<HashSet<PathBuf>>, Condvar),
+    #[cfg(test)]
+    dir_scans: AtomicUsize,
+    #[cfg(test)]
+    cover_decodes: AtomicUsize,
+}
+
+#[flutter_rust_bridge::frb(ignore)]
+impl Default for CoverScanCache {
+    fn default() -> Self {
+        Self::new(HashMap::new())
+    }
+}
+
+#[flutter_rust_bridge::frb(ignore)]
+impl CoverScanCache {
+    pub(super) fn new(preloaded: HashMap<String, String>) -> Self {
+        let covers = preloaded.into_iter().map(|(k, v)| (k, Some(v))).collect();
+        Self {
+            covers: Mutex::new(covers),
+            in_flight_covers: (Mutex::new(HashSet::new()), Condvar::new()),
+            dir_covers: Mutex::new(HashMap::new()),
+            in_flight_dirs: (Mutex::new(HashSet::new()), Condvar::new()),
+            #[cfg(test)]
+            dir_scans: AtomicUsize::new(0),
+            #[cfg(test)]
+            cover_decodes: AtomicUsize::new(0),
+        }
+    }
+
+    pub(super) fn resolve_dir_cover(
+        &self,
+        dir: &Path,
+        scanner: impl Fn(&Path) -> Option<PathBuf>,
+    ) -> Option<PathBuf> {
+        let key = dir.to_path_buf();
+        let (lock, cv) = &self.in_flight_dirs;
+        let _guard = loop {
+            if let Ok(cache) = self.dir_covers.lock() {
+                if let Some(cached) = cache.get(&key) {
+                    return cached.clone();
+                }
+            }
+            let mut in_flight = match lock.lock() {
+                Ok(g) => g,
+                Err(_) => return scanner(dir),
+            };
+            if in_flight.contains(&key) {
+                let _guard = cv.wait(in_flight);
+                continue;
+            }
+            in_flight.insert(key.clone());
+            break InFlightGuard {
+                lock,
+                cv,
+                key: Some(key.clone()),
+            };
+        };
+
+        // Re-check cache after acquiring single-flight ownership.
+        if let Ok(cache) = self.dir_covers.lock() {
+            if let Some(cached) = cache.get(&key) {
+                return cached.clone();
+            }
+        }
+        #[cfg(test)]
+        self.dir_scans.fetch_add(1, Ordering::Relaxed);
+        let found = scanner(dir);
+        if let Ok(mut cache) = self.dir_covers.lock() {
+            cache.insert(key, found.clone());
+        }
+        found
+    }
+
+    pub(super) fn resolve_cover(
+        &self,
+        key: &str,
+        encode: impl FnOnce() -> Option<String>,
+    ) -> Option<String> {
+        let key_owned = key.to_string();
+        let (lock, cv) = &self.in_flight_covers;
+        let _guard = loop {
+            if let Ok(cache) = self.covers.lock() {
+                if let Some(cached) = cache.get(&key_owned) {
+                    return cached.clone();
+                }
+            }
+            let mut in_flight = match lock.lock() {
+                Ok(g) => g,
+                Err(_) => return encode(),
+            };
+            if in_flight.contains(&key_owned) {
+                let _guard = cv.wait(in_flight);
+                continue;
+            }
+            in_flight.insert(key_owned.clone());
+            break InFlightGuard {
+                lock,
+                cv,
+                key: Some(key_owned.clone()),
+            };
+        };
+
+        if let Ok(cache) = self.covers.lock() {
+            if let Some(cached) = cache.get(&key_owned) {
+                return cached.clone();
+            }
+        }
+        #[cfg(test)]
+        self.cover_decodes.fetch_add(1, Ordering::Relaxed);
+        let result = encode();
+        if let Ok(mut cache) = self.covers.lock() {
+            cache.insert(key_owned, result.clone());
+        }
+        result
+    }
+
+    #[cfg(test)]
+    pub(super) fn dir_scan_count(&self) -> usize {
+        self.dir_scans.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(super) fn cover_decode_count(&self) -> usize {
+        self.cover_decodes.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(super) fn cover_count(&self) -> usize {
+        self.covers.lock().map(|c| c.len()).unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+pub(super) static TRACKED_DIR_READS: std::sync::Mutex<Option<(PathBuf, usize)>> =
+    std::sync::Mutex::new(None);
 
 pub(super) fn parse_replaygain(value: &str) -> Option<f64> {
     value
@@ -23,7 +237,7 @@ pub(super) struct ParsedTrack {
     pub(super) artist: Option<String>,
     pub(super) album: Option<String>,
     album_artist: Option<String>,
-    duration_ms: Option<i64>,
+    pub(super) duration_ms: Option<i64>,
     track_no: Option<i64>,
     pub(super) year: Option<i64>,
     format: Option<String>,
@@ -33,7 +247,7 @@ pub(super) struct ParsedTrack {
     channels: Option<i64>,
     cover_path: Option<String>,
     pub(super) file_modified: i64,
-    file_size: i64,
+    pub(super) file_size: i64,
     pub(super) unreadable: bool,
     search_text: String,
     norm_artist: String,
@@ -104,8 +318,16 @@ pub(super) fn preload_cover_cache(covers_dir: &Path) -> HashMap<String, String> 
     cache
 }
 
-fn find_sidecar_cover_bytes(audio_path: &Path) -> Option<Vec<u8>> {
-    let dir = audio_path.parent()?;
+fn scan_dir_for_sidecar_cover(dir: &Path) -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some((_, reads)) = TRACKED_DIR_READS
+        .lock()
+        .unwrap()
+        .as_mut()
+        .filter(|(path, _)| path == dir)
+    {
+        *reads += 1;
+    }
     const NAMES: &[&str] = &[
         "cover.jpg",
         "cover.jpeg",
@@ -123,6 +345,17 @@ fn find_sidecar_cover_bytes(audio_path: &Path) -> Option<Vec<u8>> {
     let mut best: Option<PathBuf> = None;
     let mut best_rank = usize::MAX;
     for entry in entries.flatten() {
+        let fname_os = entry.file_name();
+        let Some(fname) = fname_os.to_str() else {
+            continue;
+        };
+        let lower = fname.to_ascii_lowercase();
+        let Some(rank) = NAMES.iter().position(|&cand| cand == lower) else {
+            continue;
+        };
+        if rank >= best_rank {
+            continue;
+        }
         let p = entry.path();
         let is_regular_file = fs::symlink_metadata(&p)
             .map(|m| m.file_type().is_file())
@@ -130,21 +363,24 @@ fn find_sidecar_cover_bytes(audio_path: &Path) -> Option<Vec<u8>> {
         if !is_regular_file {
             continue;
         }
-        let Some(fname) = p.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        let lower = fname.to_ascii_lowercase();
-        if let Some(rank) = NAMES.iter().position(|&cand| cand == lower) {
-            if rank < best_rank {
-                best_rank = rank;
-                best = Some(p);
-                if rank == 0 {
-                    break;
-                }
-            }
+        best_rank = rank;
+        best = Some(p);
+        if rank == 0 {
+            break;
         }
     }
-    let chosen = best?;
+    best
+}
+
+pub(super) fn find_sidecar_cover_bytes(
+    audio_path: &Path,
+    cover_cache: Option<&CoverScanCache>,
+) -> Option<Vec<u8>> {
+    let dir = audio_path.parent()?;
+    let chosen = match cover_cache {
+        Some(cache) => cache.resolve_dir_cover(dir, scan_dir_for_sidecar_cover)?,
+        None => scan_dir_for_sidecar_cover(dir)?,
+    };
     let meta = fs::metadata(&chosen).ok()?;
     if meta.len() == 0 || meta.len() > 16 * 1024 * 1024 {
         return None;
@@ -163,7 +399,7 @@ pub(super) fn parse_audio_metadata(
     modified: i64,
     file_size: i64,
     covers: &Path,
-    cover_cache: Option<&Mutex<HashMap<String, String>>>,
+    cover_cache: Option<&CoverScanCache>,
 ) -> Option<ParsedTrack> {
     let parse_options = ParseOptions::new().parsing_mode(ParsingMode::Relaxed);
     let parsed = if file_size <= 0 {
@@ -210,7 +446,7 @@ pub(super) fn build_parsed_track(
     modified: i64,
     file_size: i64,
     covers: &Path,
-    cover_cache: Option<&Mutex<HashMap<String, String>>>,
+    cover_cache: Option<&CoverScanCache>,
     parsed: Option<lofty::file::TaggedFile>,
 ) -> ParsedTrack {
     let display = path
@@ -293,7 +529,7 @@ pub(super) fn build_parsed_track(
             cover_path = cache_cover_dedup(pic.data(), covers, cover_cache);
         }
         if cover_path.is_none() {
-            if let Some(sidecar) = find_sidecar_cover_bytes(path) {
+            if let Some(sidecar) = find_sidecar_cover_bytes(path, cover_cache) {
                 cover_path = cache_cover_dedup(&sidecar, covers, cover_cache);
             }
         }
@@ -472,7 +708,7 @@ pub(super) fn parse_year_str(raw: &str) -> Option<i64> {
 pub(super) fn cache_cover_dedup(
     bytes: &[u8],
     covers: &Path,
-    cover_cache: Option<&Mutex<HashMap<String, String>>>,
+    cover_cache: Option<&CoverScanCache>,
 ) -> Option<String> {
     if bytes.is_empty() || bytes.len() > 20 * 1024 * 1024 {
         return None;
@@ -489,65 +725,69 @@ pub(super) fn cache_cover_dedup(
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
 
-    if let Some(cache_mutex) = cover_cache {
-        if let Ok(cache) = cache_mutex.lock() {
-            if let Some(existing_path) = cache.get(&key) {
-                return Some(existing_path.clone());
-            }
-        }
-    }
-
-    let path = covers.join(format!("{key}.jpg"));
-    if path.parent() != Some(covers) {
-        return None;
-    }
-    let path_str = path.to_string_lossy().to_string();
-    let already_valid = fs::metadata(&path)
-        .map(|m| m.is_file() && m.len() > 0)
-        .unwrap_or(false);
-    if !already_valid {
-        static COVER_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-        let mut encoded_ok = false;
-        if let Ok(decoded) = image::load_from_memory(bytes) {
-            let resized = decoded.thumbnail(512, 512).to_rgb8();
-            let seq = COVER_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-            let tmp_path = covers.join(format!("{key}.{seq}.tmp"));
-            if let Ok(mut out_file) = fs::File::create(&tmp_path) {
-                let mut encoder =
-                    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out_file, 80);
-                if encoder.encode_image(&resized).is_ok() && fs::rename(&tmp_path, &path).is_ok() {
-                    encoded_ok = true;
-                } else {
-                    let _ = fs::remove_file(&tmp_path);
-                }
-            }
-        }
-        // Fallback: if image crate cannot decode an exotic JPEG variant but bytes
-        // are a valid small JPEG (starts with SOI 0xFF 0xD8 0xFF), write directly.
-        if !encoded_ok
-            && bytes.len() >= 3
-            && bytes.len() <= 1024 * 1024
-            && bytes[0] == 0xFF
-            && bytes[1] == 0xD8
-            && bytes[2] == 0xFF
-        {
-            let seq = COVER_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-            let tmp_path = covers.join(format!("{key}.{seq}.tmp"));
-            if fs::write(&tmp_path, bytes).is_ok() && fs::rename(&tmp_path, &path).is_ok() {
-                encoded_ok = true;
-            } else {
-                let _ = fs::remove_file(&tmp_path);
-            }
-        }
-        if !encoded_ok {
+    let encode = || {
+        let path = covers.join(format!("{key}.jpg"));
+        if path.parent() != Some(covers) {
             return None;
         }
-    }
-
-    if let Some(cache_mutex) = cover_cache {
-        if let Ok(mut cache) = cache_mutex.lock() {
-            cache.insert(key, path_str.clone());
+        let path_str = path.to_string_lossy().to_string();
+        let already_valid = fs::metadata(&path)
+            .map(|m| m.is_file() && m.len() > 0)
+            .unwrap_or(false);
+        if !already_valid {
+            static COVER_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+            let mut encoded_ok = false;
+            match decode_cover_bounded(bytes) {
+                BoundedDecodeResult::Decoded(decoded) => {
+                    let resized = decoded.thumbnail(512, 512).to_rgb8();
+                    let seq = COVER_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+                    let tmp_path = covers.join(format!("{key}.{seq}.tmp"));
+                    if let Ok(mut out_file) = fs::File::create(&tmp_path) {
+                        let mut encoder =
+                            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out_file, 80);
+                        if encoder.encode_image(&resized).is_ok()
+                            && fs::rename(&tmp_path, &path).is_ok()
+                        {
+                            encoded_ok = true;
+                        } else {
+                            let _ = fs::remove_file(&tmp_path);
+                        }
+                    }
+                }
+                BoundedDecodeResult::RejectedDimensions { .. } => {
+                    // Never fall back to storing raw bytes for images exceeding decode limits.
+                    return None;
+                }
+                BoundedDecodeResult::DecodeFailed => {
+                    // Fallback: if image crate cannot decode an exotic JPEG variant but bytes
+                    // are a valid small JPEG (starts with SOI 0xFF 0xD8 0xFF), write directly.
+                    if bytes.len() >= 3
+                        && bytes.len() <= 1024 * 1024
+                        && bytes[0] == 0xFF
+                        && bytes[1] == 0xD8
+                        && bytes[2] == 0xFF
+                    {
+                        let seq = COVER_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+                        let tmp_path = covers.join(format!("{key}.{seq}.tmp"));
+                        if fs::write(&tmp_path, bytes).is_ok()
+                            && fs::rename(&tmp_path, &path).is_ok()
+                        {
+                            encoded_ok = true;
+                        } else {
+                            let _ = fs::remove_file(&tmp_path);
+                        }
+                    }
+                }
+            }
+            if !encoded_ok {
+                return None;
+            }
         }
+        Some(path_str)
+    };
+
+    match cover_cache {
+        Some(cache) => cache.resolve_cover(&key, encode),
+        None => encode(),
     }
-    Some(path_str)
 }

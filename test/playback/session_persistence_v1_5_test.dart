@@ -235,7 +235,15 @@ void main() {
     final existing = rust.Track(id: 42, title: 'Indexed', path: file.path,
         fileModified: 1, addedAt: 1, playCount: 0);
     final library = List<rust.Track>.unmodifiable([existing]);
-    final external = ExternalAudio(() async => library, ctrl.playTrackList);
+    final external = ExternalAudio(
+      (lookup) async {
+        for (final track in library) {
+          if (p.equals(track.path, lookup)) return track;
+        }
+        return null;
+      },
+      ctrl.playTrackList,
+    );
     addTearDown(external.dispose);
     await external.open(file.path);
     await Future<void>.delayed(Duration.zero);
