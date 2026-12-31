@@ -5,10 +5,10 @@
 <p align="center"><strong>Android ve Windows için açık kaynaklı müzik çalar. Arşivini çevrimdışı, reklamsız ve hesap açmadan dinle.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/download/v1.6.1/Lirvelo-v1.6.1-Android-arm64.apk"><img src="docs/readme/brand/android.svg" width="36%" alt="Android APK dosyasını indir"></a>
-  <a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/download/v1.6.1/Lirvelo-v1.6.1-Windows-x64-Setup.exe"><img src="docs/readme/brand/windows.svg" width="36%" alt="Windows kurulum dosyasını indir"></a>
+  <a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/download/v1.7.0/Lirvelo-v1.7.0-Android-arm64.apk"><img src="docs/readme/brand/android.svg" width="36%" alt="Android APK dosyasını indir"></a>
+  <a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/download/v1.7.0/Lirvelo-v1.7.0-Windows-x64-Setup.exe"><img src="docs/readme/brand/windows.svg" width="36%" alt="Windows kurulum dosyasını indir"></a>
 </p>
-<p align="center"><sub>Android 8.0+ (ARM64) · Windows 10/11 (x64) · <a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/tag/v1.6.1">v1.6.1</a> · <a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/latest">Son sürüm</a></sub></p>
+<p align="center"><sub>Android 8.0+ (ARM64) · Windows 10/11 (x64) · <a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/tag/v1.7.0">v1.7.0</a> · <a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/latest">Son sürüm</a></sub></p>
 
 ## Android ve Windows
 
@@ -18,7 +18,7 @@
 
 ![Windows masaüstü uygulamasında albüm ızgarası ve sabit oynatıcı çubuğu](docs/readme/screenshots/windows-albums.webp)
 
-<p align="center"><sub>Albümlere çalan parçanın kapağının yanında göz at, oynatma kontrollerine her an ulaş.</sub></p>
+<p align="center"><sub>Arşivinde gezinirken çalan parçanın kapağı solda, oynatma kontrolleri altta kalsın.</sub></p>
 
 ## Beş oynatıcı teması
 
@@ -68,10 +68,10 @@ Arşivin ve çalma listelerin cihazında kalır. Lirvelo reklam göstermez, kull
 
 **Android** için APK dosyasını aç. F-Droid veya IzzyOnDroid kullanıyorsan etkin depolarında `com.lirvelo.app` paketini ara. Yayın tarihleri ve imzalar değişebildiği için güncellemeleri aynı kaynaktan al.
 
-**Windows** için aynı sürümün [SHA256SUMS.txt](https://github.com/BoynuzluKitsune/Lirvelo/releases/download/v1.6.1/SHA256SUMS.txt) dosyasını indir. İndirilenler klasöründe PowerShell’i açıp dosya adını indirdiğin sürüme göre düzenleyerek şu komutu çalıştır.
+**Windows** için aynı sürümün [SHA256SUMS.txt](https://github.com/BoynuzluKitsune/Lirvelo/releases/download/v1.7.0/SHA256SUMS.txt) dosyasını indir. İndirilenler klasöründe PowerShell’i açıp dosya adını indirdiğin sürüme göre düzenleyerek şu komutu çalıştır.
 
 ```powershell
-Get-FileHash .\Lirvelo-v1.6.1-Windows-x64-Setup.exe -Algorithm SHA256
+Get-FileHash .\Lirvelo-v1.7.0-Windows-x64-Setup.exe -Algorithm SHA256
 ```
 
 İmzalanmamış kurulum dosyası için SmartScreen uyarı verebilir. Yalnızca kaynağa güveniyorsan ve SHA-256 değerinin tamamı dosyanın listedeki değeriyle eşleşiyorsa kuruluma devam et.
@@ -79,12 +79,12 @@ Get-FileHash .\Lirvelo-v1.6.1-Windows-x64-Setup.exe -Algorithm SHA256
 </details>
 
 <details>
-<summary><strong>v1.6.1’de neler yeni?</strong></summary>
+<summary><strong>v1.7.0’da neler yeni?</strong></summary>
 
-- **Yedekleri geri yüklemeden önce incele.** Yedeğin içindeki parça, çalma listesi ve favori sayılarını görebilirsin. Onay verdiğinde Lirvelo önce mevcut arşivinin yerel bir yedeğini alır.
-- **Windows’ta dosyaları aynı pencerede aç.** Lirvelo açıkken Dosya Gezgini’nden açtığın ses dosyası mevcut pencereye gönderilir.
-- **Android Auto’da aynı arşiv filtrelerini kullan.** Minimum parça süresi, hariç tuttuğun klasörler ve kopyaları gizleme tercihin araçta gezinirken ve arama yaparken de geçerli.
-- **Dinleme süresi daha doğru hesaplanıyor.** Parçayı ileri sardığında atladığın süre artık dinleme istatistiklerine eklenmez. Harici dosyalar ve arşiv parçaları aynı sıradaysa Lirvelo arşiv parçalarını sonraki oturum için saklar.
+- **Arşivde kaldığın yeri bul.** Android’de her sekme, kaydırdığın konumu hatırlıyor. Windows’ta yan panelin genişliğini değiştirdiğinde albümler yeniden diziliyor ve baktığın yer korunuyor.
+- **Oynatıcıyı seçmeden önce gör.** Ayarlar’da beş oynatıcı düzenini ve on renk paletini karşılaştır. Parçada ileri geri sarmak için yeni analog cetveli, yarı saydam bir görünüm için Liquid Glass’ı deneyebilirsin.
+- **Şarkı sözlerini kendi hızında oku.** Başka bir kıtaya kaydırdığında otomatik takip duruyor. Hazır olduğunda çalan satıra dönebilirsin.
+- **Kaldığın saniyeden devam et.** Sıradaki bazı dosyalara geçici olarak erişilemese bile Lirvelo dinlediğin konumu hatırlıyor. Widget’tan karıştırma ve otomatik devam da artık kopyaları gizleme tercihine uyuyor.
 
 [Tüm değişiklikler (İngilizce)](CHANGELOG.md)
 

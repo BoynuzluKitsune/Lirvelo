@@ -5,10 +5,10 @@
 <p align="center"><strong>An open-source music player for your local files. Listen offline, without ads or an account.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/download/v1.6.1/Lirvelo-v1.6.1-Android-arm64.apk"><img src="docs/readme/brand/android.svg" width="36%" alt="Download Android APK"></a>
-  <a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/download/v1.6.1/Lirvelo-v1.6.1-Windows-x64-Setup.exe"><img src="docs/readme/brand/windows.svg" width="36%" alt="Download Windows EXE"></a>
+  <a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/download/v1.7.0/Lirvelo-v1.7.0-Android-arm64.apk"><img src="docs/readme/brand/android.svg" width="36%" alt="Download Android APK"></a>
+  <a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/download/v1.7.0/Lirvelo-v1.7.0-Windows-x64-Setup.exe"><img src="docs/readme/brand/windows.svg" width="36%" alt="Download Windows EXE"></a>
 </p>
-<p align="center"><sub>Android 8.0+ (ARM64) · Windows 10/11 (x64) · <a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/tag/v1.6.1">v1.6.1</a> · <a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/latest">Latest release</a></sub></p>
+<p align="center"><sub>Android 8.0+ (ARM64) · Windows 10/11 (x64) · <a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/tag/v1.7.0">v1.7.0</a> · <a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/latest">Latest release</a></sub></p>
 
 ## Android and Windows
 
@@ -68,10 +68,10 @@ Your library and playlists stay on your device. Lirvelo has no ads, trackers or 
 
 **Android** · Open the APK to install it. If you use F-Droid or IzzyOnDroid, search your enabled repositories for `com.lirvelo.app`. Availability varies. Keep the same update source because signing keys can differ.
 
-**Windows** · Download [SHA256SUMS.txt](https://github.com/BoynuzluKitsune/Lirvelo/releases/download/v1.6.1/SHA256SUMS.txt) from the same release. In your Downloads folder, run this PowerShell command with the filename you downloaded.
+**Windows** · Download [SHA256SUMS.txt](https://github.com/BoynuzluKitsune/Lirvelo/releases/download/v1.7.0/SHA256SUMS.txt) from the same release. In your Downloads folder, run this PowerShell command with the filename you downloaded.
 
 ```powershell
-Get-FileHash .\Lirvelo-v1.6.1-Windows-x64-Setup.exe -Algorithm SHA256
+Get-FileHash .\Lirvelo-v1.7.0-Windows-x64-Setup.exe -Algorithm SHA256
 ```
 
 SmartScreen may flag the unsigned installer. Proceed only if you trust the source and the entire SHA-256 hash matches the entry for your file.
@@ -79,12 +79,12 @@ SmartScreen may flag the unsigned installer. Proceed only if you trust the sourc
 </details>
 
 <details>
-<summary><strong>What’s new in v1.6.1</strong></summary>
+<summary><strong>What’s new in v1.7.0</strong></summary>
 
-- **Preview a backup before restoring it.** Check the counts for tracks, playlists and favorites. Once you confirm, Lirvelo saves a local safety copy of your current library before restoring the backup.
-- **Open files in the same Windows player.** If Lirvelo is running, opening an audio file from File Explorer sends it to the existing window.
-- **Take your library filters into Android Auto.** Browsing and search now respect your minimum track length, excluded folders and duplicate settings.
-- **Keep listening history accurate.** Seeking forward no longer counts skipped time as listening time. When a queue mixes external files with library tracks, Lirvelo saves the library tracks for your next session.
+- **Find your place in the library.** Android remembers where you scrolled in each tab. On Windows, resize the side panel and the album grid adjusts without losing your place.
+- **Preview your player.** Compare five layouts and ten color palettes in Settings. Try the new Analog Ruler for seeking, or turn on Liquid Glass for a translucent finish.
+- **Read lyrics at your own pace.** Scroll to another verse without the current line pulling you back. Resume synced scrolling when you’re ready.
+- **Pick up where you left off.** Lirvelo remembers your playback position even when some tracks in the queue are temporarily unavailable. Widget shuffle and auto-continue now respect your duplicate filter.
 
 [Full changelog](CHANGELOG.md)
 
