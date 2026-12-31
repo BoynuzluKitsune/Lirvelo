@@ -10,6 +10,16 @@
 </p>
 <p align="center"><sub>Android 8.0+ (ARM64) · Windows 10/11 (x64) · <a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/tag/v1.6.1">v1.6.1</a> · <a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/latest">Son sürüm</a></sub></p>
 
+## Android ve Windows
+
+![Android arşiv, albüm kapağı ve senkronize şarkı sözü ekranları](docs/readme/screenshots/android-gallery.webp)
+
+<p align="center"><sub>Arşiv · Şimdi Çalıyor · Senkronize Sözler</sub></p>
+
+![Windows masaüstü uygulamasında albüm ızgarası ve sabit oynatıcı çubuğu](docs/readme/screenshots/windows-albums.webp)
+
+<p align="center"><sub>Albümlere çalan parçanın kapağının yanında göz at, oynatma kontrollerine her an ulaş.</sub></p>
+
 ## Beş oynatıcı teması
 
 ![Android’de beş farklı oynatıcı görünümü](docs/readme/brand/player-themes.png)
@@ -49,7 +59,7 @@ Android ve Windows’ta tek bir dosyayı arşivine eklemeden dinleyebilirsin. Wi
 
 ## Gizlilik
 
-Arşivin ve çalma listelerin cihazında kalır. Lirvelo reklam göstermez, kullanım verisi toplamaz. İnternette şarkı sözü ve parça bilgisi aramak ya da bağlantıdan çalma listesi almak için iznin gerekir. Bu işlemler HTTPS üzerinden yapılır.
+Arşivin ve çalma listelerin cihazında kalır. Lirvelo reklam göstermez, kullanım verisi toplamaz. İnternette şarkı sözü ve parça bilgisi aramak ya da bağlantıdan çalma listesi almak için iznin gerekir. Bu işlemler HTTPS üzerinden yapılır. Ayrıntılar için [PRIVACY.md](PRIVACY.md) dosyasına bak.
 
 ## Kurulum ve sürümler
 
@@ -79,6 +89,8 @@ Get-FileHash .\Lirvelo-v1.6.1-Windows-x64-Setup.exe -Algorithm SHA256
 [Tüm değişiklikler (İngilizce)](CHANGELOG.md)
 
 </details>
+
+<a name="build-from-source"></a>
 
 <details>
 <summary><strong>Kaynaktan derleme</strong></summary>

@@ -196,9 +196,7 @@ void main() {
         expect(activeText.style?.fontWeight, FontWeight.w700);
 
         // The scroll view must have automatically scrolled down from 0.0.
-        final scrollView = tester.widget<SingleChildScrollView>(
-          find.byType(SingleChildScrollView),
-        );
+        final scrollView = tester.widget<ListView>(find.byType(ListView));
         expect(scrollView.controller!.offset, greaterThan(100.0));
       },
     );
@@ -267,9 +265,19 @@ void main() {
 
         await tester.pumpAndSettle();
 
-        expect(find.byType(ShaderMask), findsOneWidget);
+        final maskFinder = find.byKey(const Key('lyrics_edge_fade_mask'));
+        expect(maskFinder, findsOneWidget);
+        expect(
+          tester.widget<ShaderMask>(maskFinder).blendMode,
+          BlendMode.dstIn,
+        );
+        expect(find.byKey(const Key('lyrics_edge_fade_top')), findsNothing);
+        expect(
+          find.byKey(const Key('lyrics_edge_fade_bottom')),
+          findsNothing,
+        );
 
-        final scrollRect = tester.getRect(find.byType(SingleChildScrollView));
+        final scrollRect = tester.getRect(find.byType(ListView));
         final activeFinder = find.text(lines[18].text);
         expect(activeFinder, findsOneWidget);
         final activeRect = tester.getRect(activeFinder);

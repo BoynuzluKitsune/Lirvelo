@@ -60,6 +60,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   bool _initialized = false;
   bool _sessionRestored = false;
   bool _notificationPermissionPrompted = false;
+  Future<void>? _notificationPermissionRequest;
 
   static const Duration positionSaveCadence = Duration(seconds: 60);
 
@@ -70,6 +71,14 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   bool? _lastSavedShuffle;
   RepeatMode? _lastSavedRepeatMode;
   bool _hasWrittenStructuralSnapshot = false;
+  // QueueManager replaces its immutable snapshot on every queue edit.
+  List<rust.Track>? _baselineQueue;
+  // Non-null only while a partial restore still refers to the original revision.
+  List<int>? _diskSlots;
+  int _snapshotAttempt = 0;
+  bool _retrySnapshot = false;
+  int _baselineVersion = 0;
+  Future<void>? _pendingSnapshot;
 
   @protected
   Future<PlaybackBackend> createBackend(String dbPath) => JustAudioBackend.init(
@@ -161,11 +170,6 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     if (current.currentTrack != null) {
       _applyReplayGain();
     }
-    if (_sessionStore != null &&
-        _sessionStore!.committedRevision > 0 &&
-        current.queue.isNotEmpty) {
-      _recordStructuralBaseline(current);
-    }
     _updateWidgetDataIfNeeded(current, force: true);
     unawaited(_consumePendingWidgetAction());
     unawaited(_syncInitialWidgetProgressState());
@@ -256,9 +260,44 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
         shuffle: wasShuffled,
         preserveOrderWhenShuffled: wasShuffled,
       );
+      if (!_disposed &&
+          snapshot != null &&
+          _sessionStore!.committedRevision > 0) {
+        _adoptRestoredQueue(_backend!.currentState, tracks, snapshot);
+      }
     } catch (e, st) {
       appLog('PlaybackController', 'Failed to restore playback state: $e\n$st');
     }
+  }
+
+  void _adoptRestoredQueue(
+    PlaybackStateData data,
+    List<rust.Track> resolved,
+    PlaybackSession disk,
+  ) {
+    if (data.queue.length != resolved.length ||
+        data.isShuffleEnabled != disk.shuffle ||
+        data.repeatMode != disk.repeatMode) {
+      return;
+    }
+    // getTracksByIds retains order and every occurrence of each available ID.
+    // Match occurrences, not just IDs, so a temporarily missing volume does
+    // not force a destructive rewrite of the on-disk queue on pause.
+    final ids = disk.queueTrackIds;
+    final slots = resolved.length == ids.length ? null : <int>[];
+    var slot = 0;
+    for (var i = 0; i < resolved.length; i++) {
+      final id = resolved[i].id.toInt();
+      if (id < 0 || data.queue[i].id != id) return;
+      while (slot < ids.length && ids[slot] != id) {
+        slot++;
+      }
+      if (slot >= ids.length) return;
+      slots?.add(slot);
+      slot++;
+    }
+    _recordStructuralBaseline(data);
+    _diskSlots = slots;
   }
 
   void _initLifecycleFlush() {
@@ -311,10 +350,11 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     _backend?.setAutoContinueTrackFetcher((excludeIds) async {
       if (_disposed || _dbPath == null) return const [];
       try {
-        final all = await rust.searchTracks(dbPath: _dbPath!, query: '');
-        if (_disposed) return all;
+        // Both play-all entry points start from the same unfiltered library.
+        final all = await loadWidgetLibraryTracks(_dbPath!);
+        if (_disposed || !ref.mounted) return const [];
         final filter = ref.read(libraryFilterProvider);
-        return all.where(filter.isTrackAllowed).toList(growable: false);
+        return filter.applyToLibraryTracks(all);
       } catch (e) {
         appLog('PlaybackController', 'autoContinue fetcher failed: $e');
         return const [];
@@ -349,7 +389,21 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
       );
       unawaited(_backend?.setPlaybackSpeed(s.playbackSpeed));
       if (s.isLoaded) {
-        unawaited(_backend?.setDspBypassed(s.disableBuiltInDsp));
+        final bypassed = s.disableBuiltInDsp;
+        final future = _backend?.setDspBypassed(bypassed);
+        if (future != null) {
+          unawaited(
+            future.then((_) {
+              if (!_disposed && !bypassed) {
+                unawaited(
+                  ref
+                      .read(equalizerControllerProvider.notifier)
+                      .refreshDeviceInfo(),
+                );
+              }
+            }),
+          );
+        }
       }
       if (s.isLoaded &&
           _backend != null &&
@@ -381,7 +435,16 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
       isAndroid: Platform.isAndroid,
       disableBuiltInDsp: settings.disableBuiltInDsp,
     );
-    unawaited(_backend!.setAndroidAudioOffloadActive(desired));
+    final future = _backend!.setAndroidAudioOffloadActive(desired);
+    unawaited(
+      future.then((_) {
+        if (!_disposed && !desired) {
+          unawaited(
+            ref.read(equalizerControllerProvider.notifier).refreshDeviceInfo(),
+          );
+        }
+      }),
+    );
   }
 
   void _initWidgetSyncListeners() {
@@ -629,7 +692,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
       final rawTracks = await loadWidgetLibraryTracks(_dbPath!);
       if (_disposed) return;
       final filter = ref.read(libraryFilterProvider);
-      final allowed = rawTracks.where(filter.isTrackAllowed).toList();
+      final allowed = filter.applyToLibraryTracks(rawTracks);
       if (allowed.isNotEmpty) {
         await playShuffled(allowed);
       }
@@ -742,6 +805,9 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   void _recordStructuralBaseline(PlaybackStateData data) {
     final projected = projectPersistableSession(data);
     if (projected == null) return;
+    _baselineVersion++;
+    _diskSlots = null;
+    _baselineQueue = data.queue;
     _lastSavedPersistentIds = projected.queueTrackIds;
     _lastSavedShuffle = data.isShuffleEnabled;
     _lastSavedRepeatMode = data.repeatMode;
@@ -749,6 +815,11 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   }
 
   bool _hasStructuralChange(PlaybackStateData data) {
+    if (identical(_baselineQueue, data.queue)) {
+      return data.isShuffleEnabled != _lastSavedShuffle ||
+          data.repeatMode != _lastSavedRepeatMode;
+    }
+    _baselineQueue = null;
     final projected = projectPersistableSession(data);
     if (projected == null) return false;
     if (!_hasWrittenStructuralSnapshot ||
@@ -762,6 +833,7 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
     for (var i = 0; i < projected.queueTrackIds.length; i++) {
       if (projected.queueTrackIds[i] != prevIds[i]) return true;
     }
+    _baselineQueue = data.queue;
     return false;
   }
 
@@ -773,11 +845,9 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   }
 
   void _schedulePositionSave(PlaybackStateData data, {required bool immediate}) {
-    final projected = projectPersistableSession(data);
-    if (_disposed ||
-        _dbPath == null ||
-        projected == null ||
-        projected.queueTrackIds.isEmpty) {
+    if (_disposed || _dbPath == null || data.queue.isEmpty) return;
+    if (!identical(_baselineQueue, data.queue) &&
+        projectPersistableSession(data) == null) {
       return;
     }
 
@@ -815,6 +885,16 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   }
 
   Future<void> _savePositionState(PlaybackStateData data) async {
+    final baselineVersion = _baselineVersion;
+    while (_pendingSnapshot != null) {
+      await _pendingSnapshot;
+      if (_disposed || baselineVersion != _baselineVersion) return;
+    }
+    // Retry only on a real checkpoint, never on every position tick.
+    if (_retrySnapshot) {
+      await _saveState(data);
+      return;
+    }
     final projected = projectPersistableSession(data);
     if (_disposed ||
         _dbPath == null ||
@@ -823,10 +903,16 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
         !projected.currentIsPersistent) {
       return;
     }
+    final slots = _diskSlots;
+    if (slots != null &&
+        !identical(_baselineQueue, data.queue) &&
+        !listEquals(projected.queueTrackIds, _lastSavedPersistentIds)) {
+      return;
+    }
     try {
       await writeSessionPosition(
         trackId: projected.trackId,
-        currentIndex: projected.currentIndex,
+        currentIndex: slots?[projected.currentIndex] ?? projected.currentIndex,
         positionMs: projected.positionMs,
       );
     } catch (e, st) {
@@ -837,6 +923,10 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
   Future<void> _saveState(PlaybackStateData data) async {
     final projected = projectPersistableSession(data);
     if (_disposed || _dbPath == null || projected == null) return;
+    final attempt = ++_snapshotAttempt;
+    _retrySnapshot = false;
+    final done = Completer<void>();
+    _pendingSnapshot = done.future;
     try {
       await writeSessionSnapshot(
         PlaybackSession(
@@ -849,26 +939,56 @@ class PlaybackController extends AsyncNotifier<PlaybackStateData> {
         ),
       );
     } catch (e, st) {
+      if (attempt == _snapshotAttempt) _retrySnapshot = true;
       appLog('PlaybackController', '_saveState failed: $e', e, st);
+    } finally {
+      if (identical(_pendingSnapshot, done.future)) {
+        _pendingSnapshot = null;
+      }
+      done.complete();
     }
   }
 
   @protected
   bool get supportsNotificationPermission => Platform.isAndroid;
 
-  Future<void> requestNotificationPermission() async {
-    if (!supportsNotificationPermission || _notificationPermissionPrompted) {
-      return;
+  Future<void> requestNotificationPermission() {
+    if (_disposed ||
+        !supportsNotificationPermission ||
+        _notificationPermissionPrompted) {
+      return Future<void>.value();
     }
-    _notificationPermissionPrompted = true;
+    final inFlight = _notificationPermissionRequest;
+    if (inFlight != null) {
+      return inFlight;
+    }
+    final request = _performNotificationPermissionRequest();
+    _notificationPermissionRequest = request;
+    return request;
+  }
+
+  Future<void> _performNotificationPermissionRequest() async {
     try {
-      await _nativeLibraryChannel.invokeMethod<String>(
+      final status = await _nativeLibraryChannel.invokeMethod<String>(
         'requestNotificationPermission',
       );
+      if (!_disposed &&
+          (status == 'granted' ||
+              status == 'denied' ||
+              status == 'permanentlyDenied')) {
+        _notificationPermissionPrompted = true;
+      }
     } on MissingPluginException {
-      // Ignore on unsupported platforms/tests.
+      // Headless startup (e.g. WidgetActionActivity) has no MainActivity.
+    } on PlatformException catch (e) {
+      appLog(
+        'PlaybackController',
+        'requestNotificationPermission deferred: ${e.code}',
+      );
     } catch (e) {
       appLog('PlaybackController', 'requestNotificationPermission failed: $e');
+    } finally {
+      _notificationPermissionRequest = null;
     }
   }
 

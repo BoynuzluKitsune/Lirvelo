@@ -26,8 +26,27 @@ import 'package:lirvelo/ui/components/motion_routes.dart';
 import 'package:lirvelo/ui/components/motion_tween.dart';
 import 'package:lirvelo/ui/components/playback_motion.dart';
 import 'package:lirvelo/ui/components/record_print.dart';
+import 'package:lirvelo/ui/components/waveform_seekbar.dart';
 import 'package:lirvelo/ui/library/metadata_editor_dialog.dart';
+import 'package:lirvelo/ui/settings/now_playing_style_picker.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
+
+/// Responsive cover side for Classic vinyl layout (`VISUAL_IDENTITY.md` §5):
+/// `min((width - 48) / 1.14, 0.46 * safeHeight, 440)`.
+double nowPlayingVinylCoverSide({
+  required double width,
+  required double safeHeight,
+  double minSide = 96.0,
+}) {
+  final widthBound = math.max(48.0, (width - 48.0) / 1.14);
+  final raw = math.min(widthBound, math.min(0.46 * safeHeight, 440.0));
+  return raw.clamp(math.min(minSide, widthBound), 440.0);
+}
+
+/// Returns true when the viewport height is tight or text scaling is large
+/// enough that cover+info should scroll while keeping core transport pinned.
+bool isShortNowPlayingViewport(double safeHeight, double textScale) =>
+    safeHeight < 600.0 || textScale >= 1.4;
 
 /// Format metadata chip helper shared across mobile & desktop layouts.
 String formatTrackAudioSpecs(rust_lib.Track? track) {
@@ -143,24 +162,65 @@ class NowPlayingStyleButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (!desktop) {
+      return IconButton(
+        key: const Key('mobile_np_style_btn'),
+        tooltip: strings.nowPlayingStyleTitle,
+        icon: Icon(ActionIcons.style, color: tokens.textColor, size: 22),
+        onPressed: () => showNowPlayingStyleSheet(
+          context: context,
+          ref: ref,
+          strings: strings,
+          tokens: tokens,
+        ),
+      );
+    }
     final current = ref.watch(
       appSettingsProvider.select((s) => s.nowPlayingStyle),
     );
     return PopupMenuButton<NowPlayingStyle>(
-      key: desktop
-          ? const Key('desktop_np_style_btn')
-          : const Key('mobile_np_style_btn'),
+      key: const Key('desktop_np_style_btn'),
       tooltip: strings.nowPlayingStyleTitle,
+      color: tokens.elevatedSurfaceColor.withValues(alpha: 1.0),
+      elevation: 8,
+      position: PopupMenuPosition.under,
+      offset: const Offset(0, 6),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(tokens.cardRadius),
+        side: BorderSide(
+          color: tokens.borderColor.withValues(alpha: 0.75),
+          width: 0.75,
+        ),
+      ),
       icon: Icon(ActionIcons.style, color: tokens.textColor, size: 22),
       onSelected: (style) =>
           ref.read(appSettingsProvider.notifier).setNowPlayingStyle(style),
       itemBuilder: (_) => [
         for (final style in NowPlayingStyle.values)
-          CheckedPopupMenuItem(
+          CheckedPopupMenuItem<NowPlayingStyle>(
             key: desktop ? Key('desktop_np_style_opt_${style.name}') : null,
             value: style,
             checked: current == style,
-            child: Text(strings.nowPlayingStyleName(style)),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                NowPlayingStylePreviewThumbnail(
+                  style: style,
+                  tokens: tokens,
+                  width: 36,
+                  height: 24,
+                  selected: current == style,
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    strings.nowPlayingStyleName(style),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
           ),
       ],
     );
@@ -197,14 +257,17 @@ class NowPlayingTopBar extends StatelessWidget {
       onVerticalDragCancel: actions.onDragCancel,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            SizedBox(
-              width: 96,
-              child: Align(
+        child: SizedBox(
+          height: 48,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Align(
                 alignment: Alignment.centerLeft,
                 child: IconButton(
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size.square(48),
+                  ),
                   icon: Icon(
                     Icons.keyboard_arrow_down_rounded,
                     size: 28,
@@ -214,75 +277,74 @@ class NowPlayingTopBar extends StatelessWidget {
                   tooltip: strings.close,
                 ),
               ),
-            ),
-            Flexible(
-              child: FittedBox(
-                key: const Key('now_playing_tab_pill'),
-                fit: BoxFit.scaleDown,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: pillSurfaceColor ?? tokens.surfaceColor,
-                    borderRadius: BorderRadius.circular(tokens.radiusPill),
-                    border: Border.all(
-                      color:
-                          pillBorderColor ??
-                          tokens.borderColor.withValues(alpha: 0.6),
-                      width: 0.75,
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 96),
+                child: Center(
+                  child: FittedBox(
+                    key: const Key('now_playing_tab_pill'),
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _TabPill(
+                          label: strings.coverTab,
+                          selected: topTab == 0,
+                          tokens: tokens,
+                          onTap: () => actions.onSelectTopTab(0),
+                        ),
+                        const SizedBox(width: 20),
+                        _TabPill(
+                          label: strings.lyricsTab,
+                          selected: topTab == 1,
+                          tokens: tokens,
+                          onTap: () => actions.onSelectTopTab(1),
+                        ),
+                      ],
                     ),
-                  ),
-                  padding: const EdgeInsets.all(3),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _TabPill(
-                        label: strings.coverTab,
-                        selected: topTab == 0,
-                        tokens: tokens,
-                        onTap: () => actions.onSelectTopTab(0),
-                      ),
-                      _TabPill(
-                        label: strings.lyricsTab,
-                        selected: topTab == 1,
-                        tokens: tokens,
-                        onTap: () => actions.onSelectTopTab(1),
-                      ),
-                    ],
                   ),
                 ),
               ),
-            ),
-            SizedBox(
-              width: 96,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: NowPlayingStyleButton(
-                      strings: strings,
-                      tokens: tokens,
-                    ),
-                  ),
-                  Expanded(
-                    child: IconButton(
-                      padding: EdgeInsets.zero,
-                      icon: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(ActionIcons.sleepTimer, color: tokens.textColor),
-                          SleepTimerBadge(
-                            key: const Key('sleep_timer_badge'),
-                            strings: strings,
-                            tokens: tokens,
-                          ),
-                        ],
+              Align(
+                alignment: Alignment.centerRight,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      width: 48,
+                      height: 48,
+                      child: NowPlayingStyleButton(
+                        strings: strings,
+                        tokens: tokens,
                       ),
-                      onPressed: actions.onShowSleepTimerSheet,
-                      tooltip: strings.menuSleepTimer,
                     ),
-                  ),
-                ],
+                    SizedBox(
+                      width: 48,
+                      height: 48,
+                      child: IconButton(
+                        padding: EdgeInsets.zero,
+                        icon: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              ActionIcons.sleepTimer,
+                              color: tokens.textColor,
+                            ),
+                            SleepTimerBadge(
+                              key: const Key('sleep_timer_badge'),
+                              strings: strings,
+                              tokens: tokens,
+                            ),
+                          ],
+                        ),
+                        onPressed: actions.onShowSleepTimerSheet,
+                        tooltip: strings.menuSleepTimer,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -304,20 +366,43 @@ class _TabPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: MotionSelectionSurface(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? tokens.accentColor : Colors.transparent,
-          borderRadius: BorderRadius.circular(tokens.radiusPill),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            color: selected ? tokens.onAccentColor : tokens.subtextColor,
+    final motion = LirveloMotionSpec.of(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+          child: IntrinsicWidth(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  label,
+                  style: tokens.bodyStyle(
+                    fontSize: 13.5,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: selected ? tokens.textColor : tokens.subtextColor,
+                  ),
+                ),
+                const SizedBox(height: 5),
+                AnimatedContainer(
+                  key: ValueKey('now_playing_tab_underline_$label'),
+                  duration: motion.tabSelection,
+                  curve: LirveloMotionSpec.curveStandard,
+                  height: 2,
+                  decoration: BoxDecoration(
+                    color: selected ? tokens.accentColor : Colors.transparent,
+                    borderRadius: BorderRadius.circular(1),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -325,7 +410,7 @@ class _TabPill extends StatelessWidget {
   }
 }
 
-class NowPlayingErrorBanner extends StatelessWidget {
+class NowPlayingErrorBanner extends ConsumerWidget {
   const NowPlayingErrorBanner({
     super.key,
     required this.message,
@@ -338,11 +423,12 @@ class NowPlayingErrorBanner extends StatelessWidget {
   final LirveloThemeTokens tokens;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final strings = ref.watch(stringsProvider);
     final errColor = Theme.of(context).colorScheme.error;
     return Container(
       margin: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
         color: errColor.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(10),
@@ -360,9 +446,27 @@ class NowPlayingErrorBanner extends StatelessWidget {
               style: TextStyle(fontSize: 12, color: tokens.textColor),
             ),
           ),
+          TextButton(
+            key: const Key('now_playing_error_rescan_btn'),
+            style: TextButton.styleFrom(
+              foregroundColor: tokens.accentColor,
+              visualDensity: VisualDensity.compact,
+              minimumSize: const Size(48, 40),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+            ),
+            onPressed: () {
+              unawaited(ref.read(libraryProvider.notifier).scan());
+              controller.clearError();
+            },
+            child: Text(
+              strings.rescanLibraryAction,
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+            ),
+          ),
           IconButton(
-            constraints: const BoxConstraints(),
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
             padding: EdgeInsets.zero,
+            tooltip: strings.close,
             icon: Icon(
               Icons.close_rounded,
               size: 16,
@@ -396,6 +500,7 @@ class NowPlayingCoverGestureStage extends StatefulWidget {
     this.artworkShadows,
     this.scaleWhenPaused = true,
     this.highRes = false,
+    this.onLongPress,
   });
 
   final double artworkSize;
@@ -414,6 +519,7 @@ class NowPlayingCoverGestureStage extends StatefulWidget {
   final List<BoxShadow>? artworkShadows;
   final bool scaleWhenPaused;
   final bool highRes;
+  final VoidCallback? onLongPress;
 
   @override
   State<NowPlayingCoverGestureStage> createState() =>
@@ -436,6 +542,12 @@ class _NowPlayingCoverGestureStageState
         onVerticalDragUpdate: widget.actions.onDragUpdate,
         onVerticalDragEnd: widget.actions.onDragEnd,
         onVerticalDragCancel: widget.actions.onDragCancel,
+        onLongPress: widget.onLongPress != null
+            ? () {
+                HapticFeedback.mediumImpact();
+                widget.onLongPress!();
+              }
+            : null,
         onHorizontalDragStart: (_) => _artworkDragDx = 0.0,
         onHorizontalDragUpdate: (details) {
           setState(() {
@@ -470,15 +582,28 @@ class _NowPlayingCoverGestureStageState
           ),
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final available = math.min(
-                widget.artworkSize,
-                math.min(constraints.maxWidth, constraints.maxHeight),
-              );
-              final showRecord =
+              final vinylPlatform =
                   widget.showVinyl &&
-                  defaultTargetPlatform == TargetPlatform.android &&
-                  available >= 180;
-              final size = showRecord ? available * .86 : available;
+                  defaultTargetPlatform == TargetPlatform.android;
+              final coverSide = vinylPlatform
+                  ? math
+                        .min(
+                          widget.artworkSize,
+                          math.min(
+                            constraints.maxWidth / 1.14,
+                            constraints.maxHeight,
+                          ),
+                        )
+                        .clamp(48.0, 440.0)
+                  : math
+                        .min(
+                          widget.artworkSize,
+                          math.min(constraints.maxWidth, constraints.maxHeight),
+                        )
+                        .clamp(48.0, 440.0);
+              final showRecord = vinylPlatform && coverSide >= 120.0;
+              final size = coverSide;
+              final sleeveWidth = showRecord ? coverSide * 1.14 : coverSide;
               final duration = motion.spatialMotionEnabled
                   ? motion.durationControl
                   : Duration.zero;
@@ -545,10 +670,11 @@ class _NowPlayingCoverGestureStageState
                   : framedCover;
               if (!showRecord) return cover;
               return VinylRecordSleeve(
-                width: available,
+                width: sleeveWidth,
                 coverSize: size,
                 isPlaying: widget.isPlaying,
                 labelColor: widget.tokens.accentColor,
+                spin: true,
                 onSlideTick: widget.actions.onArtworkLayoutChanged,
                 cover: cover,
               );
@@ -558,6 +684,13 @@ class _NowPlayingCoverGestureStageState
       ),
     );
   }
+}
+
+/// Returns true when [album] is non-empty and differs from [artist].
+bool shouldShowAlbumInSubtitle(String artist, String album) {
+  final a = artist.trim().toLowerCase();
+  final b = album.trim().toLowerCase();
+  return b.isNotEmpty && a != b;
 }
 
 class NowPlayingTrackMetaRow extends StatelessWidget {
@@ -572,6 +705,7 @@ class NowPlayingTrackMetaRow extends StatelessWidget {
     required this.strings,
     required this.tokens,
     required this.actions,
+    this.isPlaying = true,
     this.padding = const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
     this.titleFontSize,
     this.centered = false,
@@ -584,6 +718,7 @@ class NowPlayingTrackMetaRow extends StatelessWidget {
   final rust_lib.Track? track;
   final bool isFavorite;
   final bool isForeground;
+  final bool isPlaying;
   final AppStrings strings;
   final LirveloThemeTokens tokens;
   final NowPlayingViewActions actions;
@@ -620,7 +755,7 @@ class NowPlayingTrackMetaRow extends StatelessWidget {
         else
           MarqueeTitleText(
             text: title,
-            enabled: !tokens.reduceMotion && isForeground,
+            enabled: isPlaying && isForeground && !tokens.reduceMotion,
             style: tokens.displayStyle(
               fontSize: effectiveTitleSize,
               fontWeight: FontWeight.w700,
@@ -656,37 +791,39 @@ class NowPlayingTrackMetaRow extends StatelessWidget {
                 ),
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: Text(
-                '•',
-                style: TextStyle(
-                  fontSize: 13.5,
-                  color: tokens.subtextColor.withValues(alpha: 0.7),
+            if (shouldShowAlbumInSubtitle(artist, album)) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Text(
+                  '•',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    color: tokens.subtextColor.withValues(alpha: 0.7),
+                  ),
                 ),
               ),
-            ),
-            Flexible(
-              child: InkWell(
-                key: const Key('now_playing_album_tap'),
-                borderRadius: BorderRadius.circular(6),
-                onTap: track != null
-                    ? () => actions.onNavigateToAlbum(track!)
-                    : null,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 2),
-                  child: Text(
-                    album,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      color: tokens.subtextColor,
+              Flexible(
+                child: InkWell(
+                  key: const Key('now_playing_album_tap'),
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: track != null
+                      ? () => actions.onNavigateToAlbum(track!)
+                      : null,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Text(
+                      album,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        color: tokens.subtextColor,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
+            ],
           ],
         ),
       ],
@@ -696,13 +833,15 @@ class NowPlayingTrackMetaRow extends StatelessWidget {
       padding: padding,
       child: Row(
         children: [
-          if (!centered || !showTrailingActions) Expanded(child: metaColumn),
+          if (!showTrailingActions) Expanded(child: metaColumn),
           if (showTrailingActions) ...[
-            if (!centered) const SizedBox(width: 8),
             PlaybackMotion(
               key: ValueKey(track?.id),
               favorite: isFavorite,
               child: IconButton(
+                style: IconButton.styleFrom(
+                  minimumSize: const Size.square(48),
+                ),
                 icon: Icon(
                   isFavorite ? ActionIcons.favoriteOn : ActionIcons.favoriteOff,
                   color: isFavorite ? tokens.accentColor : tokens.subtextColor,
@@ -710,11 +849,16 @@ class NowPlayingTrackMetaRow extends StatelessWidget {
                 onPressed: track != null
                     ? () => actions.onToggleFavorite(track!.id.toInt())
                     : null,
-                tooltip: strings.tooltipFavorite,
+                tooltip: isFavorite
+                    ? strings.desktopFavoriteRemove
+                    : strings.desktopFavoriteAdd,
               ),
             ),
-            if (centered) Expanded(child: metaColumn),
+            const SizedBox(width: 4),
+            Expanded(child: metaColumn),
+            const SizedBox(width: 8),
             IconButton(
+              style: IconButton.styleFrom(minimumSize: const Size.square(48)),
               icon: Icon(ActionIcons.more, color: tokens.textColor),
               onPressed: actions.onShowMoreMenu,
               tooltip: strings.tooltipMore,
@@ -741,6 +885,7 @@ class NowPlayingTransportRow extends StatelessWidget {
     this.playButtonForeground,
     this.inactiveControlColor,
     this.coreOnly = false,
+    this.ringedPlayButton = false,
   });
 
   final bool isPlaying;
@@ -755,6 +900,7 @@ class NowPlayingTransportRow extends StatelessWidget {
   final Color? playButtonForeground;
   final Color? inactiveControlColor;
   final bool coreOnly;
+  final bool ringedPlayButton;
 
   @override
   Widget build(BuildContext context) {
@@ -762,18 +908,18 @@ class NowPlayingTransportRow extends StatelessWidget {
     final playFg = playButtonForeground ?? tokens.onAccentColor;
     final mutedCtrl =
         inactiveControlColor ?? tokens.subtextColor.withValues(alpha: 0.72);
-    final playHeight = compact ? 56.0 : 68.0;
-    final skipSize = compact ? 28.0 : 34.0;
-    final playIconSize = compact ? 28.0 : 34.0;
+    final playHeight = compact ? 54.0 : 64.0;
+    final skipSize = compact ? 26.0 : 32.0;
+    final playIconSize = compact ? 26.0 : 32.0;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
-        final narrow = compact || width < 288;
+        final narrow = width < 268;
         final inset = narrow ? 0.0 : ((width - 272) / 2).clamp(0.0, 20.0);
         final buttonConstraints = narrow
             ? const BoxConstraints.tightFor(width: 40, height: 40)
-            : null;
+            : const BoxConstraints(minWidth: 48, minHeight: 48);
         final buttonPadding = narrow ? EdgeInsets.zero : null;
 
         final buttonStyle = narrow
@@ -782,7 +928,7 @@ class NowPlayingTransportRow extends StatelessWidget {
                 minimumSize: const Size(40, 40),
                 padding: EdgeInsets.zero,
               )
-            : null;
+            : IconButton.styleFrom(minimumSize: const Size(48, 48));
 
         return Padding(
           padding: EdgeInsets.symmetric(
@@ -830,6 +976,23 @@ class NowPlayingTransportRow extends StatelessWidget {
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     color: playBg,
+                    border: ringedPlayButton
+                        ? Border.all(
+                            color: tokens.onAccentColor.withValues(alpha: 0.14),
+                            width: 1.0,
+                          )
+                        : null,
+                    boxShadow: ringedPlayButton
+                        ? [
+                            BoxShadow(
+                              color: Colors.black.withValues(
+                                alpha: tokens.isLight ? 0.14 : 0.28,
+                              ),
+                              blurRadius: 16,
+                              offset: const Offset(0, 6),
+                            ),
+                          ]
+                        : null,
                   ),
                   child: isLoading
                       ? Padding(
@@ -938,8 +1101,8 @@ class MinimalTransport extends StatelessWidget {
         strings: strings,
         tokens: tokens,
         coreOnly: true,
-        playButtonBackground: tokens.textColor,
-        playButtonForeground: tokens.backgroundColor,
+        playButtonBackground: tokens.accentColor,
+        playButtonForeground: tokens.onAccentColor,
       ),
       Row(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
@@ -1008,8 +1171,9 @@ class NowPlayingVolumeRow extends StatelessWidget {
       child: Row(
         children: [
           IconButton(
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
             iconSize: 20,
-            visualDensity: VisualDensity.compact,
             icon: Icon(
               volumeIcon,
               color: isMuted ? tokens.accentColor : tokens.subtextColor,
@@ -1031,6 +1195,7 @@ class NowPlayingVolumeRow extends StatelessWidget {
                 value: effectiveDisplay.clamp(0.0, 1.0),
                 min: 0.0,
                 max: 1.0,
+                semanticFormatterCallback: (v) => '${(v * 100).round()}%',
                 onChanged: controller.setVolume,
               ),
             ),
@@ -1124,37 +1289,46 @@ class _NowPlayingSwipeUpHintState extends State<NowPlayingSwipeUpHint> {
           widget.onTriggerSwipeUp();
         }
       },
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 16),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-          decoration: widget.plain
-              ? null
-              : BoxDecoration(
-                  color: widget.tokens.surfaceColor.withValues(alpha: 0.72),
-                  borderRadius: BorderRadius.circular(widget.tokens.radiusPill),
-                  border: Border.all(
-                    color: widget.tokens.borderColor.withValues(alpha: 0.65),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+        child: Center(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              decoration: widget.plain
+                  ? null
+                  : BoxDecoration(
+                      color: widget.tokens.surfaceColor.withValues(alpha: 0.72),
+                      borderRadius: BorderRadius.circular(
+                        widget.tokens.radiusPill,
+                      ),
+                      border: Border.all(
+                        color: widget.tokens.borderColor.withValues(alpha: 0.65),
+                      ),
+                    ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.keyboard_arrow_up_rounded,
+                    size: 16,
+                    color: widget.tokens.subtextColor,
                   ),
-                ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.keyboard_arrow_up_rounded,
-                size: 16,
-                color: widget.tokens.subtextColor,
+                  const SizedBox(width: 4),
+                  Text(
+                    widget.strings.nowPlayingSwipeUpShortQueue,
+                    style: widget.tokens.bodyStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: widget.tokens.subtextColor,
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 4),
-              Text(
-                widget.strings.nowPlayingSwipeUpShortQueue,
-                style: widget.tokens.bodyStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: widget.tokens.subtextColor,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -1176,55 +1350,20 @@ Widget _buildSheetGrabber(LirveloThemeTokens tokens) {
   );
 }
 
-Widget _buildMenuGroup({
-  required String title,
-  required List<Widget> items,
-  required LirveloThemeTokens tokens,
-}) {
-  return Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
-        child: Text(
-          title.toUpperCase(),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 0.6,
-            color: tokens.subtextColor,
-          ),
-        ),
+Widget _buildFramelessSectionHeader(String title, LirveloThemeTokens tokens) {
+  return Padding(
+    padding: const EdgeInsets.fromLTRB(4, 16, 4, 4),
+    child: Text(
+      title.toUpperCase(),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: tokens.bodyStyle(
+        fontSize: 11.5,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 1.6,
+        color: tokens.accentColor,
       ),
-      Material(
-        color: tokens.elevatedSurfaceColor.withValues(alpha: 0.55),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(tokens.radiusMd),
-          side: BorderSide(
-            color: tokens.borderColor.withValues(alpha: 0.55),
-            width: 0.75,
-          ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (int i = 0; i < items.length; i++) ...[
-              if (i > 0)
-                Divider(
-                  height: 1,
-                  indent: 14,
-                  endIndent: 14,
-                  color: tokens.borderColor.withValues(alpha: 0.4),
-                ),
-              items[i],
-            ],
-          ],
-        ),
-      ),
-    ],
+    ),
   );
 }
 
@@ -1336,10 +1475,12 @@ void showNowPlayingQueueSheet(BuildContext parentContext, AppStrings strings) {
   showMotionBottomSheet<void>(
     context: parentContext,
     isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: tokens.backgroundColor,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
-    builder: (context) {
+    builder: (sheetCtx) {
       return Consumer(
         builder: (context, sheetRef, _) {
           final queue = sheetRef.watch(
@@ -1352,171 +1493,390 @@ void showNowPlayingQueueSheet(BuildContext parentContext, AppStrings strings) {
               (s) => s.value?.currentIndex ?? 0,
             ),
           );
+          final isPlaying = sheetRef.watch(
+            playbackControllerProvider.select(
+              (s) => s.value?.isPlaying ?? false,
+            ),
+          );
+          final isLoading = sheetRef.watch(
+            playbackControllerProvider.select(
+              (s) => s.value?.isLoading ?? false,
+            ),
+          );
+          final isShuffleEnabled = sheetRef.watch(
+            playbackControllerProvider.select(
+              (s) => s.value?.isShuffleEnabled ?? false,
+            ),
+          );
+          final repeatMode = sheetRef.watch(
+            playbackControllerProvider.select(
+              (s) => s.value?.repeatMode ?? RepeatMode.off,
+            ),
+          );
           final controller = sheetRef.read(playbackControllerProvider.notifier);
 
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildSheetGrabber(tokens),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '${strings.menuQueue} (${queue.length})',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: tokens.displayStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w600,
-                            color: tokens.textColor,
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.close_rounded, size: 20),
-                        onPressed: () => Navigator.pop(context),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  if (queue.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 32),
-                      child: Center(
-                        child: Text(
-                          strings.noTrackSelected,
-                          style: TextStyle(color: tokens.subtextColor),
-                        ),
-                      ),
-                    )
-                  else
-                    Flexible(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 360),
-                        child: ReorderableListView.builder(
-                          buildDefaultDragHandles: false,
-                          itemCount: queue.length,
-                          onReorderStart: (_) =>
-                              HapticFeedback.selectionClick(),
-                          onReorderItem: (oldIndex, newIndex) {
-                            controller.reorderQueue(oldIndex, newIndex);
-                          },
-                          itemBuilder: (context, index) {
-                            final item = queue[index];
-                            final isCurrent = index == currentIdx;
+          final activeTrack =
+              (queue.isNotEmpty && currentIdx >= 0 && currentIdx < queue.length)
+              ? queue[currentIdx]
+              : null;
+          final upcomingStart = activeTrack != null ? currentIdx + 1 : 0;
+          final upcoming = upcomingStart < queue.length
+              ? queue.sublist(upcomingStart)
+              : const <rust_lib.Track>[];
+          final hairline = Divider(
+            height: 1,
+            thickness: 0.6,
+            color: tokens.borderColor.withValues(alpha: 0.35),
+          );
+          final safeHeight =
+              MediaQuery.sizeOf(sheetCtx).height -
+              MediaQuery.paddingOf(sheetCtx).top;
 
-                            return Padding(
-                              key: ValueKey('queue_item_${item.id}_$index'),
-                              padding: const EdgeInsets.only(bottom: 4),
-                              child: Material(
-                                color: isCurrent
-                                    ? tokens.accentColor.withValues(alpha: 0.12)
-                                    : Colors.transparent,
-                                borderRadius: BorderRadius.circular(10),
-                                clipBehavior: Clip.antiAlias,
-                                child: ListTile(
-                                  dense: true,
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 2,
+          return SafeArea(
+            top: false,
+            child: SizedBox(
+              height: safeHeight,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Top bar: [v], Sıradaki, add-to-playlist, ⋮
+                  Padding(
+                    key: const Key('queue_sheet_header'),
+                    padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
+                    child: SizedBox(
+                      height: 48,
+                      child: Row(
+                        children: [
+                          IconButton(
+                            style: IconButton.styleFrom(
+                              minimumSize: const Size.square(48),
+                            ),
+                            tooltip: strings.close,
+                            icon: Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 28,
+                              color: tokens.textColor,
+                            ),
+                            onPressed: () => Navigator.pop(sheetCtx),
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              strings.nowPlayingSwipeUpShortQueue,
+                              key: const Key('queue_sheet_title'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: tokens.displayStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.3,
+                                color: tokens.textColor,
+                              ),
+                            ),
+                          ),
+                          if (queue.isNotEmpty)
+                            IconButton(
+                              key: const Key('queue_add_to_playlist_btn'),
+                              style: IconButton.styleFrom(
+                                minimumSize: const Size.square(48),
+                              ),
+                              tooltip: strings.addToPlaylist,
+                              icon: Icon(
+                                ActionIcons.addToPlaylist,
+                                color: tokens.textColor,
+                              ),
+                              onPressed: () => unawaited(
+                                showAddToPlaylistSheet(context, tracks: queue),
+                              ),
+                            ),
+                          PopupMenuButton<String>(
+                            key: const Key('queue_more_btn'),
+                            tooltip: strings.tooltipMore,
+                            icon: Icon(
+                              ActionIcons.more,
+                              color: tokens.textColor,
+                            ),
+                            onSelected: (action) {
+                              if (action == 'add_all' && queue.isNotEmpty) {
+                                unawaited(
+                                  showAddToPlaylistSheet(
+                                    context,
+                                    tracks: queue,
                                   ),
-                                  onTap: () => controller.skipTo(index),
-                                  leading: ArtworkThumbnail(
-                                    coverPath: item.coverPath,
-                                    sleeveName:
-                                        defaultTargetPlatform ==
-                                            TargetPlatform.android
-                                        ? ArtworkThumbnail.sleeveFor(
-                                            item.album,
-                                            item.title,
-                                          )
-                                        : null,
-                                    size: 44,
-                                    tokens: tokens,
-                                    radius: 8,
-                                    cacheWidth: 128,
-                                  ),
-                                  title: Row(
-                                    children: [
-                                      if (isCurrent) ...[
-                                        Icon(
-                                          ActionIcons.equalizer,
-                                          size: 15,
-                                          color: tokens.accentColor,
-                                        ),
-                                        const SizedBox(width: 5),
-                                      ],
-                                      Expanded(
-                                        child: Text(
-                                          item.title,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: isCurrent
-                                                ? tokens.accentColor
-                                                : tokens.textColor,
-                                            fontWeight: isCurrent
-                                                ? FontWeight.w600
-                                                : FontWeight.w500,
-                                            fontSize: 14,
-                                          ),
-                                        ),
+                                );
+                              } else if (action == 'clear_upcoming' &&
+                                  upcoming.isNotEmpty) {
+                                for (
+                                  var i = queue.length - 1;
+                                  i >= upcomingStart;
+                                  i--
+                                ) {
+                                  controller.removeFromQueue(i);
+                                }
+                              }
+                            },
+                            itemBuilder: (_) => [
+                              if (queue.isNotEmpty)
+                                PopupMenuItem(
+                                  value: 'add_all',
+                                  child: Text(strings.addToPlaylist),
+                                ),
+                              if (upcoming.isNotEmpty)
+                                PopupMenuItem(
+                                  value: 'clear_upcoming',
+                                  child: Text(strings.queueClearUpcoming),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  hairline,
+                  // Pinned non-draggable active track at top
+                  if (activeTrack != null) ...[
+                    Container(
+                      key: const Key('queue_pinned_active_track'),
+                      color: tokens.accentColor.withValues(alpha: 0.09),
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                      child: Row(
+                        children: [
+                          ArtworkThumbnail(
+                            coverPath: activeTrack.coverPath,
+                            sleeveName:
+                                defaultTargetPlatform == TargetPlatform.android
+                                ? ArtworkThumbnail.sleeveFor(
+                                    activeTrack.album,
+                                    activeTrack.title,
+                                  )
+                                : null,
+                            size: 46,
+                            tokens: tokens,
+                            radius: tokens.radiusSm,
+                            borderWidth: 0,
+                            borderColor: Colors.transparent,
+                            cacheWidth: 128,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  activeTrack.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: tokens
+                                      .textStyleFor(LirveloType.rowTitle)
+                                      .copyWith(
+                                        fontWeight: FontWeight.w700,
+                                        color: tokens.accentColor,
                                       ),
-                                    ],
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  activeTrack.artist?.isNotEmpty == true
+                                      ? activeTrack.artist!
+                                      : strings.unknownArtist,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: tokens.textStyleFor(
+                                    LirveloType.metadata,
                                   ),
-                                  subtitle: Text(
-                                    item.artist?.isNotEmpty == true
-                                        ? item.artist!
-                                        : strings.unknownArtist,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: tokens.subtextColor,
-                                      fontSize: 12,
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Icon(
+                            ActionIcons.equalizer,
+                            key: const Key('queue_active_eq_indicator'),
+                            size: 20,
+                            color: tokens.accentColor,
+                          ),
+                        ],
+                      ),
+                    ),
+                    hairline,
+                  ],
+                  // Upcoming tracks (reorderable)
+                  Expanded(
+                    child: queue.isEmpty
+                        ? Center(
+                            child: Text(
+                              strings.noTrackSelected,
+                              style: TextStyle(color: tokens.subtextColor),
+                            ),
+                          )
+                        : upcoming.isEmpty
+                        ? Center(
+                            child: Text(
+                              strings.queueEmptyUpcoming,
+                              style: TextStyle(color: tokens.subtextColor),
+                            ),
+                          )
+                        : ReorderableListView.builder(
+                            key: const Key('queue_upcoming_list'),
+                            buildDefaultDragHandles: false,
+                            itemCount: upcoming.length,
+                            onReorderStart: (_) =>
+                                HapticFeedback.selectionClick(),
+                            onReorderItem: (oldRel, newRel) {
+                              controller.reorderQueue(
+                                upcomingStart + oldRel,
+                                upcomingStart + newRel,
+                              );
+                            },
+                            itemBuilder: (context, relIndex) {
+                              final absIndex = upcomingStart + relIndex;
+                              final item = upcoming[relIndex];
+                              return Container(
+                                key: ValueKey(
+                                  'queue_item_${item.id}_$absIndex',
+                                ),
+                                decoration: BoxDecoration(
+                                  border: Border(
+                                    bottom: BorderSide(
+                                      color: tokens.borderColor.withValues(
+                                        alpha: 0.35,
+                                      ),
+                                      width: 0.6,
                                     ),
                                   ),
-                                  trailing: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      IconButton(
-                                        visualDensity: VisualDensity.compact,
-                                        icon: Icon(
-                                          Icons.close_rounded,
-                                          size: 18,
-                                          color: tokens.subtextColor,
+                                ),
+                                child: InkWell(
+                                  onTap: () => controller.skipTo(absIndex),
+                                  child: Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      16,
+                                      8,
+                                      4,
+                                      8,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        ArtworkThumbnail(
+                                          coverPath: item.coverPath,
+                                          sleeveName:
+                                              defaultTargetPlatform ==
+                                                  TargetPlatform.android
+                                              ? ArtworkThumbnail.sleeveFor(
+                                                  item.album,
+                                                  item.title,
+                                                )
+                                              : null,
+                                          size: 44,
+                                          tokens: tokens,
+                                          radius: tokens.radiusSm,
+                                          borderWidth: 0,
+                                          borderColor: Colors.transparent,
+                                          cacheWidth: 128,
                                         ),
-                                        onPressed: () =>
-                                            controller.removeFromQueue(index),
-                                      ),
-                                      ReorderableDragStartListener(
-                                        index: index,
-                                        child: SizedBox.square(
-                                          dimension: 40,
-                                          child: ColoredBox(
-                                            color: Colors.transparent,
-                                            child: Icon(
-                                              Icons.drag_handle_rounded,
-                                              size: 20,
-                                              color: tokens.subtextColor,
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Text(
+                                                item.title,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: tokens
+                                                    .textStyleFor(
+                                                      LirveloType.rowTitle,
+                                                    )
+                                                    .copyWith(
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                    ),
+                                              ),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                item.artist?.isNotEmpty == true
+                                                    ? item.artist!
+                                                    : strings.unknownArtist,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: tokens.textStyleFor(
+                                                  LirveloType.metadata,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        IconButton(
+                                          visualDensity: VisualDensity.compact,
+                                          tooltip:
+                                              strings.desktopRemoveFromQueue,
+                                          icon: Icon(
+                                            Icons.close_rounded,
+                                            size: 18,
+                                            color: tokens.subtextColor,
+                                          ),
+                                          onPressed: () => controller
+                                              .removeFromQueue(absIndex),
+                                        ),
+                                        ReorderableDragStartListener(
+                                          key: ValueKey(
+                                            'queue_drag_handle_$absIndex',
+                                          ),
+                                          index: relIndex,
+                                          child: SizedBox.square(
+                                            dimension: 44,
+                                            child: ColoredBox(
+                                              color: Colors.transparent,
+                                              child: Icon(
+                                                Icons.drag_handle_rounded,
+                                                size: 20,
+                                                color: tokens.subtextColor,
+                                              ),
                                             ),
                                           ),
                                         ),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                 ),
-                              ),
-                            );
-                          },
+                              );
+                            },
+                          ),
+                  ),
+                  // Persistent bottom transport zone
+                  hairline,
+                  Container(
+                    key: const Key('queue_bottom_transport'),
+                    color: tokens.backgroundColor,
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 20),
+                          child: RepaintBoundary(child: IsolatedSeekBar()),
                         ),
-                      ),
+                        NowPlayingTransportRow(
+                          isPlaying: isPlaying,
+                          isLoading: isLoading,
+                          isShuffleEnabled: isShuffleEnabled,
+                          repeatMode: repeatMode,
+                          controller: controller,
+                          strings: strings,
+                          tokens: tokens,
+                          compact: true,
+                        ),
+                        NowPlayingSwipeUpHint(
+                          plain: true,
+                          strings: strings,
+                          tokens: tokens,
+                          onTapQueue: () => Navigator.pop(sheetCtx),
+                          onTriggerSwipeUp: () => Navigator.pop(sheetCtx),
+                        ),
+                      ],
                     ),
+                  ),
                 ],
               ),
             ),
@@ -1647,7 +2007,7 @@ void showNowPlayingTrackInfoSheet(
                 children: [
                   Container(
                     decoration: BoxDecoration(
-                      color: tokens.elevatedSurfaceColor,
+                      color: tokens.elevatedSurfaceColor.withValues(alpha: 1.0),
                       borderRadius: BorderRadius.circular(tokens.radiusMd),
                       border: Border.all(
                         color: tokens.borderColor.withValues(alpha: 0.7),
@@ -1706,7 +2066,7 @@ void showNowPlayingTrackInfoSheet(
                   Container(
                     padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
                     decoration: BoxDecoration(
-                      color: tokens.elevatedSurfaceColor,
+                      color: tokens.elevatedSurfaceColor.withValues(alpha: 1.0),
                       borderRadius: BorderRadius.circular(tokens.radiusMd),
                       border: Border.all(
                         color: tokens.borderColor.withValues(alpha: 0.7),
@@ -1790,6 +2150,9 @@ void showNowPlayingMoreMenu({
   showMotionBottomSheet<void>(
     context: parentContext,
     isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    backgroundColor: tokens.surfaceColor,
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(
         top: Radius.circular(tokens.radiusLg),
@@ -1802,363 +2165,350 @@ void showNowPlayingMoreMenu({
       final headerAlbum = activeTrack?.album?.trim().isNotEmpty == true
           ? activeTrack!.album!.trim()
           : strings.unknownAlbum;
+      final headerSubtitle = shouldShowAlbumInSubtitle(headerArtist, headerAlbum)
+          ? '$headerArtist · $headerAlbum'
+          : headerArtist;
+      final hairline = Divider(
+        height: 1,
+        thickness: 0.6,
+        color: tokens.borderColor.withValues(alpha: 0.35),
+      );
+      final maxHeight = MediaQuery.sizeOf(sheetContext).height * 0.85;
 
       return SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _buildSheetGrabber(tokens),
-              if (activeTrack != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 2, 4, 14),
-                  child: Row(
-                    children: [
-                      ArtworkThumbnail(
-                        coverPath: activeTrack.coverPath,
-                        sleeveName:
-                            defaultTargetPlatform == TargetPlatform.android
-                            ? ArtworkThumbnail.sleeveFor(
-                                activeTrack.album,
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: SingleChildScrollView(
+            key: const Key('now_playing_more_menu_sheet'),
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (activeTrack != null) ...[
+                  Padding(
+                    key: const Key('now_playing_menu_header'),
+                    padding: const EdgeInsets.fromLTRB(4, 2, 4, 12),
+                    child: Row(
+                      children: [
+                        ArtworkThumbnail(
+                          coverPath: activeTrack.coverPath,
+                          sleeveName:
+                              defaultTargetPlatform == TargetPlatform.android
+                              ? ArtworkThumbnail.sleeveFor(
+                                  activeTrack.album,
+                                  activeTrack.title,
+                                )
+                              : null,
+                          size: 44,
+                          tokens: tokens,
+                          radius: 8,
+                          borderWidth: 0,
+                          borderColor: Colors.transparent,
+                          cacheWidth: 128,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
                                 activeTrack.title,
-                              )
-                            : null,
-                        size: 48,
-                        tokens: tokens,
-                        radius: 10,
-                        cacheWidth: 128,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: tokens.displayStyle(
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: tokens.textColor,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                headerSubtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: tokens.bodyStyle(
+                                  fontSize: 12.5,
+                                  color: tokens.subtextColor,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  hairline,
+                ],
+                if (includeLyricsToggle && onSelectTopTab != null) ...[
+                  ListTile(
+                    key: const Key('now_playing_menu_toggle_lyrics'),
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                    leading: Icon(
+                      activeTopTab == 1
+                          ? ActionIcons.albumInactive
+                          : ActionIcons.lyricsOff,
+                    ),
+                    title: Text(
+                      activeTopTab == 1 ? strings.coverTab : strings.lyricsTab,
+                    ),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      onSelectTopTab(activeTopTab == 1 ? 0 : 1);
+                    },
+                  ),
+                  hairline,
+                ],
+                if (activeTrack != null) ...[
+                  ListTile(
+                    key: const Key('now_playing_menu_add_playlist'),
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                    leading: const Icon(ActionIcons.addToPlaylist),
+                    title: Text(strings.addToPlaylist),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      if (parentContext.mounted) {
+                        unawaited(
+                          showAddToPlaylistSheet(
+                            parentContext,
+                            tracks: [activeTrack],
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                  hairline,
+                  ListTile(
+                    key: const Key('now_playing_menu_go_album'),
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                    leading: const Icon(ActionIcons.albumActive),
+                    title: Text(strings.goToAlbum),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      onNavigateAlbum();
+                    },
+                  ),
+                  hairline,
+                  ListTile(
+                    key: const Key('now_playing_menu_go_artist'),
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                    leading: const Icon(Icons.person_rounded),
+                    title: Text(strings.goToArtist),
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      onNavigateArtist();
+                    },
+                  ),
+                  hairline,
+                ],
+                ListTile(
+                  key: const Key('now_playing_menu_queue'),
+                  dense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                  leading: const Icon(ActionIcons.queue),
+                  title: Text(strings.menuQueue),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    if (parentContext.mounted) onShowQueue();
+                  },
+                ),
+                hairline,
+                _buildFramelessSectionHeader(strings.moreMenuGroupAudio, tokens),
+                ListTile(
+                  dense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                  leading: const Icon(ActionIcons.equalizer),
+                  title: Text(strings.equalizerTitle),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    if (!parentContext.mounted) return;
+                    showEqualizerSheet(parentContext);
+                  },
+                ),
+                hairline,
+                Consumer(
+                  builder: (_, speedRef, _) {
+                    final currentSpeed = speedRef.watch(
+                      appSettingsProvider.select((s) => s.playbackSpeed),
+                    );
+                    final speedText = strings.formatPlaybackSpeedBadge(
+                      currentSpeed,
+                    );
+                    return ListTile(
+                      key: const Key('now_playing_menu_speed'),
+                      dense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                      leading: const Icon(ActionIcons.speed),
+                      title: Text(strings.defaultPlaybackSpeedTitle),
+                      trailing: PopupMenuButton<double>(
+                        onSelected: (v) => unawaited(
+                          speedRef
+                              .read(appSettingsProvider.notifier)
+                              .setPlaybackSpeed(v),
+                        ),
+                        itemBuilder: (_) => [
+                          for (final s in const [
+                            0.75,
+                            1.0,
+                            1.25,
+                            1.5,
+                            1.75,
+                            2.0,
+                          ])
+                            CheckedPopupMenuItem<double>(
+                              value: s,
+                              checked: (currentSpeed - s).abs() < 0.01,
+                              child: Text(strings.formatPlaybackSpeedBadge(s)),
+                            ),
+                        ],
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 4,
+                          ),
+                          child: Text(
+                            speedText,
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: kTabularFigures,
+                              color: (currentSpeed - 1.0).abs() > 0.01
+                                  ? tokens.accentColor
+                                  : tokens.subtextColor,
+                            ),
+                          ),
+                        ),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                    );
+                  },
+                ),
+                hairline,
+                ListTile(
+                  dense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                  leading: const Icon(ActionIcons.sleepTimer),
+                  title: Text(strings.menuSleepTimer),
+                  trailing: SleepTimerBadge(strings: strings, tokens: tokens),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    if (parentContext.mounted) onShowSleepTimer();
+                  },
+                ),
+                hairline,
+                _buildFramelessSectionHeader(strings.moreMenuGroupTrack, tokens),
+                ListTile(
+                  dense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                  leading: const Icon(Icons.edit_note_rounded),
+                  title: Text(strings.editMetadataTitle),
+                  onTap: () async {
+                    Navigator.pop(sheetContext);
+                    if (!parentContext.mounted) return;
+                    final track = ref
+                        .read(playbackControllerProvider)
+                        .value
+                        ?.currentTrack;
+                    if (track != null) {
+                      final updated = await showMotionDialog<rust_lib.Track>(
+                        context: parentContext,
+                        builder: (dialogContext) =>
+                            MetadataEditorDialog(track: track),
+                      );
+                      if (updated != null && parentContext.mounted) {
+                        ref.invalidate(libraryProvider);
+                        LirveloToast.show(
+                          ToastMessage(content: Text(strings.metadataUpdated)),
+                        );
+                      }
+                    }
+                  },
+                ),
+                hairline,
+                ListTile(
+                  dense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                  leading: const Icon(ActionIcons.info),
+                  title: Text(strings.menuTrackInfo),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    if (!parentContext.mounted) return;
+                    final track = ref
+                        .read(playbackControllerProvider)
+                        .value
+                        ?.currentTrack;
+                    if (track != null) {
+                      showNowPlayingTrackInfoSheet(
+                        parentContext,
+                        track,
+                        strings,
+                        tokens,
+                      );
+                    }
+                  },
+                ),
+                if (includeStyleSwitcher) ...[
+                  hairline,
+                  Consumer(
+                    builder: (_, styleRef, _) {
+                      final currentStyle = styleRef.watch(
+                        appSettingsProvider.select((s) => s.nowPlayingStyle),
+                      );
+                      return ListTile(
+                        key: const Key('now_playing_menu_style_row'),
+                        dense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                        ),
+                        leading: NowPlayingStylePreviewThumbnail(
+                          style: currentStyle,
+                          tokens: tokens,
+                          width: 38,
+                          height: 26,
+                          selected: true,
+                        ),
+                        title: Text(
+                          strings.playerStyleSheetTitle,
+                          style: tokens.textStyleFor(LirveloType.rowTitle),
+                        ),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              activeTrack.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: tokens.displayStyle(
-                                fontSize: 15.5,
-                                fontWeight: FontWeight.w700,
-                                color: tokens.textColor,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              '$headerArtist · $headerAlbum',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
+                              strings.nowPlayingStyleName(currentStyle),
+                              style: tokens.bodyStyle(
                                 fontSize: 12.5,
                                 color: tokens.subtextColor,
                               ),
                             ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              _buildMenuGroup(
-                title: strings.moreMenuGroupLibrary,
-                tokens: tokens,
-                items: [
-                  if (includeLyricsToggle && onSelectTopTab != null)
-                    ListTile(
-                      key: const Key('now_playing_menu_toggle_lyrics'),
-                      dense: true,
-                      leading: Icon(
-                        activeTopTab == 1
-                            ? ActionIcons.albumInactive
-                            : ActionIcons.lyricsOff,
-                      ),
-                      title: Text(
-                        activeTopTab == 1
-                            ? strings.coverTab
-                            : strings.lyricsTab,
-                      ),
-                      onTap: () {
-                        Navigator.pop(sheetContext);
-                        onSelectTopTab(activeTopTab == 1 ? 0 : 1);
-                      },
-                    ),
-                  if (activeTrack != null) ...[
-                    ListTile(
-                      key: const Key('now_playing_menu_add_playlist'),
-                      dense: true,
-                      leading: const Icon(ActionIcons.addToPlaylist),
-                      title: Text(strings.addToPlaylist),
-                      onTap: () {
-                        Navigator.pop(sheetContext);
-                        if (parentContext.mounted) {
-                          unawaited(
-                            showAddToPlaylistSheet(
-                              parentContext,
-                              tracks: [activeTrack],
-                            ),
-                          );
-                        }
-                      },
-                    ),
-                    ListTile(
-                      key: const Key('now_playing_menu_go_album'),
-                      dense: true,
-                      leading: const Icon(ActionIcons.albumActive),
-                      title: Text(strings.goToAlbum),
-                      onTap: () {
-                        Navigator.pop(sheetContext);
-                        onNavigateAlbum();
-                      },
-                    ),
-                    ListTile(
-                      key: const Key('now_playing_menu_go_artist'),
-                      dense: true,
-                      leading: const Icon(Icons.person_rounded),
-                      title: Text(strings.goToArtist),
-                      onTap: () {
-                        Navigator.pop(sheetContext);
-                        onNavigateArtist();
-                      },
-                    ),
-                  ],
-                  ListTile(
-                    dense: true,
-                    leading: const Icon(ActionIcons.queue),
-                    title: Text(strings.menuQueue),
-                    onTap: () {
-                      Navigator.pop(sheetContext);
-                      if (parentContext.mounted) onShowQueue();
-                    },
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              _buildMenuGroup(
-                title: strings.moreMenuGroupAudio,
-                tokens: tokens,
-                items: [
-                  ListTile(
-                    dense: true,
-                    leading: const Icon(ActionIcons.equalizer),
-                    title: Text(strings.equalizerTitle),
-                    onTap: () {
-                      Navigator.pop(sheetContext);
-                      if (!parentContext.mounted) return;
-                      showEqualizerSheet(parentContext);
-                    },
-                  ),
-                  Consumer(
-                    builder: (_, speedRef, _) {
-                      final currentSpeed = speedRef.watch(
-                        appSettingsProvider.select((s) => s.playbackSpeed),
-                      );
-                      final speedText =
-                          currentSpeed == currentSpeed.roundToDouble()
-                          ? '${currentSpeed.toStringAsFixed(1)}x'
-                          : '${currentSpeed.toStringAsFixed(2)}x';
-                      return ListTile(
-                        key: const Key('now_playing_menu_speed'),
-                        dense: true,
-                        leading: const Icon(ActionIcons.speed),
-                        title: Text(strings.defaultPlaybackSpeedTitle),
-                        trailing: PopupMenuButton<double>(
-                          onSelected: (v) => unawaited(
-                            speedRef
-                                .read(appSettingsProvider.notifier)
-                                .setPlaybackSpeed(v),
-                          ),
-                          itemBuilder: (_) => [
-                            for (final s in const [
-                              0.75,
-                              1.0,
-                              1.25,
-                              1.5,
-                              1.75,
-                              2.0,
-                            ])
-                              CheckedPopupMenuItem<double>(
-                                value: s,
-                                checked: (currentSpeed - s).abs() < 0.01,
-                                child: Text(
-                                  s == s.roundToDouble()
-                                      ? '${s.toStringAsFixed(1)}x'
-                                      : '${s.toStringAsFixed(2)}x',
-                                ),
-                              ),
-                          ],
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: tokens.surfaceColor,
-                              borderRadius: BorderRadius.circular(
-                                tokens.radiusPill,
-                              ),
-                              border: Border.all(
-                                color: tokens.borderColor.withValues(
-                                  alpha: 0.7,
-                                ),
-                              ),
-                            ),
-                            child: Text(
-                              speedText,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                fontFeatures: kTabularFigures,
-                                color: (currentSpeed - 1.0).abs() > 0.01
-                                    ? tokens.accentColor
-                                    : tokens.textColor,
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                  ListTile(
-                    dense: true,
-                    leading: const Icon(ActionIcons.sleepTimer),
-                    title: Text(strings.menuSleepTimer),
-                    trailing: SleepTimerBadge(strings: strings, tokens: tokens),
-                    onTap: () {
-                      Navigator.pop(sheetContext);
-                      if (parentContext.mounted) onShowSleepTimer();
-                    },
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              _buildMenuGroup(
-                title: strings.moreMenuGroupTrack,
-                tokens: tokens,
-                items: [
-                  ListTile(
-                    dense: true,
-                    leading: const Icon(Icons.edit_note_rounded),
-                    title: Text(strings.editMetadataTitle),
-                    onTap: () async {
-                      Navigator.pop(sheetContext);
-                      if (!parentContext.mounted) return;
-                      final track = ref
-                          .read(playbackControllerProvider)
-                          .value
-                          ?.currentTrack;
-                      if (track != null) {
-                        final updated = await showMotionDialog<rust_lib.Track>(
-                          context: parentContext,
-                          builder: (dialogContext) =>
-                              MetadataEditorDialog(track: track),
-                        );
-                        if (updated != null && parentContext.mounted) {
-                          ref.invalidate(libraryProvider);
-                          LirveloToast.show(
-                            ToastMessage(
-                              content: Text(strings.metadataUpdated),
-                            ),
-                          );
-                        }
-                      }
-                    },
-                  ),
-                  ListTile(
-                    dense: true,
-                    leading: const Icon(ActionIcons.info),
-                    title: Text(strings.menuTrackInfo),
-                    onTap: () {
-                      Navigator.pop(sheetContext);
-                      if (!parentContext.mounted) return;
-                      final track = ref
-                          .read(playbackControllerProvider)
-                          .value
-                          ?.currentTrack;
-                      if (track != null) {
-                        showNowPlayingTrackInfoSheet(
-                          parentContext,
-                          track,
-                          strings,
-                          tokens,
-                        );
-                      }
-                    },
-                  ),
-                ],
-              ),
-              if (includeStyleSwitcher) ...[
-                const SizedBox(height: 12),
-                Consumer(
-                  builder: (_, styleRef, _) {
-                    final currentStyle = styleRef.watch(
-                      appSettingsProvider.select((s) => s.nowPlayingStyle),
-                    );
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
-                          child: Text(
-                            strings.nowPlayingStyleTitle.toUpperCase(),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.6,
+                            const SizedBox(width: 2),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 20,
                               color: tokens.subtextColor,
                             ),
-                          ),
-                        ),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [
-                            for (final style in NowPlayingStyle.values)
-                              ChoiceChip(
-                                key: Key(
-                                  'now_playing_overflow_style_${style.name}',
-                                ),
-                                label: Text(strings.nowPlayingStyleName(style)),
-                                selected: currentStyle == style,
-                                selectedColor: tokens.accentColor.withValues(
-                                  alpha: 0.18,
-                                ),
-                                labelStyle: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: currentStyle == style
-                                      ? FontWeight.w700
-                                      : FontWeight.w500,
-                                  color: currentStyle == style
-                                      ? tokens.accentColor
-                                      : tokens.textColor,
-                                ),
-                                side: BorderSide(
-                                  color: currentStyle == style
-                                      ? tokens.accentColor
-                                      : tokens.borderColor.withValues(
-                                          alpha: 0.6,
-                                        ),
-                                ),
-                                onSelected: (_) {
-                                  unawaited(
-                                    styleRef
-                                        .read(appSettingsProvider.notifier)
-                                        .setNowPlayingStyle(style),
-                                  );
-                                  Navigator.pop(sheetContext);
-                                },
-                              ),
                           ],
                         ),
-                      ],
-                    );
-                  },
-                ),
+                        onTap: () {
+                          Navigator.pop(sheetContext);
+                          if (!parentContext.mounted) return;
+                          showNowPlayingStyleSheet(
+                            context: parentContext,
+                            ref: ref,
+                            strings: strings,
+                            tokens: tokens,
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       );
@@ -2172,11 +2522,13 @@ class AlbumAmbientBackground extends StatelessWidget {
     required this.color,
     required this.hasGlow,
     this.rich = false,
+    this.center = const Alignment(0, -.42),
   });
 
   final Color color;
   final bool hasGlow;
   final bool rich;
+  final Alignment center;
 
   @override
   Widget build(BuildContext context) {
@@ -2184,30 +2536,24 @@ class AlbumAmbientBackground extends StatelessWidget {
     final motion = LirveloMotionSpec.of(context);
     return MotionTween<Decoration>(
       key: ValueKey(tokens.dynamicCoverTheme),
-      duration: motion.fadeDuration(motion.durationAmbient),
+      duration: motion.spatialMotionEnabled
+          ? motion.artworkAtmosphere
+          : Duration.zero,
       curve: LirveloMotionSpec.curveStandard,
       builder: (_, decoration, _) => DecoratedBox(decoration: decoration),
       tween: DecorationTween(
         end: BoxDecoration(
-          gradient: RadialGradient(
-            center: const Alignment(0, -.35),
-            radius: 1.15,
-            colors: [
-              Color.alphaBlend(
-                color.withValues(
-                  alpha: hasGlow
-                      ? (tokens.isLight
-                            ? (rich ? .30 : .18)
-                            : (rich ? .46 : .28))
-                      : 0,
-                ),
-                tokens.backgroundColor,
-              ),
-              tokens.backgroundColor,
-              tokens.backgroundColor,
-            ],
-            stops: const [0, .6, 1],
-          ),
+          color: tokens.backgroundColor,
+          gradient: hasGlow
+              ? tokens.artworkLight(
+                  context,
+                  source: color,
+                  base: tokens.backgroundColor,
+                  strength: rich ? .20 : .12,
+                  center: center,
+                  radius: 1.12,
+                )
+              : null,
         ),
       ),
     );
@@ -2255,15 +2601,25 @@ class _MarqueeTitleTextState extends State<MarqueeTitleText>
     );
   }
 
+  void _stopCycle() {
+    _cycleGeneration++;
+    _pause?.cancel();
+    _pause = null;
+    _controller.stop();
+    _controller.value = 0;
+    _running = false;
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!mounted) return;
-    setState(
-      () => _resumed = uiIsVisible(
-        state,
-        windows: defaultTargetPlatform == TargetPlatform.windows,
-      ),
+    final visible = uiIsVisible(
+      state,
+      windows: defaultTargetPlatform == TargetPlatform.windows,
     );
+    if (visible == _resumed) return;
+    _resumed = visible;
+    if (!visible) _stopCycle();
+    if (mounted) setState(() {});
   }
 
   void _startCycle(double travel) {
@@ -2284,10 +2640,15 @@ class _MarqueeTitleTextState extends State<MarqueeTitleText>
   }
 
   @override
+  void deactivate() {
+    _stopCycle();
+    super.deactivate();
+  }
+
+  @override
   void dispose() {
-    _cycleGeneration++;
+    _stopCycle();
     WidgetsBinding.instance.removeObserver(this);
-    _pause?.cancel();
     _controller.dispose();
     _text?.dispose();
     super.dispose();
@@ -2301,11 +2662,13 @@ class _MarqueeTitleTextState extends State<MarqueeTitleText>
     );
     final direction = Directionality.of(context);
     final scaler = MediaQuery.textScalerOf(context);
+    final locale = Localizations.maybeLocaleOf(context);
+    final motion = LirveloMotionSpec.of(context);
     final enabled =
         widget.enabled &&
         _resumed &&
         TickerMode.valuesOf(context).enabled &&
-        !MediaQuery.disableAnimationsOf(context) &&
+        motion.spatialMotionEnabled &&
         (ModalRoute.isCurrentOf(context) ?? true);
 
     return LayoutBuilder(
@@ -2315,29 +2678,40 @@ class _MarqueeTitleTextState extends State<MarqueeTitleText>
             text == null ||
             text.text != span ||
             text.textDirection != direction ||
-            text.textScaler != scaler;
+            text.textScaler != scaler ||
+            text.locale != locale;
         if (changed) {
           text?.dispose();
           text = _text = TextPainter(
             text: span,
             textDirection: direction,
             textScaler: scaler,
+            locale: locale,
             maxLines: 1,
           )..layout();
         }
         final width = constraints.constrainWidth(text.width);
         final overflow = text.width - width;
-        final running = enabled && overflow > 0;
+        final running = enabled && overflow > 0.5;
         if (running != _running || changed || constraints != _constraints) {
-          _cycleGeneration++;
-          _pause?.cancel();
-          _controller.stop();
-          _controller.value = 0;
+          _stopCycle();
           _running = running;
           if (running) _startCycle(overflow);
           _constraints = constraints;
         }
         if (!running) {
+          if (overflow > 0.5) {
+            return Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: Text(
+                widget.text,
+                style: widget.style,
+                maxLines: 1,
+                softWrap: false,
+                overflow: TextOverflow.fade,
+              ),
+            );
+          }
           return Text(
             widget.text,
             style: widget.style,
@@ -2357,9 +2731,11 @@ class _MarqueeTitleTextState extends State<MarqueeTitleText>
                 stops: [1 - math.min(16.0 / width, .25), 1],
                 colors: const [Colors.white, Colors.transparent],
               ).createShader(bounds),
-              child: CustomPaint(
-                size: Size(width, text.height),
-                painter: _MarqueePainter(text, _controller),
+              child: ClipRect(
+                child: CustomPaint(
+                  size: Size(width, text.height),
+                  painter: _MarqueePainter(text, _controller),
+                ),
               ),
             ),
           ),

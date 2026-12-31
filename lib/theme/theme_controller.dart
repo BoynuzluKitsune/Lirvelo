@@ -26,6 +26,7 @@ class ThemeController extends Notifier<LirveloThemeTokens> {
   static const _kDynamicCoverKey = 'theme_dynamic_cover';
   static const _kAnimationSpeedKey = 'theme_animation_speed';
   static const _kPureBlackKey = 'theme_pure_black';
+  static const _kLiquidGlassKey = 'theme_liquid_glass';
 
   SharedPreferences? _prefs;
   bool _hasCustomCornerRadius = false;
@@ -85,6 +86,7 @@ class ThemeController extends Notifier<LirveloThemeTokens> {
     required bool dynamicCoverTheme,
     AnimationSpeed? animationSpeed,
     bool? isPureBlack,
+    bool? useLiquidGlass,
   }) {
     final palette = LirveloThemePalette.findById(packId);
     final brightness = _effectiveBrightnessFor(themeMode);
@@ -104,6 +106,7 @@ class ThemeController extends Notifier<LirveloThemeTokens> {
           animationSpeed: animationSpeed ?? state.animationSpeed,
           dynamicCoverTheme: dynamicCoverTheme,
           isPureBlack: isPureBlack ?? state.isPureBlack,
+          useLiquidGlass: useLiquidGlass ?? state.useLiquidGlass,
           clearDynamicSeed: true,
         );
     final withSeed = (dynamicCoverTheme && _activeDynamicSeedArgb != null)
@@ -134,8 +137,9 @@ class ThemeController extends Notifier<LirveloThemeTokens> {
     final customCompact = prefs.getBool(_kCompactListKey) ?? false;
     final customGlow = prefs.getBool(_kDynamicGlowKey) ?? true;
     final customStartupTab = prefs.getInt(_kStartupTabKey) ?? _defaultTab;
-    final customStyleIdx =
-        prefs.getInt(_kProgressStyleKey) ?? ProgressBarStyle.thinLine.index;
+    final customProgressStyle = ProgressBarStyle.decode(
+      prefs.get(_kProgressStyleKey),
+    );
     final customScroller = prefs.getBool(_kAlphabetScrollerKey) ?? true;
     final customReduceMotion = prefs.getBool(_kReduceMotionKey) ?? false;
     final speedIdx = prefs.getInt(_kAnimationSpeedKey);
@@ -148,6 +152,8 @@ class ThemeController extends Notifier<LirveloThemeTokens> {
     if (customReduceMotion) customSpeed = AnimationSpeed.off;
     final customDynamicCover = prefs.getBool(_kDynamicCoverKey) ?? false;
     final customPureBlack = prefs.getBool(_kPureBlackKey) ?? false;
+    final rawGlass = prefs.get(_kLiquidGlassKey);
+    final customLiquidGlass = rawGlass is bool ? rawGlass : false;
 
     state = _buildResolvedState(
       packId: palette.id,
@@ -158,13 +164,13 @@ class ThemeController extends Notifier<LirveloThemeTokens> {
       compactListMode: customCompact,
       useDynamicCoverGlow: customGlow,
       startupTab: customStartupTab,
-      progressBarStyle: ProgressBarStyle
-          .values[customStyleIdx.clamp(0, ProgressBarStyle.values.length - 1)],
+      progressBarStyle: customProgressStyle,
       showAlphabetScroller: customScroller,
       reduceMotion: customReduceMotion || customSpeed == AnimationSpeed.off,
       animationSpeed: customSpeed,
       dynamicCoverTheme: customDynamicCover,
       isPureBlack: customPureBlack,
+      useLiquidGlass: customLiquidGlass,
     );
   }
 
@@ -310,6 +316,12 @@ class ThemeController extends Notifier<LirveloThemeTokens> {
     await prefs.setBool(_kPureBlackKey, enabled);
   }
 
+  Future<void> setUseLiquidGlass(bool enabled) async {
+    state = state.copyWith(useLiquidGlass: enabled);
+    final prefs = await _ensurePrefs();
+    await prefs.setBool(_kLiquidGlassKey, enabled);
+  }
+
   Future<void> setDynamicCoverTheme(bool enabled) async {
     if (!enabled) _activeDynamicSeedArgb = null;
     state = _buildResolvedState(
@@ -379,6 +391,7 @@ class ThemeController extends Notifier<LirveloThemeTokens> {
           animationSpeed: AnimationSpeed.normal,
           dynamicCoverTheme: false,
           isPureBlack: false,
+          useLiquidGlass: false,
           clearDynamicSeed: true,
         );
 
@@ -398,6 +411,7 @@ class ThemeController extends Notifier<LirveloThemeTokens> {
       prefs.remove(_kDynamicCoverKey),
       prefs.remove(_kAnimationSpeedKey),
       prefs.remove(_kPureBlackKey),
+      prefs.remove(_kLiquidGlassKey),
     ]);
   }
 }

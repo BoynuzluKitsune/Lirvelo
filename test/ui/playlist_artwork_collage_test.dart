@@ -129,6 +129,40 @@ void main() {
 
       expect(find.byType(Image), findsNWidgets(4));
     });
+
+    testWidgets(
+      'uses revisioned ResizeImage wrapper instead of raw FileImage',
+      (tester) async {
+        await tester.pumpWidget(
+          _wrap(
+            PlaylistArtworkCollage(
+              coverPaths: const ['/tmp/rev_cover.jpg'],
+              cacheRevision: 7,
+              size: 64,
+              tokens: tokens,
+            ),
+          ),
+        );
+        final img1 = tester.widget<Image>(find.byType(Image));
+        expect(img1.image, isA<ResizeImage>());
+        expect(img1.key, const ValueKey('collage_/tmp/rev_cover.jpg_7'));
+
+        await tester.pumpWidget(
+          _wrap(
+            PlaylistArtworkCollage(
+              coverPaths: const ['/tmp/rev_cover.jpg'],
+              cacheRevision: 8,
+              size: 64,
+              tokens: tokens,
+            ),
+          ),
+        );
+        final img2 = tester.widget<Image>(find.byType(Image));
+        expect(img2.image, isA<ResizeImage>());
+        expect(img2.image, isNot(equals(img1.image)));
+        expect(img2.key, const ValueKey('collage_/tmp/rev_cover.jpg_8'));
+      },
+    );
   });
 
   group('formatPlaylistTotalDuration', () {

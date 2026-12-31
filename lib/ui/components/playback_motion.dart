@@ -83,7 +83,11 @@ class _PlaybackMotionState extends State<PlaybackMotion>
           return;
         }
         _pointer = event.pointer;
-        _scale.value = .94;
+        _scale.animateTo(
+          .94,
+          duration: _motion.press,
+          curve: LirveloMotionSpec.curveEnter,
+        );
       },
       onPointerUp: _up,
       onPointerCancel: _up,
@@ -111,7 +115,7 @@ class PlayPauseIcon extends StatelessWidget {
       color: color,
     );
     return AnimatedSwitcher(
-      duration: motion.fadeDuration(motion.durationFast),
+      duration: motion.playPause,
       layoutBuilder: (current, previous) => Stack(
         alignment: Alignment.center,
         children: [

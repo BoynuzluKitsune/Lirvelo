@@ -31,6 +31,22 @@ rust.Track _track(int id, {int durationMs = 180000}) => rust.Track(
   playCount: 0,
 );
 
+List<rust.Track> _duplicatePair() => [
+  _track(1),
+  rust.Track(
+    id: 2,
+    path: '/other/copy.flac',
+    title: 'Track 1',
+    artist: 'Artist 1',
+    album: 'Album 1',
+    durationMs: 180000,
+    format: 'FLAC',
+    fileModified: 1000,
+    addedAt: 1000,
+    playCount: 0,
+  ),
+];
+
 class _SpyPlaybackBackend extends PlaybackBackend {
   final _ctrl = StreamController<PlaybackStateData>.broadcast();
   PlaybackStateData _state = const PlaybackStateData();
@@ -140,10 +156,14 @@ class _SpyPlaybackBackend extends PlaybackBackend {
     bool? autoContinue,
   }) {}
 
+  Future<List<rust.Track>> Function(Set<int>)? autoContinueFetcher;
+
   @override
   void setAutoContinueTrackFetcher(
     Future<List<rust.Track>> Function(Set<int> excludeIds)? fetcher,
-  ) {}
+  ) {
+    autoContinueFetcher = fetcher;
+  }
 
   @override
   void clearError() {}
@@ -381,6 +401,67 @@ void main() {
         );
       },
     );
+
+    test('auto-continue filters copies before excluding recent IDs', () async {
+      SharedPreferences.setMockInitialValues({});
+      final backend = _SpyPlaybackBackend();
+      final controller = _RaceTestPlaybackController(
+        backend: backend,
+        savedState: null,
+        resolvedTracks: [
+          ..._duplicatePair(),
+          _track(3),
+          _track(4, durationMs: 1000),
+        ],
+      );
+      final container = ProviderContainer(
+        overrides: [playbackControllerProvider.overrideWith(() => controller)],
+      );
+      addTearDown(container.dispose);
+      await container.read(playbackControllerProvider.future);
+      final filters = container.read(libraryFilterProvider.notifier);
+      await Future<void>.delayed(Duration.zero);
+      await filters.setMinDurationSec(30);
+      await filters.setHideDuplicates(true);
+      final fetch = backend.autoContinueFetcher!;
+      final visible = await fetch(<int>{});
+      expect(visible, hasLength(2));
+      final winner = visible.singleWhere((t) => t.id != 3).id.toInt();
+      final recent = {winner};
+      final next = selectAutoContinueTracks(
+        libraryTracks: await fetch(recent),
+        excludeTrackIds: recent,
+        lastPlayedTrackId: winner,
+      );
+      expect(next.map((t) => t.id), [3]);
+      await filters.setHideDuplicates(false);
+      final unfiltered = await fetch(recent);
+      expect(unfiltered.map((t) => t.id), unorderedEquals([1, 2, 3]));
+    });
+
+    test('widget shuffle follows the library duplicate preference', () async {
+      SharedPreferences.setMockInitialValues({});
+      final backend = _SpyPlaybackBackend();
+      final controller = _RaceTestPlaybackController(
+        backend: backend,
+        savedState: null,
+        resolvedTracks: _duplicatePair(),
+      );
+      final container = ProviderContainer(
+        overrides: [playbackControllerProvider.overrideWith(() => controller)],
+      );
+      addTearDown(container.dispose);
+      await container.read(playbackControllerProvider.future);
+      final filters = container.read(libraryFilterProvider.notifier);
+      await Future<void>.delayed(Duration.zero);
+      const action = 'com.lirvelo.app.WIDGET_PLAY_SHUFFLED_ALL';
+      await filters.setHideDuplicates(true);
+      await controller.handleWidgetActionArguments(action);
+      expect(backend.currentState.queue, hasLength(1));
+      await filters.setHideDuplicates(false);
+      await controller.handleWidgetActionArguments(action);
+      expect(backend.currentState.queue, hasLength(2));
+    });
 
     test(
       'empty widget play respects filters and starts once tracks are allowed',

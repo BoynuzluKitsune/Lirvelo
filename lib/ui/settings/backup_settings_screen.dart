@@ -280,6 +280,15 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
     return _backupLibraryChannel.invokeMethod<String>('pickBackupFile');
   }
 
+  Map<String, dynamic> _captureBackupSettings() {
+    final themeState = ref.read(themeControllerProvider);
+    return {
+      ...ref.read(appSettingsProvider).toJson(),
+      'theme_liquid_glass': themeState.useLiquidGlass,
+      'theme_progress_style': themeState.progressBarStyle.name,
+    };
+  }
+
   Future<void> _exportBackup(AppStrings strings) async {
     final choice = await showMotionDialog<String>(
       context: context,
@@ -306,7 +315,7 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
     );
     if (choice == null || !mounted) return;
 
-    final settings = ref.read(appSettingsProvider).toJson();
+    final settings = _captureBackupSettings();
     try {
       BackupValidator.encodeSettingsBackup(settings);
       final dbPath = await _dbPath();
@@ -521,7 +530,7 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
       final safetyFile = await createPreRestoreSafetyBackup(
         dbPath: dbPath,
         backupsDir: backupsDir,
-        settings: expectedSettings,
+        settings: _captureBackupSettings(),
         exportLibraryJson: _exportLibraryJson,
       );
 
@@ -574,6 +583,24 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
           );
           if (result.settings.isNotEmpty) {
             await settings.applyJson(result.settings);
+            if (result.settings.containsKey('theme_progress_style')) {
+              await ref
+                  .read(themeControllerProvider.notifier)
+                  .setProgressBarStyle(
+                    ProgressBarStyle.decode(
+                      result.settings['theme_progress_style'],
+                    ),
+                  );
+            }
+            if (result.settings.containsKey('theme_liquid_glass')) {
+              await ref
+                  .read(themeControllerProvider.notifier)
+                  .setUseLiquidGlass(
+                    BackupValidator.normalizeLiquidGlass(
+                      result.settings['theme_liquid_glass'],
+                    ),
+                  );
+            }
           }
           settingsStatus = strings.backupSettingsReport(
             result.settings.length,
@@ -589,6 +616,24 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
           );
           if (result.settings.isNotEmpty) {
             await settings.applyJson(result.settings);
+            if (result.settings.containsKey('theme_progress_style')) {
+              await ref
+                  .read(themeControllerProvider.notifier)
+                  .setProgressBarStyle(
+                    ProgressBarStyle.decode(
+                      result.settings['theme_progress_style'],
+                    ),
+                  );
+            }
+            if (result.settings.containsKey('theme_liquid_glass')) {
+              await ref
+                  .read(themeControllerProvider.notifier)
+                  .setUseLiquidGlass(
+                    BackupValidator.normalizeLiquidGlass(
+                      result.settings['theme_liquid_glass'],
+                    ),
+                  );
+            }
           }
           settingsStatus = strings.backupSettingsReport(
             result.settings.length,
@@ -712,170 +757,266 @@ class _BackupSettingsScreenState extends ConsumerState<BackupSettingsScreen> {
   Widget build(BuildContext context) {
     final strings = ref.watch(stringsProvider);
     final tokens = LirveloThemeTokens.of(context);
+    final totalBytes = _coverCacheBytes + _dbBytes;
+    final coverRatio = totalBytes > 0
+        ? (_coverCacheBytes / totalBytes).clamp(0.0, 1.0)
+        : 0.5;
+    final coverFlex = totalBytes > 0
+        ? (_coverCacheBytes > 0 ? (coverRatio * 1000).round().clamp(40, 960) : 0)
+        : 500;
+    final dbFlex = totalBytes > 0
+        ? (_dbBytes > 0 ? (1000 - coverFlex).clamp(40, 960) : 0)
+        : 500;
 
     return SettingsSubScreenScaffold(
       title: strings.settingsCategoryBackup,
       children: [
-        SettingsGroupHeader(title: strings.settingsGroupStorage),
-        SettingsGroupCard(
-          children: [
-            ListTile(
-              leading: Icon(Icons.image_outlined, color: tokens.accentColor),
-              title: Text(
-                strings.coverCacheDbTitle,
-                style: TextStyle(
-                  color: tokens.textColor,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              subtitle: Text(
-                _storageLoading
-                    ? strings.calculatingLabel
-                    : strings.storageSummaryLine(
-                        _formatBytes(_coverCacheBytes),
-                        strings.fileCountLabel(_coverCacheFiles),
-                        _formatBytes(_dbBytes),
-                      ),
-                style: TextStyle(
-                  color: tokens.subtextColor,
-                  fontSize: 12,
-                  fontFeatures: kTabularFigures,
-                ),
-              ),
-              trailing: IconButton(
-                icon: Icon(
-                  Icons.refresh_rounded,
-                  size: 20,
-                  color: tokens.subtextColor,
-                ),
-                onPressed: _refreshStorageStats,
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: Row(
+        SettingsSectionHeader(
+          title: strings.settingsGroupStorage.toUpperCase(),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 6, 4, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
                 children: [
+                  Icon(Icons.image_outlined, color: tokens.accentColor),
+                  const SizedBox(width: 12),
                   Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () => _clearCoverCache(strings),
-                      icon: const Icon(
-                        Icons.cleaning_services_outlined,
-                        size: 17,
-                      ),
-                      label: Text(
-                        strings.clearCoverCacheButton,
-                        style: const TextStyle(fontSize: 12.5),
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          strings.coverCacheDbTitle,
+                          style: TextStyle(
+                            color: tokens.textColor,
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          _storageLoading
+                              ? strings.calculatingLabel
+                              : _formatBytes(totalBytes),
+                          style: TextStyle(
+                            color: tokens.subtextColor,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: kTabularFigures,
+                          ),
+                        ),
+                      ],
                     ),
+                  ),
+                  IconButton(
+                    tooltip: strings.refreshTooltip,
+                    icon: Icon(
+                      Icons.refresh_rounded,
+                      size: 20,
+                      color: tokens.subtextColor,
+                    ),
+                    onPressed: _refreshStorageStats,
                   ),
                 ],
               ),
-            ),
-            const SettingsDivider(),
-            ListTile(
-              key: const Key('backup_export_tile'),
-              leading: Icon(
-                Icons.upload_file_rounded,
-                color: tokens.accentColor,
-              ),
-              title: Text(
-                strings.exportBackup,
-                style: TextStyle(
-                  color: tokens.textColor,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              subtitle: Text(
-                strings.exportBackupSubtitle,
-                style: TextStyle(color: tokens.subtextColor, fontSize: 12),
-              ),
-              onTap: () => _exportBackup(strings),
-            ),
-            const SettingsDivider(),
-            ListTile(
-              key: const Key('backup_import_tile'),
-              leading: Icon(Icons.download_rounded, color: tokens.accentColor),
-              title: Text(
-                strings.importBackup,
-                style: TextStyle(
-                  color: tokens.textColor,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              subtitle: Text(
-                strings.importBackupSubtitle,
-                style: TextStyle(color: tokens.subtextColor, fontSize: 12),
-              ),
-              onTap: () => _importBackup(strings),
-            ),
-          ],
-        ),
-        const SizedBox(height: 20),
-
-        SettingsGroupHeader(title: strings.settingsGroupSetup),
-        SettingsGroupCard(
-          children: [
-            ListTile(
-              key: const Key('settings_rerun_wizard_tile'),
-              leading: Icon(
-                Icons.auto_awesome_outlined,
-                color: tokens.accentColor,
-              ),
-              title: Text(
-                strings.rerunSetupWizardTitle,
-                style: TextStyle(
-                  color: tokens.textColor,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              subtitle: Text(
-                strings.rerunSetupWizardSubtitle,
-                style: TextStyle(color: tokens.subtextColor, fontSize: 12),
-              ),
-              trailing: Icon(
-                Icons.chevron_right_rounded,
-                color: tokens.subtextColor,
-              ),
-              onTap: () {
-                Navigator.of(context).push(
-                  MotionMaterialPageRoute<void>(
-                    builder: (routeContext) => OnboardingScreen(
-                      onCompleted: () {
-                        if (Navigator.of(routeContext).canPop()) {
-                          Navigator.of(routeContext).pop();
-                        }
-                      },
-                    ),
+              const SizedBox(height: 10),
+              // Proportional 2-segment bar: Covers vs Database on same scale
+              ClipRRect(
+                key: const Key('backup_storage_bar'),
+                borderRadius: BorderRadius.circular(tokens.radiusPill),
+                child: SizedBox(
+                  height: 8,
+                  child: Row(
+                    children: [
+                      if (coverFlex > 0)
+                        Expanded(
+                          flex: coverFlex,
+                          child: Container(color: tokens.accentColor),
+                        ),
+                      if (coverFlex > 0 && dbFlex > 0)
+                        const SizedBox(width: 2),
+                      if (dbFlex > 0)
+                        Expanded(
+                          flex: dbFlex,
+                          child: Container(color: tokens.secondaryAccentColor),
+                        ),
+                      if (coverFlex == 0 && dbFlex == 0)
+                        Expanded(
+                          child: Container(
+                            color: tokens.borderColor.withValues(alpha: 0.45),
+                          ),
+                        ),
+                    ],
                   ),
-                );
-              },
-            ),
-            const SettingsDivider(),
-            ListTile(
-              key: const Key('settings_reset_defaults_tile'),
-              leading: Icon(
-                Icons.restart_alt_rounded,
-                color: tokens.accentColor,
-              ),
-              title: Text(
-                strings.resetDefaultsTitle,
-                style: TextStyle(
-                  color: tokens.textColor,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
                 ),
               ),
-              subtitle: Text(
-                strings.resetDefaultsSubtitle,
-                style: TextStyle(color: tokens.subtextColor, fontSize: 12),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 14,
+                runSpacing: 4,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: tokens.accentColor,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '${strings.storageCoversLegend}: ${_formatBytes(_coverCacheBytes)} (${strings.fileCountLabel(_coverCacheFiles)})',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: tokens.subtextColor,
+                          fontFeatures: kTabularFigures,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: tokens.secondaryAccentColor,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '${strings.storageDatabaseLegend}: ${_formatBytes(_dbBytes)}',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: tokens.subtextColor,
+                          fontFeatures: kTabularFigures,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ),
-              onTap: () => _confirmAndResetDefaults(strings),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  side: BorderSide(
+                    color: tokens.borderColor.withValues(alpha: 0.75),
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(tokens.buttonRadius),
+                  ),
+                ),
+                onPressed: () => _clearCoverCache(strings),
+                icon: const Icon(Icons.cleaning_services_outlined, size: 17),
+                label: Text(
+                  strings.clearCoverCacheButton,
+                  style: const TextStyle(fontSize: 12.5),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SettingsHairlineDivider(),
+        ListTile(
+          key: const Key('backup_export_tile'),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+          leading: Icon(Icons.upload_file_rounded, color: tokens.accentColor),
+          title: Text(
+            strings.exportBackup,
+            style: TextStyle(
+              color: tokens.textColor,
+              fontSize: 14.5,
+              fontWeight: FontWeight.w600,
             ),
-          ],
+          ),
+          subtitle: Text(
+            strings.exportBackupSubtitle,
+            style: TextStyle(color: tokens.subtextColor, fontSize: 12),
+          ),
+          onTap: () => _exportBackup(strings),
+        ),
+        const SettingsHairlineDivider(),
+        ListTile(
+          key: const Key('backup_import_tile'),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+          leading: Icon(Icons.download_rounded, color: tokens.accentColor),
+          title: Text(
+            strings.importBackup,
+            style: TextStyle(
+              color: tokens.textColor,
+              fontSize: 14.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          subtitle: Text(
+            strings.importBackupSubtitle,
+            style: TextStyle(color: tokens.subtextColor, fontSize: 12),
+          ),
+          onTap: () => _importBackup(strings),
+        ),
+
+        SettingsSectionHeader(
+          title: strings.settingsGroupSetup.toUpperCase(),
+        ),
+        ListTile(
+          key: const Key('settings_rerun_wizard_tile'),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+          leading: Icon(Icons.auto_awesome_outlined, color: tokens.accentColor),
+          title: Text(
+            strings.rerunSetupWizardTitle,
+            style: TextStyle(
+              color: tokens.textColor,
+              fontSize: 14.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          subtitle: Text(
+            strings.rerunSetupWizardSubtitle,
+            style: TextStyle(color: tokens.subtextColor, fontSize: 12),
+          ),
+          trailing: Icon(
+            Icons.chevron_right_rounded,
+            color: tokens.subtextColor.withValues(alpha: 0.8),
+          ),
+          onTap: () {
+            Navigator.of(context).push(
+              MotionMaterialPageRoute<void>(
+                builder: (routeContext) => OnboardingScreen(
+                  onCompleted: () {
+                    if (Navigator.of(routeContext).canPop()) {
+                      Navigator.of(routeContext).pop();
+                    }
+                  },
+                ),
+              ),
+            );
+          },
+        ),
+        const SettingsHairlineDivider(),
+        ListTile(
+          key: const Key('settings_reset_defaults_tile'),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+          leading: Icon(Icons.restart_alt_rounded, color: tokens.accentColor),
+          title: Text(
+            strings.resetDefaultsTitle,
+            style: TextStyle(
+              color: tokens.textColor,
+              fontSize: 14.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          subtitle: Text(
+            strings.resetDefaultsSubtitle,
+            style: TextStyle(color: tokens.subtextColor, fontSize: 12),
+          ),
+          onTap: () => _confirmAndResetDefaults(strings),
         ),
       ],
     );

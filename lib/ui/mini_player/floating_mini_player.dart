@@ -1,5 +1,7 @@
 import 'package:lirvelo/ui/components/action_icons.dart';
+import 'package:lirvelo/ui/components/lirvelo_glass_surface.dart';
 import 'package:lirvelo/ui/components/playback_motion.dart';
+import 'package:flutter/physics.dart' show SpringDescription, SpringSimulation;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,17 +17,53 @@ class FloatingMiniPlayer extends ConsumerStatefulWidget {
     this.onOpen,
     this.dockAnchor,
     this.artworkAnchor,
+    this.margin = const EdgeInsets.fromLTRB(12, 0, 12, 0),
   });
   final VoidCallback? onOpen;
   final GlobalKey? artworkAnchor;
   final GlobalKey? dockAnchor;
+  final EdgeInsetsGeometry margin;
 
   @override
   ConsumerState<FloatingMiniPlayer> createState() => _FloatingMiniPlayerState();
 }
 
-class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
+class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer>
+    with SingleTickerProviderStateMixin {
   double _dragDx = 0.0;
+  late final AnimationController _swipeOffset = AnimationController.unbounded(
+    vsync: this,
+    animationBehavior: LirveloMotionSpec.animationBehavior,
+  );
+
+  @override
+  void dispose() {
+    _swipeOffset.dispose();
+    super.dispose();
+  }
+
+  void _settleSwipe(LirveloMotionSpec motion, {double velocity = 0.0}) {
+    _dragDx = 0.0;
+    if (!motion.spatialMotionEnabled ||
+        motion.speed == AnimationSpeed.off ||
+        _swipeOffset.value.abs() < 0.01) {
+      _swipeOffset.stop();
+      _swipeOffset.value = 0.0;
+      return;
+    }
+    final spring =
+        motion.springDismiss ??
+        const SpringDescription(mass: 1, stiffness: 320, damping: 28);
+    _swipeOffset.animateWith(
+      SpringSimulation(
+        spring,
+        _swipeOffset.value,
+        0.0,
+        (velocity * 0.25).clamp(-600.0, 600.0),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final track = ref.watch(
@@ -54,30 +92,38 @@ class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
     final artist = (track?.artist != null && track!.artist!.isNotEmpty)
         ? track.artist!
         : strings.unknownArtist;
-    final radius = tokens.radiusLg;
-    final spatial = LirveloMotionSpec.of(context).spatialMotionEnabled;
+    final surface = tokens.elevatedSurfaceColor;
+    final radius = tokens.cardRadius;
+    final light = tokens.artworkLight(
+      context,
+      base: surface,
+      strength: .06,
+      center: const Alignment(-.78, 0),
+      radius: 3,
+    );
+    final motion = LirveloMotionSpec.of(context);
+    final spatial = motion.spatialMotionEnabled;
+    final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
 
     return GestureDetector(
       key: const Key('floating_mini_player_bar'),
       behavior: HitTestBehavior.opaque,
       onTap: widget.onOpen,
-      onHorizontalDragStart: (_) => _dragDx = 0.0,
-      onHorizontalDragUpdate: (details) {
-        setState(() {
-          _dragDx += details.delta.dx;
-        });
+      onHorizontalDragStart: (_) {
+        _swipeOffset.stop();
+        _dragDx = 0.0;
       },
-      onHorizontalDragCancel: () {
-        if (_dragDx != 0.0) {
-          setState(() => _dragDx = 0.0);
+      onHorizontalDragUpdate: (details) {
+        _dragDx += details.delta.dx;
+        if (spatial) {
+          _swipeOffset.value = (_dragDx * 0.25).clamp(-24.0, 24.0);
         }
       },
+      onHorizontalDragCancel: () => _settleSwipe(motion),
       onHorizontalDragEnd: (details) {
         final dx = _dragDx;
         final velocity = details.primaryVelocity ?? 0.0;
-        if (_dragDx != 0.0) {
-          setState(() => _dragDx = 0.0);
-        }
+        _settleSwipe(motion, velocity: velocity);
         if (dx < -42 || velocity < -180) {
           HapticFeedback.selectionClick();
           controller.next();
@@ -87,188 +133,228 @@ class _FloatingMiniPlayerState extends ConsumerState<FloatingMiniPlayer> {
         }
       },
       child: RepaintBoundary(
-        child: Container(
-          margin: const EdgeInsets.fromLTRB(12, 4, 12, 3),
-          decoration: BoxDecoration(
-            color: Color.alphaBlend(
-              tokens.accentColor.withValues(
-                alpha: tokens.isLight ? 0.08 : 0.11,
-              ),
-              tokens.surfaceColor,
-            ),
-            borderRadius: BorderRadius.circular(radius),
-            border: Border.all(
-              color: tokens.borderColor.withValues(alpha: 0.65),
-              width: 0.75,
-            ),
+        child: LirveloGlassSurface(
+          enabled: tokens.useLiquidGlass,
+          grouped: true,
+          tokens: tokens,
+          margin: widget.margin,
+          borderRadius: BorderRadius.circular(radius),
+          clipKey: widget.dockAnchor,
+          animationDuration: tokens.atmosphereDuration(context),
+          matteColor: surface,
+          matteGradient: light,
+          matteBorder: Border.all(
+            color: tokens.borderColor.withValues(alpha: 0.7),
+            width: 0.75,
           ),
-          child: ClipRRect(
-            key: widget.dockAnchor,
-            borderRadius: BorderRadius.circular(radius),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: radius),
-                  child: const RepaintBoundary(
-                    child: _MiniPlayerProgressLine(),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 7,
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Transform.translate(
-                          offset: Offset(
-                            spatial ? (_dragDx * 0.25).clamp(-24.0, 24.0) : 0,
-                            0,
-                          ),
-                          child: Row(
-                            children: [
-                              if (widget.artworkAnchor != null)
-                                SizedBox.square(
-                                  key: widget.artworkAnchor,
-                                  dimension: 42,
-                                )
-                              else
-                                ArtworkThumbnail(
-                                  cacheRevision:
-                                      track?.fileModified.toInt() ?? 0,
-                                  coverPath: track?.coverPath,
-                                  size: 42,
-                                  tokens: tokens,
-                                  radius: tokens.radiusSm,
-                                  cacheWidth: 96,
-                                ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(
+                alpha: tokens.isLight ? 0.08 : 0.28,
+              ),
+              blurRadius: 12,
+              offset: const Offset(0, 4),
+            ),
+          ],
+          child: Builder(
+            builder: (innerContext) {
+              final surfaceTokens = LirveloThemeTokens.of(innerContext);
+              final activeGlass =
+                  tokens.useLiquidGlass &&
+                  !MediaQuery.highContrastOf(innerContext);
+              final titleColor = activeGlass
+                  ? surfaceTokens.textColor
+                  : surfaceTokens.foregroundOn(
+                      surface,
+                      preferred: surfaceTokens.textColor,
+                    );
+              final artistColor = activeGlass
+                  ? surfaceTokens.subtextColor
+                  : surfaceTokens.foregroundOn(
+                      surface,
+                      preferred: surfaceTokens.subtextColor,
+                    );
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 7,
+                    ),
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final showSecondaryControls =
+                            constraints.maxWidth >= 290 && textScale < 1.5;
+                        return Row(
+                          children: [
+                            Expanded(
+                              child: AnimatedBuilder(
+                                animation: _swipeOffset,
+                                child: Row(
                                   children: [
-                                    Text(
-                                      title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                        fontSize: 13.5,
-                                        height: 1.2,
-                                        letterSpacing: -0.1,
-                                        color: tokens.textColor,
+                                    if (widget.artworkAnchor != null)
+                                      SizedBox.square(
+                                        key: widget.artworkAnchor,
+                                        dimension: 42,
+                                      )
+                                    else
+                                      ArtworkThumbnail(
+                                        cacheRevision:
+                                            track?.fileModified.toInt() ?? 0,
+                                        coverPath: track?.coverPath,
+                                        size: 42,
+                                        tokens: surfaceTokens,
+                                        radius: surfaceTokens.radiusSm,
+                                        cacheWidth: 96,
                                       ),
-                                    ),
-                                    const SizedBox(height: 1),
-                                    Text(
-                                      artist,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        height: 1.2,
-                                        color: tokens.subtextColor,
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: surfaceTokens
+                                                .textStyleFor(
+                                                  LirveloType.rowTitle,
+                                                )
+                                                .copyWith(color: titleColor),
+                                          ),
+                                          const SizedBox(height: 1),
+                                          Text(
+                                            artist,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: surfaceTokens
+                                                .textStyleFor(
+                                                  LirveloType.metadata,
+                                                )
+                                                .copyWith(color: artistColor),
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   ],
                                 ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      SizedBox(
-                        width: 38,
-                        height: 42,
-                        child: IconButton(
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 38,
-                            minHeight: 42,
-                          ),
-                          iconSize: 21,
-                          icon: Icon(
-                            ActionIcons.previous,
-                            color: tokens.textColor,
-                          ),
-                          onPressed: () {
-                            HapticFeedback.lightImpact();
-                            controller.previous();
-                          },
-                          tooltip: strings.tooltipPrevious,
-                        ),
-                      ),
-                      Container(
-                        key: const Key('mini_player_play_button'),
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: tokens.accentColor,
-                        ),
-                        child: isLoading
-                            ? Padding(
-                                padding: const EdgeInsets.all(8),
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: tokens.onAccentColor,
-                                ),
-                              )
-                            : PlaybackMotion(
-                                child: IconButton(
-                                  style: IconButton.styleFrom(
-                                    shape: const CircleBorder(),
+                                builder: (_, child) => Transform.translate(
+                                  offset: Offset(
+                                    spatial ? _swipeOffset.value : 0,
+                                    0,
                                   ),
+                                  child: child,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            if (showSecondaryControls)
+                              SizedBox(
+                                width: 38,
+                                height: 42,
+                                child: IconButton(
                                   padding: EdgeInsets.zero,
                                   constraints: const BoxConstraints(
-                                    minWidth: 42,
+                                    minWidth: 38,
                                     minHeight: 42,
                                   ),
-                                  iconSize: 23,
-                                  icon: PlayPauseIcon(
-                                    playing: isPlaying,
-                                    color: tokens.onAccentColor,
+                                  iconSize: 21,
+                                  icon: Icon(
+                                    ActionIcons.previous,
+                                    color: surfaceTokens.textColor,
                                   ),
                                   onPressed: () {
                                     HapticFeedback.lightImpact();
-                                    controller.togglePlayPause();
+                                    controller.previous();
                                   },
-                                  tooltip: isPlaying
-                                      ? strings.tooltipPause
-                                      : strings.tooltipPlay,
+                                  tooltip: strings.tooltipPrevious,
                                 ),
                               ),
-                      ),
-                      SizedBox(
-                        width: 38,
-                        height: 42,
-                        child: IconButton(
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 38,
-                            minHeight: 42,
-                          ),
-                          iconSize: 21,
-                          icon: Icon(
-                            ActionIcons.next,
-                            color: tokens.textColor,
-                          ),
-                          onPressed: () {
-                            HapticFeedback.lightImpact();
-                            controller.next();
-                          },
-                          tooltip: strings.tooltipNext,
-                        ),
-                      ),
-                    ],
+                            SizedBox.square(
+                              key: const Key('mini_player_play_button'),
+                              dimension: 42,
+                              child: Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  Container(
+                                    key: const Key('mini_player_play_disc'),
+                                    width: 42,
+                                    height: 42,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: surfaceTokens.accentColor,
+                                    ),
+                                  ),
+                                  isLoading
+                                      ? Padding(
+                                          padding: const EdgeInsets.all(8),
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: surfaceTokens.onAccentColor,
+                                          ),
+                                        )
+                                      : PlaybackMotion(
+                                          child: IconButton(
+                                            style: IconButton.styleFrom(
+                                              shape: const CircleBorder(),
+                                            ),
+                                            padding: EdgeInsets.zero,
+                                            constraints: const BoxConstraints(
+                                              minWidth: 42,
+                                              minHeight: 42,
+                                            ),
+                                            iconSize: 22,
+                                            icon: PlayPauseIcon(
+                                              playing: isPlaying,
+                                              color:
+                                                  surfaceTokens.onAccentColor,
+                                            ),
+                                            onPressed: () {
+                                              HapticFeedback.lightImpact();
+                                              controller.togglePlayPause();
+                                            },
+                                            tooltip: isPlaying
+                                                ? strings.tooltipPause
+                                                : strings.tooltipPlay,
+                                          ),
+                                        ),
+                                ],
+                              ),
+                            ),
+                            if (showSecondaryControls)
+                              SizedBox(
+                                width: 38,
+                                height: 42,
+                                child: IconButton(
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(
+                                    minWidth: 38,
+                                    minHeight: 42,
+                                  ),
+                                  iconSize: 21,
+                                  icon: Icon(
+                                    ActionIcons.next,
+                                    color: surfaceTokens.textColor,
+                                  ),
+                                  onPressed: () {
+                                    HapticFeedback.lightImpact();
+                                    controller.next();
+                                  },
+                                  tooltip: strings.tooltipNext,
+                                ),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
                   ),
-                ),
-              ],
-            ),
+                  const RepaintBoundary(child: _MiniPlayerProgressLine()),
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -281,7 +367,9 @@ class _MiniPlayerProgressLine extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isForeground = ref.watch(appForegroundProvider);
+    final isForeground =
+        ref.watch(appForegroundProvider) &&
+        TickerMode.valuesOf(context).enabled;
     final posMs = isForeground
         ? ref.watch(
             playbackControllerProvider.select(

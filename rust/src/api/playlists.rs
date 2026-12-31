@@ -253,14 +253,6 @@ pub fn add_tracks_to_playlist(
     let conn = get_connection(&db_path)?;
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
 
-    let mut max_pos: i64 = tx
-        .query_row(
-            "SELECT COALESCE(MAX(position), -1) FROM playlist_entries WHERE playlist_id = ?1",
-            [playlist_id],
-            |r| r.get(0),
-        )
-        .unwrap_or(-1);
-
     let mut existing: std::collections::HashSet<i64> = tx
         .prepare("SELECT track_id FROM playlist_entries WHERE playlist_id = ?1")
         .map_err(|e| e.to_string())?
@@ -269,27 +261,59 @@ pub fn add_tracks_to_playlist(
         .filter_map(Result::ok)
         .collect();
 
-    let mut added = 0;
+    let mut to_insert = Vec::new();
     for tid in track_ids {
         if existing.insert(tid) {
-            max_pos += 1;
-            tx.execute(
-                "INSERT INTO playlist_entries(playlist_id, position, track_id) VALUES(?1, ?2, ?3)",
-                params![playlist_id, max_pos, tid],
-            )
-            .map_err(|e| e.to_string())?;
-            added += 1;
+            to_insert.push(tid);
         }
     }
 
-    if added > 0 {
-        tx.execute(
-            "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
-            params![now(), playlist_id],
-        )
-        .map_err(|e| e.to_string())?;
+    if to_insert.is_empty() {
+        tx.commit().map_err(|e| e.to_string())?;
+        return Ok(0);
     }
 
+    let existing_entries = load_ordered_entry_ids(&tx, playlist_id)?;
+    if !existing_entries.is_empty() {
+        // Free non-negative slots to satisfy UNIQUE(playlist_id, position) before shifting down.
+        tx.execute(
+            "UPDATE playlist_entries SET position = -entry_id WHERE playlist_id = ?1",
+            [playlist_id],
+        )
+        .map_err(|e| e.to_string())?;
+        let offset = to_insert.len() as i64;
+        let mut update = tx
+            .prepare(
+                "UPDATE playlist_entries SET position = ?1 WHERE entry_id = ?2 AND playlist_id = ?3",
+            )
+            .map_err(|e| e.to_string())?;
+        for (idx, entry_id) in existing_entries.iter().enumerate() {
+            update
+                .execute(params![offset + idx as i64, entry_id, playlist_id])
+                .map_err(|e| e.to_string())?;
+        }
+    }
+
+    {
+        let mut insert = tx
+            .prepare(
+                "INSERT INTO playlist_entries(playlist_id, position, track_id) VALUES(?1, ?2, ?3)",
+            )
+            .map_err(|e| e.to_string())?;
+        for (idx, tid) in to_insert.iter().enumerate() {
+            insert
+                .execute(params![playlist_id, idx as i64, tid])
+                .map_err(|e| e.to_string())?;
+        }
+    }
+
+    tx.execute(
+        "UPDATE playlists SET updated_at = ?1 WHERE id = ?2",
+        params![now(), playlist_id],
+    )
+    .map_err(|e| e.to_string())?;
+
+    let added = to_insert.len() as u32;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(added)
 }
@@ -1174,7 +1198,12 @@ mod tests {
         add_track_to_playlist(db.clone(), pl.id, 2).unwrap();
         add_track_to_playlist(db.clone(), pl.id, 3).unwrap();
 
+        // Sequential single adds prepend newest first: [3, 2, 1].
         let entries = get_playlist_entries(db.clone(), pl.id).unwrap();
+        assert_eq!(
+            entries.iter().map(|e| e.track.id).collect::<Vec<_>>(),
+            vec![3, 2, 1]
+        );
         reorder_playlist_entries(
             db.clone(),
             pl.id,
@@ -1188,14 +1217,14 @@ mod tests {
         let reordered = get_playlist_tracks(db.clone(), pl.id).unwrap();
         assert_eq!(
             reordered.iter().map(|t| t.id).collect::<Vec<_>>(),
-            vec![3, 1, 2]
+            vec![1, 3, 2]
         );
 
         remove_playlist_entries(db.clone(), pl.id, vec![entries[2].entry_id]).unwrap();
         let remaining = get_playlist_tracks(db.clone(), pl.id).unwrap();
         assert_eq!(
             remaining.iter().map(|t| t.id).collect::<Vec<_>>(),
-            vec![1, 2]
+            vec![3, 2]
         );
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -1235,18 +1264,19 @@ mod tests {
         let dup_added = add_tracks_to_playlist(db.clone(), pl.id, vec![20]).unwrap();
         assert_eq!(dup_added, 0);
 
-        // Batch containing duplicate IDs inserts each track at most once.
+        // Batch containing duplicate IDs inserts each track at most once and prepends to top.
         let batch_dup = add_tracks_to_playlist(db.clone(), pl.id, vec![40, 40, 20]).unwrap();
         assert_eq!(batch_dup, 1);
 
         let before_reorder = get_playlist_tracks(db.clone(), pl.id).unwrap();
         assert_eq!(
             before_reorder.iter().map(|t| t.id).collect::<Vec<_>>(),
-            vec![10, 20, 30, 40]
+            vec![40, 10, 20, 30]
         );
+        let all_entries = get_playlist_entries(db.clone(), pl.id).unwrap();
+        remove_playlist_entries(db.clone(), pl.id, vec![all_entries[0].entry_id]).unwrap();
         let entries = get_playlist_entries(db.clone(), pl.id).unwrap();
         let ids: Vec<_> = entries.iter().map(|entry| entry.entry_id).collect();
-        remove_playlist_entries(db.clone(), pl.id, vec![ids[3]]).unwrap();
 
         // Custom order (10, 20, 30) is returned rather than alphabetical Title order.
         let initial = get_playlist_tracks(db.clone(), pl.id).unwrap();
@@ -1271,12 +1301,12 @@ mod tests {
             vec![30, 10, 20]
         );
 
-        // Newly added track appends at MAX(position) + 1 (end of custom order).
+        // Newly added track prepends at position 0 while preserving existing custom order below.
         add_track_to_playlist(db.clone(), pl.id, 40).unwrap();
-        let after_append = get_playlist_tracks(db.clone(), pl.id).unwrap();
+        let after_prepend = get_playlist_tracks(db.clone(), pl.id).unwrap();
         assert_eq!(
-            after_append.iter().map(|t| t.id).collect::<Vec<_>>(),
-            vec![30, 10, 20, 40]
+            after_prepend.iter().map(|t| t.id).collect::<Vec<_>>(),
+            vec![40, 30, 10, 20]
         );
 
         // Remove middle track by ID (safe even when UI is displaying a sorted view).
@@ -1284,7 +1314,7 @@ mod tests {
         let after_remove = get_playlist_tracks(db.clone(), pl.id).unwrap();
         assert_eq!(
             after_remove.iter().map(|t| t.id).collect::<Vec<_>>(),
-            vec![30, 20, 40]
+            vec![40, 30, 20]
         );
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -1434,6 +1464,90 @@ mod tests {
             .map(Result::unwrap)
             .collect();
         assert_eq!(positions, vec![0, 1, 2]);
+        drop(conn);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_add_tracks_to_playlist_prepends_new_tracks_preserving_custom_order() {
+        let dir = std::env::temp_dir().join(format!(
+            "lirvelo_pl_prepend_{}",
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("test.db").to_string_lossy().to_string();
+        crate::api::library::initialize_database(db.clone()).unwrap();
+
+        let conn = get_connection(&db).unwrap();
+        conn.execute(
+            "INSERT INTO tracks(id,path,title,file_modified,added_at,unreadable) VALUES
+             (1,'/1.flac','One',1,1,0),
+             (2,'/2.flac','Two',1,1,0),
+             (3,'/3.flac','Three',1,1,0),
+             (4,'/4.flac','Four',1,1,0),
+             (5,'/5.flac','Five',1,1,0),
+             (6,'/6.flac','Six',1,1,0)",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+
+        let pl = create_playlist(db.clone(), "Custom".to_string()).unwrap();
+        assert_eq!(
+            add_tracks_to_playlist(db.clone(), pl.id, vec![1, 2, 3]).unwrap(),
+            3
+        );
+        let initial = get_playlist_entries(db.clone(), pl.id).unwrap();
+        // Rearrange into custom order: [2, 3, 1].
+        reorder_playlist_entries(
+            db.clone(),
+            pl.id,
+            vec![
+                initial[1].entry_id,
+                initial[2].entry_id,
+                initial[0].entry_id,
+            ],
+        )
+        .unwrap();
+
+        // Single add prepends 4 to index 0, keeping [2, 3, 1] intact below.
+        add_track_to_playlist(db.clone(), pl.id, 4).unwrap();
+        assert_eq!(
+            get_playlist_tracks(db.clone(), pl.id)
+                .unwrap()
+                .iter()
+                .map(|t| t.id)
+                .collect::<Vec<_>>(),
+            vec![4, 2, 3, 1]
+        );
+
+        // Multi-add with duplicates skips existing tracks (2) and prepends [5, 6] to top.
+        assert_eq!(
+            add_tracks_to_playlist(db.clone(), pl.id, vec![5, 2, 6, 5]).unwrap(),
+            2
+        );
+        assert_eq!(
+            get_playlist_tracks(db.clone(), pl.id)
+                .unwrap()
+                .iter()
+                .map(|t| t.id)
+                .collect::<Vec<_>>(),
+            vec![5, 6, 4, 2, 3, 1]
+        );
+
+        let conn = get_connection(&db).unwrap();
+        let positions: Vec<i64> = conn
+            .prepare("SELECT position FROM playlist_entries WHERE playlist_id = ?1 ORDER BY position ASC")
+            .unwrap()
+            .query_map([pl.id], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(positions, vec![0, 1, 2, 3, 4, 5]);
         drop(conn);
 
         let _ = std::fs::remove_dir_all(&dir);

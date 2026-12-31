@@ -82,6 +82,8 @@ class BackupValidator {
     'theme_dynamic_cover',
     'theme_animation_speed',
     'theme_pure_black',
+    'theme_progress_style',
+    'theme_liquid_glass',
   };
 
   static const List<String> _nowPlayingStyleNames = [
@@ -103,6 +105,32 @@ class BackupValidator {
     }
     return 'classic';
   }
+
+  static const List<String> _progressBarStyleNames = [
+    'thinLine',
+    'waveform',
+    'squiggly',
+    'segmented',
+    'analogRuler',
+  ];
+
+  /// Normalizes persisted or imported `theme_progress_style` values, falling
+  /// back cleanly to `'thinLine'` on unknown future variants.
+  static String normalizeProgressBarStyle(Object? raw) {
+    if (raw is String) {
+      final normalized = raw.trim();
+      if (_progressBarStyleNames.contains(normalized)) return normalized;
+      if (normalized == 'ruler') return 'analogRuler';
+    }
+    if (raw is int && raw >= 0 && raw < _progressBarStyleNames.length) {
+      return _progressBarStyleNames[raw];
+    }
+    return 'thinLine';
+  }
+
+  /// Normalizes persisted or imported `theme_liquid_glass` values, falling
+  /// back cleanly to `false` (matte-first default) on invalid types.
+  static bool normalizeLiquidGlass(Object? raw) => raw is bool ? raw : false;
 
   static Future<String> _readBoundedBackup(
     File file, {
@@ -252,6 +280,18 @@ class BackupValidator {
         }
         continue;
       }
+      if (entry.key == 'theme_progress_style') {
+        if (value is String || value is int) {
+          settings[entry.key] = normalizeProgressBarStyle(value);
+        }
+        continue;
+      }
+      if (entry.key == 'theme_liquid_glass') {
+        if (value is bool) {
+          settings[entry.key] = value;
+        }
+        continue;
+      }
       final valid = switch (expected[entry.key]) {
         bool() => value is bool,
         int() => value is int,
@@ -391,9 +431,12 @@ class BackupValidator {
     final sanitized = <String, dynamic>{};
     for (final entry in decoded.entries) {
       if (allowedSettingsKeys.contains(entry.key)) {
-        sanitized[entry.key] = entry.key == 'nowPlayingStyle'
-            ? normalizeNowPlayingStyle(entry.value)
-            : entry.value;
+        sanitized[entry.key] = switch (entry.key) {
+          'nowPlayingStyle' => normalizeNowPlayingStyle(entry.value),
+          'theme_progress_style' => normalizeProgressBarStyle(entry.value),
+          'theme_liquid_glass' => normalizeLiquidGlass(entry.value),
+          _ => entry.value,
+        };
       }
     }
     return sanitized;

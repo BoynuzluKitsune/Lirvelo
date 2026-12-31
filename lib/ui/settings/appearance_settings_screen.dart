@@ -1,14 +1,21 @@
-import 'package:lirvelo/ui/components/motion_routes.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:lirvelo/l10n/app_strings.dart';
 import 'package:lirvelo/settings/app_settings_controller.dart';
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:lirvelo/theme/theme_controller.dart';
+import 'package:lirvelo/ui/components/action_icons.dart';
+import 'package:lirvelo/ui/components/motion_routes.dart';
+import 'package:lirvelo/ui/settings/appearance_settings_shared.dart';
+import 'package:lirvelo/ui/settings/appearance_sub_screens.dart';
 import 'package:lirvelo/ui/settings/now_playing_style_picker.dart';
 import 'package:lirvelo/ui/settings/settings_widgets.dart';
 import 'package:lirvelo/ui/settings/theme_gallery_screen.dart';
+import 'package:material_ui/material_ui.dart';
 
+export 'package:lirvelo/ui/settings/appearance_sub_screens.dart'
+    show InterfaceMotionSettingsScreen, SurfaceAndGlowSettingsScreen;
+
+/// Board 08-2: Focused Appearance & Themes root sub-screen.
 class AppearanceSettingsScreen extends ConsumerWidget {
   const AppearanceSettingsScreen({super.key});
 
@@ -18,16 +25,18 @@ class AppearanceSettingsScreen extends ConsumerWidget {
     final tokens = LirveloThemeTokens.of(context);
     final themeController = ref.read(themeControllerProvider.notifier);
     final appSettings = ref.watch(appSettingsProvider);
-    final settingsCtrl = ref.read(appSettingsProvider.notifier);
     final activePalette = LirveloThemePalette.findById(tokens.packId);
+    final effectiveGlow = tokens.useDynamicCoverGlow
+        ? appSettings.nowPlayingBgEffect
+        : NowPlayingBgEffect.off;
 
     return SettingsSubScreenScaffold(
       title: strings.settingsCategoryAppearance,
       children: [
         const ThemeBrightnessModeBar(),
-        const SizedBox(height: 12),
+        const SizedBox(height: 16),
 
-        // Active Sanzo Wada Theme Entry Card -> ThemeGalleryScreen
+        // Palette row -> ThemeGalleryScreen (Board 09-1)
         InkWell(
           key: const Key('settings_open_theme_gallery_card'),
           borderRadius: BorderRadius.circular(tokens.cardRadius),
@@ -38,26 +47,18 @@ class AppearanceSettingsScreen extends ConsumerWidget {
               ),
             );
           },
-          child: Container(
-            padding: const EdgeInsets.all(13),
-            decoration: BoxDecoration(
-              color: tokens.surfaceColor,
-              borderRadius: BorderRadius.circular(tokens.cardRadius),
-              border: Border.all(
-                color: tokens.borderColor.withValues(alpha: 0.78),
-                width: 0.75,
-              ),
-            ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
             child: Row(
               children: [
                 ClipRRect(
                   borderRadius: BorderRadius.circular(tokens.radiusSm),
                   child: Container(
-                    width: 56,
-                    height: 44,
+                    width: 52,
+                    height: 36,
                     decoration: BoxDecoration(
                       border: Border.all(
-                        color: tokens.borderColor.withValues(alpha: 0.8),
+                        color: tokens.borderColor.withValues(alpha: 0.7),
                         width: 0.75,
                       ),
                     ),
@@ -69,55 +70,11 @@ class AppearanceSettingsScreen extends ConsumerWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 14),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 1.5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: tokens.elevatedSurfaceColor,
-                              borderRadius: BorderRadius.circular(
-                                tokens.radiusSm,
-                              ),
-                              border: Border.all(
-                                color: tokens.borderColor.withValues(
-                                  alpha: 0.7,
-                                ),
-                              ),
-                            ),
-                            child: Text(
-                              activePalette.wadaNumber,
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                                fontFeatures: kTabularFigures,
-                                color: tokens.accentColor,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              strings.themeGalleryTitle,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: tokens.subtextColor,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
                       Text(
                         strings.themeName(activePalette.id),
                         maxLines: 1,
@@ -131,11 +88,12 @@ class AppearanceSettingsScreen extends ConsumerWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        activePalette.fontPairingLabel,
+                        '${strings.themeGalleryTitle} · ${activePalette.wadaNumber}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 11.5,
+                          fontSize: 12.5,
+                          fontFeatures: kTabularFigures,
                           color: tokens.subtextColor,
                         ),
                       ),
@@ -143,220 +101,376 @@ class AppearanceSettingsScreen extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                Icon(Icons.chevron_right_rounded, color: tokens.subtextColor),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  color: tokens.subtextColor.withValues(alpha: 0.8),
+                ),
               ],
             ),
           ),
         ),
-        const SizedBox(height: 20),
+        const SettingsHairlineDivider(),
 
-        SettingsGroupHeader(title: strings.nowPlayingStyleTitle),
-        SettingsGroupCard(
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: NowPlayingStylePicker(
-                selected: appSettings.nowPlayingStyle,
-                onSelected: settingsCtrl.setNowPlayingStyle,
-                tokens: tokens,
-                strings: strings,
-              ),
+        // Player style row with inline landscape preview -> unified bottom sheet (05-1)
+        InkWell(
+          key: const Key('settings_open_now_playing_style_row'),
+          borderRadius: BorderRadius.circular(tokens.radiusMd),
+          onTap: () => showNowPlayingStyleSheet(
+            context: context,
+            ref: ref,
+            strings: strings,
+            tokens: tokens,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            strings.playerStyleSheetTitle,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              color: tokens.textColor,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${strings.nowPlayingStyleName(appSettings.nowPlayingStyle)} · ${strings.nowPlayingStyleShortDesc(appSettings.nowPlayingStyle)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: tokens.subtextColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: tokens.subtextColor.withValues(alpha: 0.8),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: tokens.surfaceColor,
+                    borderRadius: BorderRadius.circular(tokens.cardRadius),
+                    border: Border.all(
+                      color: tokens.borderColor.withValues(alpha: 0.45),
+                      width: 0.75,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      NowPlayingStylePreviewThumbnail(
+                        style: appSettings.nowPlayingStyle,
+                        tokens: tokens,
+                        width: 64,
+                        height: 44,
+                        selected: true,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              strings.onboardingPreviewTrack,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: tokens.displayStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: tokens.textColor,
+                              ),
+                            ),
+                            Text(
+                              strings.onboardingPreviewArtist,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: tokens.subtextColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          color: tokens.accentColor,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          ActionIcons.play,
+                          size: 18,
+                          color: tokens.onAccentColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
-        const SizedBox(height: 20),
+        const SettingsHairlineDivider(),
 
-        SettingsGroupHeader(title: strings.settingsGroupDisplay),
-        SettingsGroupCard(
-          children: [
-            SettingsSegmentedTile<ProgressBarStyle>(
-              title: strings.seekbarTitle,
-              value: tokens.progressBarStyle,
-              options: [
-                (ProgressBarStyle.thinLine, strings.seekbarLineShort),
-                (ProgressBarStyle.waveform, strings.seekbarWaveform),
-                (ProgressBarStyle.squiggly, strings.seekbarSquiggly),
-                (ProgressBarStyle.segmented, strings.seekbarSegmented),
-              ],
-              onChanged: themeController.setProgressBarStyle,
-            ),
-            const SettingsDivider(),
-            SwitchListTile(
-              key: const Key('settings_pure_black_switch'),
-              title: Text(
-                strings.pureBlackTitle,
-                style: TextStyle(
-                  color: tokens.textColor,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
+        // Progress bar row with live full-width preview -> bottom sheet (09-2)
+        InkWell(
+          key: const Key('settings_open_progress_bar_sheet_row'),
+          borderRadius: BorderRadius.circular(tokens.radiusMd),
+          onTap: () => showProgressBarStyleSheet(
+            context: context,
+            ref: ref,
+            strings: strings,
+            tokens: tokens,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            strings.seekbarTitle,
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              color: tokens.textColor,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            strings.progressBarStyleLabel(
+                              tokens.progressBarStyle,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: tokens.subtextColor,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: tokens.subtextColor.withValues(alpha: 0.8),
+                    ),
+                  ],
                 ),
-              ),
-              subtitle: Text(
-                strings.pureBlackSubtitle,
-                style: TextStyle(color: tokens.subtextColor, fontSize: 12),
-              ),
-              value: tokens.isPureBlack,
-              activeThumbColor: tokens.accentColor,
-              onChanged: themeController.setPureBlack,
-            ),
-            const SettingsDivider(),
-            SettingsSegmentedTile<NowPlayingBgEffect>(
-              title: strings.nowPlayingBgTitle,
-              value: appSettings.nowPlayingBgEffect,
-              options: [
-                (NowPlayingBgEffect.off, strings.modeOff),
-                (NowPlayingBgEffect.subtle, strings.nowPlayingBgSubtle),
-                (NowPlayingBgEffect.rich, strings.nowPlayingBgRich),
-              ],
-              onChanged: (v) {
-                settingsCtrl.setNowPlayingBgEffect(v);
-                themeController.setUseDynamicCoverGlow(
-                  v != NowPlayingBgEffect.off,
-                );
-              },
-            ),
-            const SettingsDivider(),
-            SettingsSegmentedTile<NowPlayingSwipeUpAction>(
-              key: const Key('settings_swipe_up_action_tile'),
-              title: strings.nowPlayingSwipeUpTitle,
-              value: appSettings.nowPlayingSwipeUpAction,
-              options: [
-                (NowPlayingSwipeUpAction.queue, strings.nowPlayingSwipeUpQueue),
-                (
-                  NowPlayingSwipeUpAction.lyrics,
-                  strings.nowPlayingSwipeUpLyrics,
+                const SizedBox(height: 10),
+                StaticProgressBarPreview(
+                  style: tokens.progressBarStyle,
+                  tokens: tokens,
+                  progress: 0.58,
+                  height: 20,
                 ),
               ],
-              onChanged: settingsCtrl.setNowPlayingSwipeUpAction,
             ),
-            const SettingsDivider(),
-            SwitchListTile(
-              key: const Key('settings_alphabet_scroller_switch'),
-              title: Text(
-                strings.alphabetScrollerFastTitle,
-                style: TextStyle(
-                  color: tokens.textColor,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              subtitle: Text(
-                strings.alphabetScrollerFastSubtitle,
-                style: TextStyle(color: tokens.subtextColor, fontSize: 12),
-              ),
-              value: tokens.showAlphabetScroller,
-              activeThumbColor: tokens.accentColor,
-              onChanged: themeController.setShowAlphabetScroller,
-            ),
-            const SettingsDivider(),
-            SwitchListTile(
-              title: Text(
-                strings.formatBadgesTitle,
-                style: TextStyle(
-                  color: tokens.textColor,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              subtitle: Text(
-                strings.formatBadgesSubtitle,
-                style: TextStyle(color: tokens.subtextColor, fontSize: 12),
-              ),
-              value: tokens.showFormatBadges,
-              activeThumbColor: tokens.accentColor,
-              onChanged: themeController.setShowFormatBadges,
-            ),
-            const SettingsDivider(),
-            SettingsSegmentedTile<AnimationSpeed>(
-              key: const Key('settings_animation_speed_tile'),
-              title: strings.animationSpeedTitle,
-              value: tokens.animationSpeed,
-              options: [
-                (AnimationSpeed.fast, strings.animationSpeedFast),
-                (AnimationSpeed.normal, strings.densityOptionNormal),
-                (AnimationSpeed.relaxed, strings.animationSpeedRelaxed),
-                (AnimationSpeed.off, strings.modeOff),
-              ],
-              onChanged: themeController.setAnimationSpeed,
-            ),
-            const SettingsDivider(),
-            SwitchListTile(
-              key: const Key('settings_reduce_motion_switch'),
-              title: Text(
-                strings.reduceMotionTitle,
-                style: TextStyle(
-                  color: tokens.textColor,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              subtitle: Text(
-                strings.reduceMotionSubtitle,
-                style: TextStyle(color: tokens.subtextColor, fontSize: 12),
-              ),
-              value: tokens.reduceMotion,
-              activeThumbColor: tokens.accentColor,
-              onChanged: themeController.setReduceMotion,
-            ),
-          ],
+          ),
         ),
-        const SizedBox(height: 20),
+        const SettingsHairlineDivider(),
 
-        SettingsGroupHeader(title: strings.settingsGroupInterface),
-        SettingsGroupCard(
-          children: [
-            SettingsSegmentedTile<ListDensity>(
-              title: strings.densityTitle,
-              value: appSettings.listDensity,
-              options: [
-                (ListDensity.compact, strings.densityOptionCompact),
-                (ListDensity.normal, strings.densityOptionNormal),
-                (ListDensity.comfortable, strings.densityOptionComfortable),
-              ],
-              onChanged: (v) {
-                settingsCtrl.setListDensity(v);
-                themeController.setCompactListMode(v == ListDensity.compact);
-              },
+        SwitchListTile(
+          key: const Key('settings_pure_black_switch'),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+          title: Text(
+            strings.pureBlackTitle,
+            style: TextStyle(
+              color: tokens.textColor,
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
             ),
-            const SettingsDivider(),
-            SettingsSegmentedTile<AppTextScale>(
-              title: strings.textScaleTitle,
-              value: appSettings.textScale,
-              options: [
-                (AppTextScale.small, strings.sizeSmall),
-                (AppTextScale.normal, strings.densityOptionNormal),
-                (AppTextScale.large, strings.sizeLarge),
-              ],
-              onChanged: settingsCtrl.setTextScale,
+          ),
+          subtitle: Text(
+            strings.pureBlackSubtitle,
+            style: TextStyle(color: tokens.subtextColor, fontSize: 12),
+          ),
+          value: tokens.isPureBlack,
+          activeThumbColor: tokens.accentColor,
+          onChanged: themeController.setPureBlack,
+        ),
+        const SettingsHairlineDivider(),
+
+        SwitchListTile(
+          key: const Key('settings_dynamic_cover_theme_tile'),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+          title: Text(
+            strings.dynamicCoverThemeTitle,
+            style: TextStyle(
+              color: tokens.textColor,
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
             ),
-            const SettingsDivider(),
-            SettingsSegmentedTile<LirveloCornerStyle>(
-              title: strings.cornerStyleTitle,
-              value: tokens.cornerStyle,
-              options: [
-                (LirveloCornerStyle.sharp, strings.cornerStyleSharp),
-                (LirveloCornerStyle.soft, strings.cornerStyleSoft),
-                (LirveloCornerStyle.rounded, strings.cornerStyleRounded),
-              ],
-              onChanged: (v) {
-                themeController.setCornerStyle(v);
-                settingsCtrl.setCoverCornerStyle(switch (v) {
-                  LirveloCornerStyle.sharp => CoverCornerStyle.sharp,
-                  LirveloCornerStyle.soft => CoverCornerStyle.soft,
-                  LirveloCornerStyle.rounded => CoverCornerStyle.rounded,
-                });
-              },
-            ),
-            const SettingsDivider(),
-            SettingsSegmentedTile<int>(
-              title: strings.startupTabTitle,
-              value: tokens.startupTab == 0 ? 0 : 1,
-              options: [(0, strings.tabLibrary), (1, strings.tabPlaylists)],
-              onChanged: themeController.setStartupTab,
-            ),
-          ],
+          ),
+          subtitle: Text(
+            strings.dynamicCoverThemeSubtitle,
+            style: TextStyle(color: tokens.subtextColor, fontSize: 12),
+          ),
+          value: tokens.dynamicCoverTheme,
+          activeThumbColor: tokens.accentColor,
+          onChanged: themeController.setDynamicCoverTheme,
+        ),
+        const SettingsHairlineDivider(),
+
+        _AppearanceNavRow(
+          key: const Key('settings_surface_finish_row'),
+          title: strings.surfaceFinishTitle,
+          trailingValue: tokens.useLiquidGlass
+              ? strings.surfaceFinishGlass
+              : strings.surfaceFinishMatte,
+          tokens: tokens,
+          onTap: () {
+            Navigator.of(context).push(
+              MotionMaterialPageRoute<void>(
+                builder: (_) => const SurfaceAndGlowSettingsScreen(),
+              ),
+            );
+          },
+        ),
+        const SettingsHairlineDivider(),
+
+        _AppearanceNavRow(
+          key: const Key('settings_player_backdrop_row'),
+          title: strings.nowPlayingBgTitle,
+          trailingValue: strings.nowPlayingBgLabel(effectiveGlow),
+          tokens: tokens,
+          onTap: () {
+            Navigator.of(context).push(
+              MotionMaterialPageRoute<void>(
+                builder: (_) => const SurfaceAndGlowSettingsScreen(),
+              ),
+            );
+          },
+        ),
+        const SettingsHairlineDivider(),
+
+        _AppearanceNavRow(
+          key: const Key('settings_interface_motion_row'),
+          title: strings.interfaceMotionTitle,
+          subtitle: strings.interfaceMotionSubtitle,
+          tokens: tokens,
+          onTap: () {
+            Navigator.of(context).push(
+              MotionMaterialPageRoute<void>(
+                builder: (_) => const InterfaceMotionSettingsScreen(),
+              ),
+            );
+          },
         ),
       ],
+    );
+  }
+}
+
+class _AppearanceNavRow extends StatelessWidget {
+  const _AppearanceNavRow({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.trailingValue,
+    required this.tokens,
+    required this.onTap,
+  });
+
+  final String title;
+  final String? subtitle;
+  final String? trailingValue;
+  final LirveloThemeTokens tokens;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(tokens.radiusMd),
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 54),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: tokens.textColor,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (subtitle != null && subtitle!.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: tokens.subtextColor,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (trailingValue != null && trailingValue!.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                Flexible(
+                  flex: 0,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 140),
+                    child: Text(
+                      trailingValue!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: tokens.subtextColor,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(width: 4),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 20,
+                color: tokens.subtextColor.withValues(alpha: 0.8),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

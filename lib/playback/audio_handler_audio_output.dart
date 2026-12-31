@@ -1,8 +1,21 @@
 part of 'lirvelo_audio_handler.dart';
 
 extension _HandlerAudioOutput on LirveloAudioHandler {
-  Future<void> _switchAndroidOffloadUnlocked(bool enabled) async {
-    if (_isDisposed || _androidOffloadActive == enabled) return;
+  Future<void> _switchAndroidOffloadUnlocked(bool enabled) =>
+      _reconfigureAndroidPlayerUnlocked(
+        offloadEnabled: enabled,
+        attachAudioEffects: !enabled && !_dspBypassed,
+      );
+
+  Future<void> _reconfigureAndroidPlayerUnlocked({
+    required bool offloadEnabled,
+    required bool attachAudioEffects,
+  }) async {
+    if (_isDisposed ||
+        (_androidOffloadActive == offloadEnabled &&
+            _androidEffectsAttached == attachAudioEffects)) {
+      return;
+    }
 
     final oldPlayer = _player;
     final wasPlaying = _isEffectivelyPlaying;
@@ -16,12 +29,22 @@ extension _HandlerAudioOutput on LirveloAudioHandler {
     AudioPlayer candidate;
     AndroidEqualizer? candidateEq;
     AndroidLoudnessEnhancer? candidateLoudness;
-    if (offloadPlayerFactoryForTest != null) {
-      candidate = await offloadPlayerFactoryForTest!(enabled);
+    if (androidPlayerFactoryForTest != null) {
+      candidate = await androidPlayerFactoryForTest!(
+        offloadEnabled: offloadEnabled,
+        attachAudioEffects: attachAudioEffects,
+      );
+      candidateEq = null;
+      candidateLoudness = null;
+    } else if (offloadPlayerFactoryForTest != null) {
+      candidate = await offloadPlayerFactoryForTest!(offloadEnabled);
       candidateEq = null;
       candidateLoudness = null;
     } else {
-      final bundle = _buildAndroidPlayerBundle(offloadEnabled: enabled);
+      final bundle = _buildAndroidPlayerBundle(
+        offloadEnabled: offloadEnabled,
+        attachAudioEffects: attachAudioEffects,
+      );
       candidate = bundle.player;
       candidateEq = bundle.equalizer;
       candidateLoudness = bundle.loudnessEnhancer;
@@ -122,7 +145,8 @@ extension _HandlerAudioOutput on LirveloAudioHandler {
     _player = candidate;
     _equalizer = candidateEq;
     _loudnessEnhancer = candidateLoudness;
-    _androidOffloadActive = enabled;
+    _androidOffloadActive = offloadEnabled;
+    _androidEffectsAttached = attachAudioEffects;
     _attachPlayerSubscriptions();
 
     if (effective.isNotEmpty && finalIdx != targetIdx) {

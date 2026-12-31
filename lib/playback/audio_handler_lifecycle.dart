@@ -176,7 +176,7 @@ extension _HandlerLifecycle on LirveloAudioHandler {
             if (_isDisposed) return;
             if (kDebugMode) {
               PlaybackDebug.effectsChanged(
-                sessionId == null || _androidOffloadActive ? 0 : 2,
+                sessionId == null || !_androidEffectsAttached ? 0 : 2,
               );
             }
             if (sessionId == null) return;

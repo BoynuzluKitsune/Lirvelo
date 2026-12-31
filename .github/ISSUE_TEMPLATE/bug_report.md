@@ -1,6 +1,6 @@
 ---
 name: Bug Report
-about: Report a bug or crash in Lirvelo
+about: Report a bug or crash in Lirvelo (Android or Windows)
 title: "[Bug]: "
 labels: bug
 assignees: ''
@@ -18,10 +18,11 @@ What went wrong?
 What should have happened?
 
 **Environment**
-- Lirvelo version (from About, for example v1.3.0):
-- Android version:
-- Device model:
-- Audio format / theme (if relevant):
+- Platform (Android / Windows):
+- Lirvelo version (from Settings → About):
+- OS version (Android version or Windows 10/11):
+- Device / audio output (optional):
+- Audio format / player layout or theme (optional):
 
 **Screenshots or logs**
-Attach screenshots or relevant `adb logcat` output if available. Remove private file paths and personal information before posting.
+Attach screenshots or relevant error output (`adb logcat` on Android, or error message/steps on Windows) if available. Remove private file paths and personal information before posting.

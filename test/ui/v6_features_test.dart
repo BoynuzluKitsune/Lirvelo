@@ -376,7 +376,7 @@ void main() {
         expect(find.byKey(const Key('onboarding_step_2')), findsOneWidget);
         expect(find.byKey(const Key('onboarding_skip_btn')), findsOneWidget);
         expect(
-          find.byKey(const Key('onboarding_seekbar_line')),
+          find.byKey(const Key('onboarding_progress_bar_row')),
           findsOneWidget,
         );
         expect(
@@ -416,7 +416,7 @@ void main() {
           NowPlayingSwipeUpAction.lyrics,
         );
 
-        // Step 3 -> Step 4 (Ready to Listen Summary)
+        // Step 3 -> Step 4 (Ready to Listen Summary; support footnote moved to About)
         await tester.tap(find.byKey(const Key('onboarding_next_btn')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('onboarding_step_3')), findsOneWidget);
@@ -426,7 +426,7 @@ void main() {
         );
         expect(
           find.byKey(const Key('onboarding_support_footnote')),
-          findsOneWidget,
+          findsNothing,
         );
 
         // Finish onboarding

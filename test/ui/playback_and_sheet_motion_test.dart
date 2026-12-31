@@ -51,6 +51,9 @@ void main() {
       tester.getCenter(find.byKey(const Key('play'))),
     );
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 45));
+    expect(scale('play'), inExclusiveRange(.94, 1));
+    await tester.pump(const Duration(milliseconds: 45));
     expect(scale('play'), .94);
     await touch.up();
     await tester.pumpWidget(controls(true, true));
@@ -128,7 +131,7 @@ void main() {
         green = Color(0xff00ff00),
         blue = Color(0xff0000ff);
     Widget glow(Color color) => MaterialApp(
-      theme: tokens.toThemeData(),
+      theme: tokens.copyWith(dynamicCoverTheme: true).toThemeData(),
       home: AlbumAmbientBackground(color: color, hasGlow: true),
     );
     Color color() =>

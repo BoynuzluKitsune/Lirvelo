@@ -10,6 +10,16 @@
 </p>
 <p align="center"><sub>Android 8.0+ (ARM64) · Windows 10/11 (x64) · <a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/tag/v1.6.1">v1.6.1</a> · <a href="https://github.com/BoynuzluKitsune/Lirvelo/releases/latest">Latest release</a></sub></p>
 
+## Android and Windows
+
+![Android library, album cover, and synced lyrics screens](docs/readme/screenshots/android-gallery.webp)
+
+<p align="center"><sub>Library · Now Playing · Synced Lyrics</sub></p>
+
+![Windows desktop library with album grid and persistent player bar](docs/readme/screenshots/windows-albums.webp)
+
+<p align="center"><sub>Browse albums beside the active cover and keep playback controls within reach.</sub></p>
+
 ## Five player themes
 
 ![Five Now Playing layouts on Android](docs/readme/brand/player-themes.png)
@@ -49,7 +59,7 @@ Open a single file on Android or Windows without adding it to your library. If L
 
 ## Privacy
 
-Your library and playlists stay on your device. Lirvelo has no ads, trackers or analytics. Online searches for lyrics and track details, and imports from playlist links, require your permission and use HTTPS.
+Your library and playlists stay on your device. Lirvelo has no ads, trackers or analytics. Online searches for lyrics and track details, and imports from playlist links, require your permission and use HTTPS. See [PRIVACY.md](PRIVACY.md) for details.
 
 ## Installation and releases
 
@@ -79,6 +89,8 @@ SmartScreen may flag the unsigned installer. Proceed only if you trust the sourc
 [Full changelog](CHANGELOG.md)
 
 </details>
+
+<a name="build-from-source"></a>
 
 <details>
 <summary><strong>Build from source</strong></summary>

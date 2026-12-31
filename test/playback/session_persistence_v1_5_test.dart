@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -123,18 +124,62 @@ class _SessionSpyBackend extends PlaybackBackend {
   }
 }
 
+class _CountingQueue extends ListBase<rust.Track> {
+  _CountingQueue(this._tracks);
+  final List<rust.Track> _tracks;
+  int reads = 0;
+
+  @override
+  int get length => _tracks.length;
+  @override
+  set length(int value) => throw UnsupportedError('immutable');
+  @override
+  rust.Track operator [](int index) {
+    reads++;
+    return _tracks[index];
+  }
+
+  @override
+  void operator []=(int index, rust.Track value) =>
+      throw UnsupportedError('immutable');
+}
+
+// Keep the production read path to exercise the real on-disk revision.
+class _DiskSessionController extends PlaybackController {
+  _DiskSessionController(this.backend, this.db);
+  Future<PlaybackSession?> readSessionSnapshotForTest() => readSessionSnapshot();
+  final _SessionSpyBackend backend;
+  final String db;
+  @override
+  Future<String> resolveDatabasePath() async => db;
+  @override
+  Future<PlaybackBackend> createBackend(String dbPath) async => backend;
+  @override
+  Future<List<rust.Track>> resolveSessionTracks(
+    String dbPath,
+    List<int> ids,
+  ) async => ids.where((id) => id != 1).map(_track).toList();
+  @override
+  Future<List<rust_pl.Playlist>> loadWidgetPlaylists(String dbPath) async =>
+      const [];
+  @override
+  bool get supportsWidgetSync => false;
+}
+
 class _SessionTestController extends PlaybackController {
   _SessionTestController({
     required this.backend,
     required this.dbPath,
     required this.store,
     required this.clock,
+    this.onWriteSnapshot,
   });
 
   final _SessionSpyBackend backend;
   final String dbPath;
   final PlaybackSessionStore store;
   final DateTime Function() clock;
+  final Future<void> Function(PlaybackSession session)? onWriteSnapshot;
 
   int structuralWrites = 0;
   int positionWrites = 0;
@@ -172,6 +217,8 @@ class _SessionTestController extends PlaybackController {
   @override
   Future<void> writeSessionSnapshot(PlaybackSession session) {
     structuralWrites++;
+    final hook = onWriteSnapshot;
+    if (hook != null) return hook(session);
     return store.write(session);
   }
 
@@ -217,6 +264,201 @@ void main() {
     if (tempDir.existsSync()) {
       await tempDir.delete(recursive: true);
     }
+  });
+
+  test('queue snapshots stay immutable across structural edits', () async {
+    for (final shuffled in [false, true]) {
+      final q = QueueManager(
+        tracks: [_track(1), _track(2), _track(3)],
+        isShuffleEnabled: shuffled,
+      );
+      void edit(void Function() action) {
+        final before = q.effectiveQueue;
+        final saved = before.map((t) => t.id).toList();
+        action();
+        expect(q.effectiveQueue, isNot(same(before)));
+        expect(before.map((t) => t.id), saved);
+        expect(() => before.clear(), throwsUnsupportedError);
+      }
+
+      final initial = q.effectiveQueue;
+      q.jumpToIndex(1);
+      q.setRepeatMode(RepeatMode.all);
+      expect(q.effectiveQueue, same(initial));
+      edit(() => q.reorderQueue(0, 2));
+      edit(() => q.playNext(_track(4)));
+      edit(() => q.addToQueue(_track(5)));
+      edit(() => q.addAllToQueue([_track(6), _track(7)]));
+      edit(() => q.removeFromQueue(0));
+      edit(q.keepOnlyCurrent);
+      edit(() => q.setQueue([_track(3), _track(1), _track(2)]));
+      edit(() => q.setShuffleMode(!shuffled));
+      final beforeLive = q.effectiveQueue;
+      await q.shuffleInPlace(shuffled, (_, order) async {
+        expect(order, hasLength(3));
+      });
+      expect(q.effectiveQueue, isNot(same(beforeLive)));
+      edit(() => q.restoreShuffledQueueState(true));
+    }
+  });
+
+  test('partial restore preserves disk slots across repeated IDs', () async {
+    SharedPreferences.setMockInitialValues({});
+    final db = p.join(tempDir.path, 'missing.sqlite');
+    await PlaybackSessionStore(db).write(const PlaybackSession(
+      queueTrackIds: [1, 2, 3, 2],
+      trackId: 2,
+      currentIndex: 3,
+      positionMs: 12000,
+      shuffle: false,
+      repeatMode: RepeatMode.off,
+    ));
+    final backend = _SessionSpyBackend();
+    final ctrl = _DiskSessionController(backend, db);
+    final container = ProviderContainer(
+      overrides: [playbackControllerProvider.overrideWith(() => ctrl)],
+    );
+    addTearDown(container.dispose);
+    await container.read(playbackControllerProvider.future);
+    expect(backend.currentState.currentTrack?.id, 2);
+    expect(backend.currentState.currentIndex, 2);
+    expect(backend.currentState.position.inSeconds, 12);
+    backend.emit(backend.currentState.copyWith(
+      position: const Duration(seconds: 47),
+      isPlaying: true,
+    ));
+    await Future<void>.delayed(Duration.zero);
+    // Wait for the controller's own write queue to drain.
+    final session = await ctrl.readSessionSnapshotForTest();
+    expect(session?.queueTrackIds, [1, 2, 3, 2]);
+    expect(session?.currentIndex, 3);
+    expect(session?.trackId, 2);
+    expect(session?.positionMs, 47000);
+
+    // A deliberate queue edit creates a new revision with its own slot map.
+    await backend.setQueue([_track(3), _track(2)]);
+    await Future<void>.delayed(Duration.zero);
+    await ctrl.readSessionSnapshotForTest();
+    backend.emit(backend.currentState.copyWith(
+      isPlaying: false,
+      position: const Duration(seconds: 18),
+    ));
+    await Future<void>.delayed(Duration.zero);
+    final edited = await ctrl.readSessionSnapshotForTest();
+    expect(edited?.queueTrackIds, [3, 2]);
+    expect(edited?.trackId, 3);
+    expect(edited?.currentIndex, 0);
+    expect(edited?.positionMs, 18000);
+  });
+
+  test('failed full save retries on pause without a tick storm', () async {
+    SharedPreferences.setMockInitialValues({});
+    final dir = Directory(p.join(tempDir.path, 'offline'));
+    final db = p.join(dir.path, 'retry.sqlite');
+    final backend = _SessionSpyBackend();
+    final store = PlaybackSessionStore(db);
+    final ctrl = _SessionTestController(
+      backend: backend, dbPath: db, store: store, clock: DateTime.now,
+    );
+    final container = ProviderContainer(
+      overrides: [playbackControllerProvider.overrideWith(() => ctrl)],
+    );
+    addTearDown(container.dispose);
+    await container.read(playbackControllerProvider.future);
+    await backend.setQueue([_track(1), _track(2)]);
+    await Future<void>.delayed(Duration.zero);
+    expect(await store.read(), isNull);
+    await dir.create();
+    for (var i = 1; i <= 10; i++) {
+      backend.emit(backend.currentState.copyWith(position: Duration(seconds: i)));
+    }
+    await Future<void>.delayed(Duration.zero);
+    expect(ctrl.structuralWrites, 1);
+    await backend.pause();
+    await Future<void>.delayed(Duration.zero);
+    final session = await store.read();
+    expect(ctrl.structuralWrites, 2);
+    expect(session?.queueTrackIds, [1, 2]);
+    expect(session?.positionMs, 10000);
+  });
+
+  test('pause queued during a failing full save retries once it settles', () async {
+    SharedPreferences.setMockInitialValues({});
+    final db = p.join(tempDir.path, 'inflight_retry.sqlite');
+    final backend = _SessionSpyBackend();
+    final store = PlaybackSessionStore(db);
+    final firstStarted = Completer<void>();
+    final releaseFirst = Completer<void>();
+    final secondDone = Completer<void>();
+    var calls = 0;
+    final ctrl = _SessionTestController(
+      backend: backend,
+      dbPath: db,
+      store: store,
+      clock: DateTime.now,
+      onWriteSnapshot: (session) async {
+        calls++;
+        if (calls == 1) {
+          firstStarted.complete();
+          await releaseFirst.future;
+          throw const FileSystemException('simulated write failure');
+        }
+        await store.write(session);
+        if (!secondDone.isCompleted) secondDone.complete();
+      },
+    );
+    final container = ProviderContainer(
+      overrides: [playbackControllerProvider.overrideWith(() => ctrl)],
+    );
+    addTearDown(container.dispose);
+    await container.read(playbackControllerProvider.future);
+
+    await backend.setQueue([_track(1), _track(2)]);
+    await firstStarted.future;
+    backend.emit(
+      backend.currentState.copyWith(position: const Duration(seconds: 23)),
+    );
+    await backend.pause();
+    await Future<void>.delayed(Duration.zero);
+    expect(calls, 1);
+
+    releaseFirst.complete();
+    await secondDone.future.timeout(const Duration(seconds: 2));
+    final session = await store.read();
+    expect(ctrl.structuralWrites, 2);
+    expect(session?.queueTrackIds, [1, 2]);
+    expect(session?.positionMs, 23000);
+  });
+
+  test('steady ticks do not walk 10k tracks, same-size reorder persists', () async {
+    SharedPreferences.setMockInitialValues({});
+    final db = p.join(tempDir.path, 'steady.sqlite');
+    final backend = _SessionSpyBackend();
+    final store = PlaybackSessionStore(db);
+    final ctrl = _SessionTestController(
+      backend: backend, dbPath: db, store: store, clock: () => DateTime(2026),
+    );
+    final container = ProviderContainer(
+      overrides: [playbackControllerProvider.overrideWith(() => ctrl)],
+    );
+    addTearDown(container.dispose);
+    await container.read(playbackControllerProvider.future);
+    final tracks = List.generate(10000, (i) => _track(i + 1));
+    final queue = _CountingQueue(tracks);
+    await backend.setQueue(queue);
+    await Future<void>.delayed(Duration.zero);
+    await store.read();
+    queue.reads = 0;
+    for (var i = 1; i <= 20; i++) {
+      backend.emit(backend.currentState.copyWith(position: Duration(seconds: i)));
+    }
+    await Future<void>.delayed(Duration.zero);
+    expect(queue.reads, lessThan(queue.length));
+    expect(ctrl.structuralWrites, 1);
+    await backend.setQueue(tracks.reversed.toList());
+    await Future<void>.delayed(Duration.zero);
+    expect((await store.read())?.queueTrackIds.first, 10000);
+    expect(ctrl.structuralWrites, 2);
   });
 
   test('external files play without indexing or replacing the saved session', () async {

@@ -380,6 +380,10 @@ void main() {
           'favorites=${api.favoriteReads} detail=${api.summaryReads.length}',
         );
       }
+      await tester.tap(find.byKey(const Key('playlists_overview_sort_btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('playlists_overview_sort_recent')));
+      await tester.pumpAndSettle();
       expect(find.text('Restored Mix'), findsOneWidget);
       final favorites = find.byKey(const Key('playlists_favorites_card'));
       final count = container.read(stringsProvider).trackCountLabel(1);
@@ -429,7 +433,11 @@ void main() {
     expect(first, findsOneWidget);
     expect(second, findsOneWidget);
     expect(find.text('Repeated track'), findsNWidgets(2));
-    await tester.longPress(first);
+    await tester.tap(find.byKey(const Key('playlist_detail_more_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('playlist_menu_select_tracks')));
+    await tester.pumpAndSettle();
+    await tester.tap(first);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('multiselect_remove_playlist_btn')));
     await tester.pumpAndSettle();
@@ -625,7 +633,11 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        await tester.longPress(find.text('Track Alpha'));
+        await tester.tap(find.byKey(const Key('playlist_detail_more_btn')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('playlist_menu_select_tracks')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Track Alpha'));
         await tester.pumpAndSettle();
 
         expect(

@@ -315,6 +315,11 @@ void main() {
       await tester.pumpAndSettle();
 
       final hubTile = find.byKey(const Key('settings_hub_language'));
+      await tester.scrollUntilVisible(
+        hubTile,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.ensureVisible(hubTile);
       expect(hubTile, findsOneWidget);
 

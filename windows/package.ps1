@@ -28,6 +28,7 @@ $staging = Join-Path $job 'staging'
 New-Item -ItemType Directory -Force -Path $staging | Out-Null
 Copy-Item "$release\*" $staging -Recurse -Force
 if (Test-Path 'LICENSE') { Copy-Item 'LICENSE' $staging -Force }
+if (Test-Path 'NOTICE') { Copy-Item 'NOTICE' $staging -Force }
 if (Test-Path 'THIRD_PARTY_LICENSES.md') { Copy-Item 'THIRD_PARTY_LICENSES.md' $staging -Force }
 
 

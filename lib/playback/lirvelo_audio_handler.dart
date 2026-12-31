@@ -63,13 +63,20 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     this._readSkipSeconds,
     this._audioLoadConfiguration,
     bool androidAudioOffloadActive = false,
+    bool androidDspBypassed = false,
   }) : _ownsPlayer = true,
        activateAudioSession = null,
        initAudioSessionOverride = null,
-       _androidOffloadActive = Platform.isAndroid && androidAudioOffloadActive {
+       _androidOffloadActive = Platform.isAndroid && androidAudioOffloadActive,
+       _dspBypassed = androidDspBypassed,
+       _androidEffectsAttached =
+           Platform.isAndroid &&
+           !androidAudioOffloadActive &&
+           !androidDspBypassed {
     if (Platform.isAndroid) {
       final bundle = _buildAndroidPlayerBundle(
         offloadEnabled: _androidOffloadActive,
+        attachAudioEffects: _androidEffectsAttached,
       );
       _player = bundle.player;
       _equalizer = bundle.equalizer;
@@ -94,7 +101,8 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     this.initAudioSessionOverride,
   }) : _ownsPlayer = false,
        _audioLoadConfiguration = null,
-       _androidOffloadActive = false {
+       _androidOffloadActive = false,
+       _androidEffectsAttached = false {
     _equalizer = null;
     _loudnessEnhancer = null;
     _player = player;
@@ -112,12 +120,22 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
   @visibleForTesting
   int get pendingOperationsCountForTest => _pendingOperations.length;
   bool _androidOffloadActive;
+  bool _androidEffectsAttached;
   AndroidEqualizer? _equalizer;
   AndroidLoudnessEnhancer? _loudnessEnhancer;
   late AudioPlayer _player;
 
   @visibleForTesting
+  bool get androidEffectsAttachedForTest => _androidEffectsAttached;
+
+  @visibleForTesting
   Future<AudioPlayer> Function(bool offloadEnabled)? offloadPlayerFactoryForTest;
+
+  @visibleForTesting
+  Future<AudioPlayer> Function({
+    required bool offloadEnabled,
+    required bool attachAudioEffects,
+  })? androidPlayerFactoryForTest;
 
   @visibleForTesting
   bool? androidOffloadPlatformOverride;
@@ -139,7 +157,10 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
     AndroidEqualizer? equalizer,
     AndroidLoudnessEnhancer? loudnessEnhancer,
   })
-  _buildAndroidPlayerBundle({required bool offloadEnabled}) {
+  _buildAndroidPlayerBundle({
+    required bool offloadEnabled,
+    required bool attachAudioEffects,
+  }) {
     if (offloadEnabled) {
       return (
         player: AudioPlayer(
@@ -151,6 +172,21 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
             audioOffloadMode: AndroidAudioOffloadMode.enabled,
             isGaplessSupportRequired: true,
             isSpeedChangeSupportRequired: false,
+          ),
+        ),
+        equalizer: null,
+        loudnessEnhancer: null,
+      );
+    }
+    if (!attachAudioEffects) {
+      return (
+        player: AudioPlayer(
+          handleInterruptions: false,
+          androidApplyAudioAttributes: true,
+          handleAudioSessionActivation: false,
+          audioLoadConfiguration: _audioLoadConfiguration,
+          androidAudioOffloadPreferences: const AndroidAudioOffloadPreferences(
+            audioOffloadMode: AndroidAudioOffloadMode.disabled,
           ),
         ),
         equalizer: null,
@@ -1490,6 +1526,21 @@ class LirveloAudioHandler extends BaseAudioHandler with SeekHandler {
   Future<void> setDspBypassed(bool bypassed) async {
     if (_isDisposed) return;
     _dspBypassed = bypassed;
+    final canReconfigureEffects =
+        _supportsAndroidOffload &&
+        !_androidOffloadActive &&
+        (_ownsPlayer ||
+            androidPlayerFactoryForTest != null ||
+            offloadPlayerFactoryForTest != null);
+    if (canReconfigureEffects) {
+      await _serializeTransition(
+        () => _reconfigureAndroidPlayerUnlocked(
+          offloadEnabled: false,
+          attachAudioEffects: !bypassed,
+        ),
+      );
+      return;
+    }
     if (bypassed) {
       try {
         await _equalizer?.setEnabled(false);

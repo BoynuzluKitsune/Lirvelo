@@ -101,6 +101,16 @@ class JustAudioBackend implements PlaybackBackend {
     }
   }
 
+  static Future<bool> _readInitialDspBypassed() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool('disable_built_in_dsp') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<JustAudioBackend> init({
     required String dbPath,
     required int Function() readSkipSeconds,
@@ -109,6 +119,7 @@ class JustAudioBackend implements PlaybackBackend {
         ? LirveloAndroidAudioConfig.buildLocalLoadConfiguration()
         : null;
     final initialOffload = await _readInitialOffloadActive();
+    final initialDspBypassed = await _readInitialDspBypassed();
     final handler = Platform.isWindows
         ? (LirveloAudioHandler(readSkipSeconds: readSkipSeconds)..setDbPath(dbPath))
         : await AudioService.init(
@@ -116,6 +127,7 @@ class JustAudioBackend implements PlaybackBackend {
               readSkipSeconds: readSkipSeconds,
               audioLoadConfiguration: loadConfig,
               androidAudioOffloadActive: initialOffload,
+              androidDspBypassed: initialDspBypassed,
             )..setDbPath(dbPath),
             config: const AudioServiceConfig(
               androidNotificationChannelId: 'com.lirvelo.app.playback',

@@ -202,28 +202,26 @@ class AmbientMeshColorSpec {
         palette ??
         NowPlayingPaletteService.fromColor(
           fallbackSpotColor ?? tokens.accentColor,
-          isChromatic: fallbackSpotColor != null,
+          isChromatic: true,
         );
 
-    final deepBase = _darkToneFor(
-      effectivePalette.deepBase,
-      desktop ? 19.0 : 10.0,
-      minTone: desktop ? 15.0 : 5.0,
-    );
+    final deepBase = tokens.isPureBlack && !tokens.isLight
+        ? Colors.black
+        : _darkToneFor(effectivePalette.deepBase, 6, minTone: 3);
     final orbPrimary = _darkToneFor(
       effectivePalette.orbPrimary,
-      desktop ? 43.0 : 24.0,
-      minTone: desktop ? 39.0 : 12.0,
+      48.0,
+      minTone: 38.0,
     );
     final orbSecondary = _darkToneFor(
       effectivePalette.orbSecondary,
-      desktop ? 38.0 : 21.0,
-      minTone: desktop ? 34.0 : 10.0,
+      42.0,
+      minTone: 32.0,
     );
     final orbTertiary = _darkToneFor(
       effectivePalette.orbTertiary,
-      desktop ? 33.0 : 19.0,
-      minTone: desktop ? 29.0 : 9.0,
+      36.0,
+      minTone: 24.0,
     );
     final tintWash = orbPrimary.withValues(alpha: 0.22);
     const veil = Color(0xB806080D);

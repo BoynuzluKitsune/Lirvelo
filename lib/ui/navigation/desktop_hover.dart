@@ -29,7 +29,7 @@ class _DesktopHoverState extends State<DesktopHover> {
         child: widget.lift
             ? AnimatedSlide(
                 duration: motion.spatialMotionEnabled
-                    ? motion.durationControl
+                    ? motion.hover
                     : Duration.zero,
                 curve: LirveloMotionSpec.curveEnter,
                 offset: active && motion.spatialMotionEnabled

@@ -1,0 +1,6 @@
+Albüm listesini kaydırdığında kapak küçülerek parçalara yer açıyor. Ayarlar’da beş oynatıcı görünümünü ve on renk paletini önizleyebilirsin.
+
+• Analog Cetvel ile şarkıda istediğin yere git.
+• Mat görünümü koru veya Sıvı Cam Yüzeyler’i aç.
+• Widget’tan karışık çalma ve otomatik devam artık gizlenen kopyaları da filtreliyor.
+• Oturum kaydı ve yedekleme hataları giderildi.

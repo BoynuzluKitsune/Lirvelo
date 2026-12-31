@@ -1,3 +1,5 @@
+import 'package:lirvelo/ui/now_playing/now_playing_palette.dart';
+
 import 'dart:collection';
 import 'dart:io';
 
@@ -5,6 +7,35 @@ import 'package:material_ui/material_ui.dart';
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:lirvelo/ui/navigation/desktop_sleeve.dart';
 import 'package:lirvelo/ui/components/lirvelo_logo_mark.dart';
+
+const List<int> kArtworkDecodeBuckets = <int>[
+  96,
+  128,
+  192,
+  256,
+  384,
+  512,
+  768,
+  1024,
+  1440,
+];
+
+/// Maps a requested physical pixel decode size to a deterministic discrete bucket
+/// so neighboring logical sizes and minor window resizes share the same ResizeImage key.
+int bucketArtworkDecodeSize(
+  num requestedPx, {
+  int minBucket = 96,
+  int maxBucket = 1024,
+}) {
+  final target = requestedPx.isFinite && requestedPx > 0
+      ? requestedPx.ceil()
+      : minBucket;
+  final clamped = target.clamp(minBucket, maxBucket);
+  for (final bucket in kArtworkDecodeBuckets) {
+    if (bucket >= clamped && bucket <= maxBucket) return bucket;
+  }
+  return maxBucket;
+}
 
 /// Consistent, memory-bounded album artwork widget with dynamic corner radius
 /// and resilient disk verification / fallback styling.
@@ -54,6 +85,7 @@ class ArtworkThumbnail extends StatelessWidget {
   static void invalidateCoverPath(String? path) {
     final trimmed = path?.trim();
     if (trimmed == null || trimmed.isEmpty) return;
+    NowPlayingPaletteService.invalidate(trimmed);
     _coverValidityCache.remove(trimmed);
   }
 
@@ -123,9 +155,10 @@ class ArtworkThumbnail extends StatelessWidget {
     final trimmedPath = coverPath?.trim();
     final hasValidCover = isValidCoverFile(trimmedPath);
     final dpr = MediaQuery.devicePixelRatioOf(context);
+    final rawDim = cacheWidth ?? (size * dpr).ceil();
     final decodeDim = preserveAspectDecode
-        ? (cacheWidth ?? (size * dpr).ceil().clamp(512, 1440))
-        : (cacheWidth ?? (size * dpr).ceil().clamp(64, 1024));
+        ? bucketArtworkDecodeSize(rawDim, minBucket: 512, maxBucket: 1440)
+        : bucketArtworkDecodeSize(rawDim, minBucket: 96, maxBucket: 1024);
 
     final fallback = sleeveName != null
         ? DesktopSleeve(name: sleeveName!, size: size, radius: 0)
@@ -155,7 +188,11 @@ class ArtworkThumbnail extends StatelessWidget {
           child: hasValidCover
               ? Image(
                   image: preserveAspectDecode
-                      ? highResArtworkImage(trimmedPath!, decodeDim, cacheRevision)
+                      ? highResArtworkImage(
+                          trimmedPath!,
+                          decodeDim,
+                          cacheRevision,
+                        )
                       : artworkImage(trimmedPath!, decodeDim, cacheRevision),
                   key: ValueKey('art_${trimmedPath}_$cacheRevision'),
                   filterQuality: filterQuality,
@@ -180,14 +217,23 @@ class ArtworkThumbnail extends StatelessWidget {
   }
 }
 
-ImageProvider artworkImage(String path, int size, int revision) =>
-    ResizeImage(_ArtworkFileImage(path, revision), width: size, height: size);
+ImageProvider artworkImage(String path, int size, int revision) {
+  final bucket = bucketArtworkDecodeSize(size, minBucket: 96, maxBucket: 1024);
+  return ResizeImage(
+    _ArtworkFileImage(path, revision),
+    width: bucket,
+    height: bucket,
+  );
+}
 
-ImageProvider highResArtworkImage(String path, int maxWidthPx, int revision) =>
-    ResizeImage(
-      _ArtworkFileImage(path, revision),
-      width: maxWidthPx.clamp(512, 1440),
-    );
+ImageProvider highResArtworkImage(String path, int maxWidthPx, int revision) {
+  final bucket = bucketArtworkDecodeSize(
+    maxWidthPx,
+    minBucket: 512,
+    maxBucket: 1440,
+  );
+  return ResizeImage(_ArtworkFileImage(path, revision), width: bucket);
+}
 
 class _ArtworkFileImage extends FileImage {
   _ArtworkFileImage(String path, this.revision) : super(File(path));
@@ -273,7 +319,7 @@ class _PlayerArtworkState extends State<PlayerArtwork> {
     return SizedBox.square(
       dimension: widget.size,
       child: AnimatedSwitcher(
-        duration: motion.fadeDuration(motion.durationControl),
+        duration: motion.trackTransition,
         layoutBuilder: (current, previous) => Stack(
           fit: StackFit.expand,
           children: [if (previous.isNotEmpty) previous.last, ?current],

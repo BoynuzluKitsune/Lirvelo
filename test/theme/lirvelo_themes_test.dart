@@ -239,7 +239,7 @@ void main() {
       );
       expect(
         wada255Theme.textTheme.bodyMedium?.fontFamily,
-        'Plus Jakarta Sans',
+        'Inter',
       );
       expect(
         wada255Theme.textTheme.labelSmall?.fontFeatures,

@@ -1,6 +1,6 @@
 ---
 name: Feature Request
-about: Suggest an improvement for Lirvelo
+about: Suggest an improvement for Lirvelo (Android or Windows)
 title: "[Feature]: "
 labels: enhancement
 assignees: ''
@@ -13,4 +13,6 @@ Describe the problem or missing workflow.
 How should it work?
 
 **Extra context**
-Include the affected screen and your Lirvelo version if the request relates to an existing feature. Add mockups or references if helpful.
+- Platform (Android / Windows / Both):
+- Affected screen or setting (if applicable):
+- Mockups or references (optional):

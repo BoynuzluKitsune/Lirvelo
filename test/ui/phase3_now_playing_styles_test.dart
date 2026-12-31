@@ -25,7 +25,6 @@ import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:lirvelo/ui/components/artwork_thumbnail.dart';
 import 'package:lirvelo/ui/components/playback_motion.dart';
 import 'package:lirvelo/ui/now_playing/synced_lyrics_view.dart';
-import 'package:lirvelo/ui/components/waveform_seekbar.dart';
 import 'package:lirvelo/ui/navigation/desktop_brand.dart';
 import 'package:lirvelo/ui/navigation/desktop_player.dart';
 import 'package:lirvelo/ui/navigation/desktop_settings.dart';
@@ -147,7 +146,12 @@ Future<List<int>> _pixel(
 
 void _expectCircularPlay(WidgetTester tester, NowPlayingStyle style) {
   final square = find.byKey(const Key('now_playing_play_button'));
-  final expected = Size.square(style == NowPlayingStyle.lyricsFirst ? 56 : 68);
+  final isDesktop = find.byType(DesktopNowPlayingOverlay).evaluate().isNotEmpty;
+  final expected = Size.square(
+    style == NowPlayingStyle.lyricsFirst
+        ? (isDesktop ? 56 : 54)
+        : (isDesktop && style != NowPlayingStyle.minimalFocus ? 68 : 64),
+  );
   if (square.evaluate().isNotEmpty) {
     expect(tester.getSize(square), expected, reason: style.name);
     final box = tester.widget<SizedBox>(square).child! as DecoratedBox;
@@ -608,12 +612,11 @@ void main() {
                 if (style == NowPlayingStyle.lyricsFirst) {
                   final play = find.byKey(const Key('now_playing_play_button'));
                   expect(tester.getCenter(play).dx, closeTo(size.width / 2, 1));
-                  final queue = find.byIcon(Icons.queue_music_rounded);
                   expect(
-                    tester.getBottomLeft(queue).dy,
-                    lessThanOrEqualTo(tester.getTopLeft(play).dy),
+                    find.byKey(const Key('lyrics_first_tab_bar')),
+                    findsOneWidget,
                   );
-                } else if (style != NowPlayingStyle.minimalFocus) {
+                } else {
                   final pill = tester.getRect(
                     find.byKey(const Key('now_playing_tab_pill')),
                   );
@@ -631,15 +634,8 @@ void main() {
                     findsOneWidget,
                   );
                   expect(
-                    find.byKey(const Key('minimal_focus_index_datum')),
+                    find.byKey(const Key('minimal_focus_favorite_btn')),
                     findsOneWidget,
-                  );
-                  expect(find.text('01 / 01'), findsOneWidget);
-                  expect(
-                    tester
-                        .widget<IsolatedSeekBar>(find.byType(IsolatedSeekBar))
-                        .hairline,
-                    isTrue,
                   );
                 }
               }
@@ -650,10 +646,7 @@ void main() {
               final next = NowPlayingStyle
                   .values[(style.index + 1) % NowPlayingStyle.values.length];
               await tester.tap(
-                find.widgetWithText(
-                  CheckedPopupMenuItem<NowPlayingStyle>,
-                  container.read(stringsProvider).nowPlayingStyleName(next),
-                ),
+                find.byKey(Key('now_playing_style_option_${next.name}')),
               );
               await tester.pumpAndSettle();
               expect(container.read(appSettingsProvider).nowPlayingStyle, next);
@@ -1124,6 +1117,13 @@ void main() {
         for (final visible in [false, true]) {
           await tester.tap(toggle);
           await tester.pump();
+          // A closing pane stays mounted until the reveal finishes so a
+          // reversal can retain its scroll position and the cover stays visible.
+          await tester.pump(const Duration(milliseconds: 140));
+          expect(find.byType(SyncedLyricsView), findsOneWidget);
+          await verifyCover();
+          await tester.pump(const Duration(milliseconds: 140));
+          await tester.pump(const Duration(milliseconds: 16));
           expect(
             find.byType(SyncedLyricsView),
             visible ? findsOneWidget : findsNothing,
@@ -1778,37 +1778,34 @@ void main() {
             );
             await tester.pumpAndSettle();
 
-            expect(
-              find.byKey(const Key('now_playing_style_carousel')),
-              findsOneWidget,
+            final styleRow = find.byKey(
+              const Key('settings_open_now_playing_style_row'),
             );
-            final pickerFinder = find.byType(NowPlayingStylePicker);
-            for (final ro in tester.renderObjectList<RenderParagraph>(
-              find.descendant(of: pickerFinder, matching: find.byType(Text)),
-            )) {
-              expect(
-                ro.didExceedMaxLines,
-                isFalse,
-                reason:
-                    'Mobile style picker truncated text "${ro.text.toPlainText()}" ($lang, scale=$textScale)',
-              );
-            }
+            expect(styleRow, findsOneWidget);
 
             final initialBuilds = playbackBuilds;
             for (final style in NowPlayingStyle.values) {
-              final card = find.byKey(
-                Key('now_playing_style_card_${style.name}'),
+              await tester.ensureVisible(styleRow);
+              await tester.tap(styleRow);
+              await tester.pumpAndSettle();
+
+              expect(
+                find.byKey(const Key('now_playing_style_sheet')),
+                findsOneWidget,
               );
-              await tester.ensureVisible(card);
-              await tester.tap(card);
+              final option = find.byKey(
+                Key('now_playing_style_option_${style.name}'),
+              );
+              await tester.ensureVisible(option);
+              await tester.tap(option);
               await tester.pumpAndSettle();
               expect(
                 container.read(appSettingsProvider).nowPlayingStyle,
                 style,
               );
               expect(
-                find.text(AppStrings(lang).nowPlayingStyleName(style)),
-                findsOneWidget,
+                find.textContaining(AppStrings(lang).nowPlayingStyleName(style)),
+                findsAtLeastNWidgets(1),
               );
             }
             expect(playbackBuilds, initialBuilds);

@@ -13,6 +13,7 @@ import 'package:lirvelo/playback/playback_controller.dart';
 import 'package:lirvelo/src/rust/api/library.dart' as rust;
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:lirvelo/theme/theme_controller.dart';
+import 'package:lirvelo/ui/components/lirvelo_glass_surface.dart';
 import 'package:lirvelo/ui/components/artwork_thumbnail.dart';
 import 'package:lirvelo/ui/mini_player/floating_mini_player.dart';
 import 'package:lirvelo/ui/navigation/main_navigation_shell.dart';
@@ -143,7 +144,7 @@ void main() {
       return rrect.tlRadiusX * tester.getRect(art).width / textureSize.width;
     }
 
-    const modes = [(4.0, 4.0, 2.0), (12.0, 16.0, 8.0), (20.0, 26.0, 14.0)];
+    const modes = [(4.0, 4.0, 2.0), (12.0, 12.0, 8.0), (20.0, 20.0, 14.0)];
     await mount(Scaffold(body: FloatingMiniPlayer(onOpen: () {})));
     for (final (setting, outer, cover) in modes) {
       style.value = setting;
@@ -161,12 +162,12 @@ void main() {
       style.value = setting;
       await tester.pump();
       expect(surfaceRadius(), outer);
-      final dock = tester.widget<Container>(
+      final dock = tester.widget<LirveloGlassSurface>(
         find.byKey(const Key('floating_nav_dock')),
       );
       expect(
         tester.widget<ClipRRect>(miniClip).borderRadius,
-        (dock.decoration! as BoxDecoration).borderRadius,
+        dock.borderRadius,
       );
       expect(hostedRadius(), closeTo(cover, 0.01));
       final progress = find.descendant(
@@ -174,8 +175,12 @@ void main() {
         matching: find.byType(LinearProgressIndicator),
       );
       expect(
-        tester.getTopLeft(progress).dx - tester.getTopLeft(miniClip).dx,
-        outer,
+        tester.getTopLeft(progress).dx,
+        closeTo(tester.getTopLeft(miniClip).dx, 0.5),
+      );
+      expect(
+        tester.getBottomLeft(progress).dy,
+        closeTo(tester.getBottomLeft(miniClip).dy, 0.5),
       );
     }
 
@@ -360,7 +365,7 @@ void main() {
         await reorder.up();
         await settle();
         expect(find.byType(ReorderableListView), findsOneWidget);
-        expect(playback.reorder, (2, 0));
+        expect(playback.reorder, (2, 1));
       },
     );
   }
@@ -401,7 +406,7 @@ void main() {
       await tester.pump();
       container.read(navigationBackProvider.notifier).initializeRootTab(0);
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 220));
       final tab = find.byType(PlaylistsTab, skipOffstage: false);
       final element = tester.element(tab);
       double shift() => tester
@@ -443,7 +448,7 @@ void main() {
       await tester.tap(find.byKey(const Key('nav_tab_1')));
       await tester.pump();
       if (mode != 'off') expect(opacity(), closeTo(reversing, .001));
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 220));
       expect(opacity(), 1);
       expect(shift(), 0);
       expect(tester.element(tab), same(element));
@@ -717,6 +722,19 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      final interfaceRow = find.byKey(
+        const Key('settings_interface_motion_row'),
+      );
+      await tester.scrollUntilVisible(
+        interfaceRow,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(interfaceRow);
+      await tester.pumpAndSettle();
+      await tester.tap(interfaceRow);
+      await tester.pumpAndSettle();
+
       final switchFinder = find.byKey(
         const Key('settings_reduce_motion_switch'),
       );
@@ -934,7 +952,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 350));
         expect(find.byType(NowPlayingScreen), findsOneWidget);
 
-        // 1. Queue bottom sheet renders header count and ArtworkThumbnail (no music_note_rounded).
+        // 1. Full-height Sıradaki queue sheet pins active track & ArtworkThumbnail.
         await tester.tap(
           find.descendant(
             of: find.byType(NowPlayingScreen),
@@ -943,26 +961,40 @@ void main() {
         );
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 350));
-        expect(find.text('Oynatma Sırası (1)'), findsOneWidget);
+        expect(find.byKey(const Key('queue_sheet_title')), findsOneWidget);
+        expect(find.byKey(const Key('queue_pinned_active_track')), findsOneWidget);
         expect(find.byIcon(Icons.music_note_rounded), findsNothing);
         expect(
           find.descendant(
-            of: find.byType(ReorderableListView),
+            of: find.byKey(const Key('queue_pinned_active_track')),
             matching: find.byType(ArtworkThumbnail),
           ),
           findsOneWidget,
         );
-        await tester.tap(find.byIcon(Icons.close_rounded).first);
+        await tester.tap(
+          find.descendant(
+            of: find.byKey(const Key('queue_sheet_header')),
+            matching: find.byIcon(Icons.keyboard_arrow_down_rounded),
+          ),
+        );
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
 
-        // 2. More Actions sheet displays grouped blocks & track header ArtworkThumbnail.
-        await tester.tap(find.byIcon(Icons.more_vert_rounded));
+        // 2. Frameless More Actions sheet displays SES / PARÇA sections & compact style row.
+        await tester.tap(
+          find.descendant(
+            of: find.byType(NowPlayingScreen),
+            matching: find.byIcon(Icons.more_vert_rounded),
+          ),
+        );
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 350));
-        expect(find.text('KÜTÜPHANE VE SIRA'), findsOneWidget);
         expect(find.text('SES'), findsOneWidget);
         expect(find.text('PARÇA'), findsOneWidget);
+        expect(
+          find.byKey(const Key('now_playing_menu_style_row')),
+          findsOneWidget,
+        );
         expect(
           find.byKey(const Key('now_playing_menu_add_playlist')),
           findsOneWidget,
@@ -1069,7 +1101,7 @@ void main() {
         await tester.tap(find.text('Open'));
         await tester.pumpAndSettle();
 
-        expect(find.textContaining('1.6.1'), findsOneWidget);
+        expect(find.textContaining('1.7.0'), findsOneWidget);
         await tester.tap(find.byKey(const Key('about_report_issue_tile')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('about_github_repo_tile')));

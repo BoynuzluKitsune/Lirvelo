@@ -155,7 +155,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byType(ShaderMask), findsOneWidget);
+    final maskFinder = find.byKey(const Key('lyrics_edge_fade_mask'));
+    expect(maskFinder, findsOneWidget);
+    expect(tester.widget<ShaderMask>(maskFinder).blendMode, BlendMode.dstIn);
+    expect(find.byKey(const Key('lyrics_edge_fade_top')), findsNothing);
+    expect(find.byKey(const Key('lyrics_edge_fade_bottom')), findsNothing);
     expect(find.text('Line 0 karaoke'), findsOneWidget);
     final callsAfterLoad = stripEnhancedLrcTagsCallsForTest;
     expect(callsAfterLoad, greaterThan(0));

@@ -1,7 +1,9 @@
 import 'package:lirvelo/playback/playback_backend.dart' show PlaybackStateData;
 import 'package:lirvelo/ui/components/action_icons.dart';
+
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
@@ -20,29 +22,24 @@ import 'package:lirvelo/library/library_refresh.dart';
 import 'package:lirvelo/library/playlist_cover_service.dart';
 import 'package:lirvelo/playback/playback_controller.dart';
 import 'package:lirvelo/settings/app_settings_controller.dart';
-import 'package:lirvelo/src/rust/api/library.dart' as rust_lib;
 import 'package:lirvelo/src/rust/api/playlists.dart' as rust_pl;
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:lirvelo/theme/theme_controller.dart';
+import 'package:lirvelo/ui/components/lirvelo_glass_surface.dart';
 import 'package:lirvelo/ui/components/lirvelo_toast.dart';
 import 'package:lirvelo/ui/components/playlist_artwork_collage.dart';
 import 'package:lirvelo/ui/playlists/playlists_tab.dart';
 
 import 'desktop_brand.dart';
+import 'desktop_geometry.dart';
 import 'desktop_motion.dart';
 import 'desktop_library_view.dart';
 import 'desktop_player.dart';
 import 'desktop_settings.dart';
 
-const _kSidebarWidthPref = 'desktop_sidebar_width';
 const _kRightWidthPref = 'desktop_right_width';
 const _kPlaylistOrderPref = 'desktop_playlist_order';
-const _kDefaultSidebarWidth = 224.0;
 const _kRightOpenPref = 'desktop_right_open';
-const _kDockWidth = 1160.0;
-const _kDefaultRightWidth = 336.0;
-const _kSidebarCollapsedWidth = 58.0;
-const _kRightCollapsedWidth = 56.0;
 
 class DesktopShell extends ConsumerStatefulWidget {
   const DesktopShell({
@@ -73,11 +70,21 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   int _section = 0;
   final _searchFocus = FocusNode();
   bool? _panelOpenPreference;
+  bool? _wasDocked;
+  bool _fullscreen = false;
   bool _drawerOpen = false;
-  DesktopRightTab _panelTab = DesktopRightTab.nowPlaying;
-  double _sidebarWidth = _kDefaultSidebarWidth;
-  double _rightWidth = _kDefaultRightWidth;
+  DesktopRightTab _panelTab = DesktopRightTab.queue;
+  double _rightWidth = 0;
+  DesktopMode? _mode;
+  final _search = TextEditingController();
+  bool _searchOpen = false;
+  FocusNode? _restoreFocus;
+  final _panelFocus = FocusScopeNode();
+  final _pageStorageBucket = PageStorageBucket();
+  FocusNode? _nowPlayingRestoreFocus;
+  FocusNode? _searchRestoreFocus;
   bool _nowPlayingOverlayOpen = false;
+  bool _nowPlayingFullyOpaque = false;
   final _miniArt = GlobalKey();
   final _largeArt = GlobalKey();
   final _stage = GlobalKey();
@@ -96,12 +103,42 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
 
   List<rust_pl.Playlist> _sidebarPlaylists = const [];
   Map<int, List<String>> _playlistCovers = const {};
-  int _favoritesCount = 0;
+
   String? _jumpGroup;
   int _jumpNonce = 0;
 
   bool get _isWindowsPlatform =>
       defaultTargetPlatform == TargetPlatform.windows && Platform.isWindows;
+
+  // Keep panel-only updates out of the library's filtering and sorting path.
+  // Its own provider, theme and layout dependencies still invalidate normally.
+  DesktopLibraryView? _library;
+  DesktopLibraryView _libraryView(DesktopMode mode) {
+    final current = _library;
+    if (current != null &&
+        current.mode == mode &&
+        current.section == _section &&
+        current.jumpNonce == _jumpNonce &&
+        current.jumpGroup == _jumpGroup) {
+      return current;
+    }
+    return _library = DesktopLibraryView(
+      section: _section,
+      focus: _searchFocus,
+      search: _search,
+      mode: mode,
+      addFolder: _addFolder,
+      jumpGroup: _jumpGroup,
+      jumpNonce: _jumpNonce,
+      onJumpSection: (section) {
+        setState(() {
+          _section = section;
+          _jumpGroup = null;
+        });
+        widget.select(0);
+      },
+    );
+  }
 
   Future<void> _addFolder() async {
     await ref.read(libraryProvider.notifier).requestPermission();
@@ -112,20 +149,10 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (!mounted) return;
-      final sw = prefs.getDouble(_kSidebarWidthPref);
       final rw = prefs.getDouble(_kRightWidthPref);
       setState(() {
         _panelOpenPreference ??= prefs.getBool(_kRightOpenPref) ?? true;
-        if (sw != null) {
-          _sidebarWidth = sw < 136.0
-              ? _kSidebarCollapsedWidth
-              : sw.clamp(168.0, 300.0);
-        }
-        if (rw != null) {
-          _rightWidth = rw < 175.0
-              ? _kRightCollapsedWidth
-              : rw.clamp(260.0, 500.0);
-        }
+        if (rw != null && rw >= 175) _rightWidth = rw;
       });
     } catch (_) {}
   }
@@ -135,15 +162,11 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       final dbPath = await AppPaths.databasePath();
       final prefs = await SharedPreferences.getInstance();
       final savedOrder = prefs.getStringList(_kPlaylistOrderPref) ?? const [];
-      final results = await Future.wait([
-        rust_pl.listPlaylistSummaries(
-          dbPath: dbPath,
-          selectedTrackIds: Int64List.fromList(const []),
-        ),
-        rust_lib.listFavoriteTracks(dbPath: dbPath),
-      ]);
+      final summaries = await rust_pl.listPlaylistSummaries(
+        dbPath: dbPath,
+        selectedTrackIds: Int64List.fromList(const []),
+      );
       if (!mounted) return;
-      final summaries = results[0] as List<rust_pl.PlaylistSummary>;
       final orderMap = <int, int>{
         for (var i = 0; i < savedOrder.length; i++)
           if (int.tryParse(savedOrder[i]) != null) int.parse(savedOrder[i]): i,
@@ -162,7 +185,6 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
         _playlistCovers = {
           for (final s in sorted) s.playlist.id.toInt(): s.coverPaths,
         };
-        _favoritesCount = (results[1] as List<rust_lib.Track>).length;
       });
     } catch (_) {}
   }
@@ -244,6 +266,9 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
     });
     ref.listenManual(widgetOpenNowPlayingProvider, (prev, next) {
       if (mounted && next > (prev ?? 0)) {
+        if (!_nowPlayingOverlayOpen) {
+          _nowPlayingRestoreFocus = FocusManager.instance.primaryFocus;
+        }
         setState(() => _nowPlayingOverlayOpen = true);
       }
     });
@@ -251,6 +276,8 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       if (!mounted || next.nonce == 0 || next.nonce == prev?.nonce) return;
       setState(() {
         _nowPlayingOverlayOpen = false;
+        _nowPlayingFullyOpaque = false;
+        _search.clear();
         _section = next.section;
         _jumpGroup = next.groupName;
         _jumpNonce = next.nonce;
@@ -352,14 +379,73 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
       desktopNativeChannel.setMethodCallHandler(null);
     }
     _searchFocus.dispose();
+    _search.dispose();
+    _panelFocus.dispose();
     super.dispose();
   }
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // A narrow window can explicitly open a drawer without forcing it on resize.
-    if (MediaQuery.sizeOf(context).width >= _kDockWidth) _drawerOpen = false;
+  Future<void> _playlistMenu(AppStrings strings) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, refresh) {
+          final covers = ref.read(playlistCoversProvider);
+          return AlertDialog(
+            title: Text(strings.desktopMyPlaylists),
+            content: SizedBox(
+              width: 340,
+              height: 360,
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.add_rounded),
+                    title: Text(strings.desktopCreatePlaylistTooltip),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      unawaited(_createSidebarPlaylist(strings));
+                    },
+                  ),
+                  Expanded(
+                    child: ReorderableListView.builder(
+                      buildDefaultDragHandles: false,
+                      itemCount: _sidebarPlaylists.length,
+                      onReorderItem: (from, to) {
+                        unawaited(_reorderSidebarPlaylists(from, to));
+                        refresh(() {});
+                      },
+                      itemBuilder: (_, index) {
+                        final pl = _sidebarPlaylists[index];
+                        final id = pl.id.toInt();
+                        return _SidebarPlaylistTile(
+                          key: ValueKey(id),
+                          index: index,
+                          playlist: pl,
+                          coverPaths: _playlistCovers[id] ?? const [],
+                          customCoverPath: covers.coverPathFor(id),
+                          coverRevision: covers.revisionFor(id),
+                          active:
+                              ref.read(desktopPlaylistNavProvider).playlistId ==
+                              id,
+                          tokens: LirveloThemeTokens.of(ctx),
+                          dragTooltip: strings.desktopDragToReorder,
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            ref
+                                .read(desktopPlaylistNavProvider.notifier)
+                                .openUserPlaylist(id, pl.name);
+                            widget.select(1);
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _savePanelOpen(bool open) async {
@@ -372,765 +458,980 @@ class _DesktopShellState extends ConsumerState<DesktopShell> {
   @override
   Widget build(BuildContext context) {
     final strings = ref.watch(stringsProvider);
-    ref.listen(playbackControllerProvider.select((s) => s.value?.errorMessage), (_, error) {
-      if (error == PlaybackStateData.identityFailure) {
-        LirveloToast.show(ToastMessage(content: Text(strings.playbackSyncFailed)));
-      }
-    });
+    ref.listen(
+      playbackControllerProvider.select((s) => s.value?.errorMessage),
+      (_, error) {
+        if (error == PlaybackStateData.identityFailure) {
+          LirveloToast.show(
+            ToastMessage(content: Text(strings.playbackSyncFailed)),
+          );
+        }
+      },
+    );
     final tokens = LirveloThemeTokens.of(context);
     final brightness = Theme.of(context).brightness;
     syncDesktopWindowTheme(tokens, brightness);
 
     ref.watch(themeControllerProvider);
 
-    final width = MediaQuery.sizeOf(context).width;
-    final wideSidebar = width >= 920;
-    final dockRightPanel = width >= _kDockWidth;
-    final panelOpen = dockRightPanel
-        ? (_panelOpenPreference ?? true)
-        : _drawerOpen;
-    final player = ref.read(playbackControllerProvider.notifier);
-
-    void setPanelOpen(bool open, [DesktopRightTab? tab]) {
-      setState(() {
-        _panelOpenPreference = open;
-        _drawerOpen = !dockRightPanel && open;
-        if (tab != null) _panelTab = tab;
-        if (open && _rightWidth < 175) {
-          _rightWidth = _kDefaultRightWidth;
-          unawaited(_savePaneWidth(_kRightWidthPref, _rightWidth));
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final size = bounds.biggest;
+        final width = size.width;
+        final bodyWidth = _fullscreen ? math.min(width, 2080.0) : width;
+        final previous = _mode;
+        final resolvedMode = DesktopMode.resolve(size, previous);
+        final textScale = MediaQuery.textScalerOf(context).scale(16) / 16;
+        final mode = _mode =
+            (resolvedMode != DesktopMode.narrow &&
+                resolvedMode.coverSide(
+                      bodyWidth,
+                      size.height,
+                      textScale: textScale,
+                    ) <
+                    128)
+            ? DesktopMode.narrow
+            : resolvedMode;
+        final dockWidth = mode.panel(
+          bodyWidth,
+          _rightWidth,
+          restoring: _wasDocked == false,
+        );
+        final dockRightPanel = dockWidth > 0;
+        _wasDocked = dockRightPanel;
+        if (dockRightPanel) _drawerOpen = false;
+        final panelOpen = dockRightPanel
+            ? (_panelOpenPreference ?? true)
+            : _drawerOpen;
+        final panelWidth = dockRightPanel
+            ? dockWidth
+            : (bodyWidth - 24).clamp(0.0, 360.0);
+        final player = ref.read(playbackControllerProvider.notifier);
+        void setPanelOpen(bool open, [DesktopRightTab? tab]) {
+          if (open && !panelOpen && !dockRightPanel) {
+            _restoreFocus = FocusManager.instance.primaryFocus;
+          }
+          setState(() {
+            if (dockRightPanel) _panelOpenPreference = open;
+            _drawerOpen = !dockRightPanel && open;
+            if (tab != null) _panelTab = tab;
+          });
+          if (dockRightPanel) unawaited(_savePanelOpen(open));
+          if (!dockRightPanel) {
+            if (open) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && _drawerOpen) _panelFocus.requestFocus();
+              });
+            } else {
+              final restore = _restoreFocus;
+              _restoreFocus = null;
+              if (restore != null) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted &&
+                      restore.context != null &&
+                      restore.canRequestFocus) {
+                    restore.requestFocus();
+                  }
+                });
+              }
+            }
+          }
         }
-      });
-      unawaited(_savePanelOpen(open));
-    }
 
-    bool showing(DesktopRightTab tab) =>
-        panelOpen &&
-        _panelTab == tab &&
-        (!dockRightPanel || _rightWidth >= 175);
-    void togglePanelTab(DesktopRightTab tab) =>
-        setPanelOpen(!showing(tab), tab);
-    final showingCover = showing(DesktopRightTab.nowPlaying);
-    void toggleCover() => togglePanelTab(DesktopRightTab.nowPlaying);
+        void togglePanelTab(DesktopRightTab tab) =>
+            setPanelOpen(!(panelOpen && _panelTab == tab), tab);
+        void expand() =>
+            ref.read(widgetOpenNowPlayingProvider.notifier).requestOpen();
+        void closeNowPlaying() {
+          if (!_nowPlayingOverlayOpen) return;
+          final restore = _nowPlayingRestoreFocus;
+          _nowPlayingRestoreFocus = null;
+          setState(() {
+            _nowPlayingOverlayOpen = false;
+            _nowPlayingFullyOpaque = false;
+          });
+          if (restore != null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted &&
+                  restore.context != null &&
+                  restore.canRequestFocus) {
+                restore.requestFocus();
+              }
+            });
+          }
+        }
 
-    bool isTyping() {
-      if (ModalRoute.of(context)?.isCurrent == false) return true;
-      if (_searchFocus.hasFocus) return true;
-      final focusCtx = FocusManager.instance.primaryFocus?.context;
-      if (focusCtx == null) return false;
-      if (focusCtx.widget is EditableText || focusCtx.widget is Slider) {
-        return true;
-      }
-      return focusCtx.findAncestorWidgetOfExactType<EditableText>() != null ||
-          focusCtx.findAncestorWidgetOfExactType<Slider>() != null;
-    }
+        void closeNarrowSearch({bool clear = false}) {
+          if (clear) _search.clear();
+          final restore = _searchRestoreFocus;
+          _searchRestoreFocus = null;
+          setState(() => _searchOpen = false);
+          if (restore != null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted &&
+                  restore.context != null &&
+                  restore.canRequestFocus) {
+                restore.requestFocus();
+              }
+            });
+          }
+        }
 
-    final showExpandedSidebar = wideSidebar && _sidebarWidth >= 136.0;
-    final effectiveSidebarWidth = wideSidebar
-        ? (_sidebarWidth < 136.0 ? _kSidebarCollapsedWidth : _sidebarWidth)
-        : _kSidebarCollapsedWidth;
-    final effectiveRightWidth = _rightWidth < 175.0
-        ? _kRightCollapsedWidth
-        : _rightWidth;
-
-    BoxDecoration paneDecoration() => BoxDecoration(
-      color: tokens.surfaceColor,
-      borderRadius: BorderRadius.circular(tokens.radiusSm),
-    );
-
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyF, control: true): () {
+        void search() {
+          if (_drawerOpen) setPanelOpen(false);
+          if (!_searchOpen) {
+            _searchRestoreFocus = FocusManager.instance.primaryFocus;
+          }
+          setState(() {
+            _searchOpen = true;
+            _nowPlayingOverlayOpen = false;
+            _nowPlayingFullyOpaque = false;
+          });
           widget.select(0);
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) _searchFocus.requestFocus();
           });
-        },
-        const SingleActivator(
-          LogicalKeyboardKey.space,
-          includeRepeats: false,
-        ): () {
-          if (!isTyping()) player.togglePlayPause();
-        },
-        const SingleActivator(
-          LogicalKeyboardKey.keyN,
-          control: true,
-          includeRepeats: false,
-        ): toggleCover,
-        const SingleActivator(
-          LogicalKeyboardKey.keyM,
-          includeRepeats: false,
-        ): () {
-          if (!isTyping()) player.toggleMute();
-        },
-        const SingleActivator(
-          LogicalKeyboardKey.keyQ,
-          includeRepeats: false,
-        ): () {
-          if (!isTyping()) togglePanelTab(DesktopRightTab.queue);
-        },
-        const SingleActivator(
-          LogicalKeyboardKey.keyL,
-          includeRepeats: false,
-        ): () {
-          if (!isTyping()) togglePanelTab(DesktopRightTab.lyrics);
-        },
-        const SingleActivator(
-          LogicalKeyboardKey.f11,
-          includeRepeats: false,
-        ): () {
-          if (_isWindowsPlatform) {
-            desktopNativeChannel.invokeMethod<void>('fullscreen');
+        }
+
+        final items = [
+          strings.desktopNavTracks,
+          strings.desktopNavAlbums,
+          strings.desktopNavArtists,
+          strings.tabPlaylists,
+          strings.desktopNavFolders,
+        ];
+        final active = widget.index == 0
+            ? (_section == 3 ? 4 : _section)
+            : widget.index == 1
+            ? 3
+            : -1;
+        void navigate(int i) {
+          _searchFocus.unfocus();
+          if (_drawerOpen) setPanelOpen(false);
+          _searchRestoreFocus = null;
+          setState(() {
+            _searchOpen = false;
+            _jumpGroup = null;
+            if (i != 3) _section = i == 4 ? 3 : i;
+          });
+          if (i == 3) {
+            ref.read(desktopPlaylistNavProvider.notifier).openOverview();
           }
-        },
-        const SingleActivator(
-          LogicalKeyboardKey.escape,
-          includeRepeats: false,
-        ): () {
-          if (_nowPlayingOverlayOpen) {
-            setState(() => _nowPlayingOverlayOpen = false);
-          } else if (panelOpen && !dockRightPanel) {
-            setPanelOpen(false);
+          widget.select(i == 3 ? 1 : 0);
+        }
+
+        final scale = MediaQuery.textScalerOf(context).scale(15) / 15;
+        final tightChrome = width < 460;
+        final iconSize = tightChrome ? 32.0 : 36.0;
+        final tabPad = width >= 1280 ? 15.0 : 8.0;
+        final tabStyle = tokens.bodyStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w500,
+        );
+        final textScaler = MediaQuery.textScalerOf(context);
+        final textDirection = Directionality.of(context);
+        final tabWidths = <double>[
+          for (final item in items)
+            (() {
+              final p = TextPainter(
+                text: TextSpan(text: item, style: tabStyle),
+                textScaler: textScaler,
+                textDirection: textDirection,
+              )..layout();
+              final w = p.width + 2 * tabPad;
+              p.dispose();
+              return w;
+            })(),
+        ];
+        final totalTabsWidth = tabWidths.fold<double>(0, (s, w) => s + w);
+        final compactBrand = width < 960 * scale;
+        final brandWidth = compactBrand
+            ? 30.0
+            : (() {
+                final bp = TextPainter(
+                  text: TextSpan(
+                    text: 'Lirvelo',
+                    style: tokens.displayStyle(
+                      fontSize: 21,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.6,
+                    ),
+                  ),
+                  textScaler: textScaler,
+                  textDirection: textDirection,
+                )..layout();
+                final w = 30.0 + 10.0 + bp.width;
+                bp.dispose();
+                return w;
+              })();
+        final innerWidth = width - 24.0;
+        final leftChrome = brandWidth + 21.0;
+        final rightChromeInline = 21.0 + iconSize * 3;
+        final rightChromeIcon = iconSize * 4;
+        final remainingForInlineSearch =
+            innerWidth -
+            leftChrome -
+            totalTabsWidth -
+            12.0 -
+            rightChromeInline -
+            4.0;
+        final inlineSearch = remainingForInlineSearch >= 200.0;
+
+        int visibleTabCount = items.length;
+        if (!inlineSearch) {
+          final tabsBudget =
+              innerWidth - leftChrome - 12.0 - rightChromeIcon - 12.0;
+          if (totalTabsWidth <= tabsBudget) {
+            visibleTabCount = items.length;
+          } else {
+            final overflowBudget = tabsBudget - 40.0;
+            var used = 0.0;
+            var count = 0;
+            for (final tw in tabWidths) {
+              if (used + tw <= overflowBudget) {
+                used += tw;
+                count++;
+              } else {
+                break;
+              }
+            }
+            visibleTabCount = count;
           }
-        },
-        const SingleActivator(LogicalKeyboardKey.mediaPlayPause):
-            player.togglePlayPause,
-        const SingleActivator(LogicalKeyboardKey.mediaTrackNext): player.next,
-        const SingleActivator(LogicalKeyboardKey.mediaTrackPrevious):
-            player.previous,
-        const SingleActivator(LogicalKeyboardKey.arrowRight, control: true):
-            player.next,
-        const SingleActivator(LogicalKeyboardKey.arrowLeft, control: true):
-            player.previous,
-        const SingleActivator(LogicalKeyboardKey.arrowRight, shift: true): () {
-          if (!isTyping()) {
-            final current =
-                ref.read(playbackControllerProvider).value?.position ??
-                Duration.zero;
-            final skip = ref.read(appSettingsProvider).skipSeconds;
-            player.seek(current + Duration(seconds: skip));
-          }
-        },
-        const SingleActivator(LogicalKeyboardKey.arrowLeft, shift: true): () {
-          if (!isTyping()) {
-            final current =
-                ref.read(playbackControllerProvider).value?.position ??
-                Duration.zero;
-            final skip = ref.read(appSettingsProvider).skipSeconds;
-            final target = current - Duration(seconds: skip);
-            player.seek(target.isNegative ? Duration.zero : target);
-          }
-        },
-        const SingleActivator(LogicalKeyboardKey.arrowUp, control: true): () {
-          final vol = ref.read(playbackControllerProvider).value?.volume ?? 1.0;
-          player.setVolume((vol + 0.05).clamp(0.0, 1.0));
-        },
-        const SingleActivator(LogicalKeyboardKey.arrowDown, control: true): () {
-          final vol = ref.read(playbackControllerProvider).value?.volume ?? 1.0;
-          player.setVolume((vol - 0.05).clamp(0.0, 1.0));
-        },
-      },
-      child: Focus(
-        autofocus: true,
-        child: Stack(
-          children: [
-            ColoredBox(
-              color: tokens.backgroundColor,
-              child: Padding(
-                padding: EdgeInsets.zero,
-                child: Column(
+        }
+        final compact = visibleTabCount == 0;
+        final hasOverflowTabs =
+            !inlineSearch &&
+            visibleTabCount > 0 &&
+            visibleTabCount < items.length;
+        final headerHeight = math.max(mode.header, textScaler.scale(15) + 14.0);
+        final barHeight = (mode == DesktopMode.narrow || width < 720)
+            ? math.max(
+                mode.bar,
+                34.0 + MediaQuery.textScalerOf(context).scale(14) + 12.0,
+              )
+            : mode.bar;
+        final motion = LirveloMotionSpec.of(context);
+        Widget action(
+          String label,
+          IconData icon,
+          VoidCallback tap, {
+          Color? color,
+        }) => IconButton(
+          tooltip: label,
+          onPressed: tap,
+          icon: Icon(icon, size: tightChrome ? 18 : 20, color: color),
+          padding: EdgeInsets.zero,
+          style: IconButton.styleFrom(
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          constraints: BoxConstraints.tightFor(
+            width: iconSize,
+            height: iconSize,
+          ),
+        );
+        Widget hairlineDivider() => Container(
+          width: 1,
+          height: 20,
+          margin: const EdgeInsets.symmetric(horizontal: 10),
+          color: tokens.borderColor,
+        );
+        Widget searchField() => TextField(
+          key: const Key('desktop_search'),
+          controller: _search,
+          focusNode: _searchFocus,
+          onTap: () {
+            if (widget.index != 0) widget.select(0);
+          },
+          style: tokens.bodyStyle(fontSize: 14),
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: strings.desktopSearchHint,
+            hintMaxLines: 1,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 6,
+            ),
+            prefixIcon: const Icon(ActionIcons.search, size: 18),
+            prefixIconConstraints: const BoxConstraints.tightFor(
+              width: 34,
+              height: 32,
+            ),
+            suffixIconConstraints: const BoxConstraints.tightFor(
+              width: 34,
+              height: 32,
+            ),
+            suffixIcon: ValueListenableBuilder(
+              valueListenable: _search,
+              builder: (_, v, _) => v.text.isEmpty
+                  ? const SizedBox.shrink()
+                  : action(strings.close, Icons.close, _search.clear),
+            ),
+            filled: true,
+            fillColor: tokens.elevatedSurfaceColor,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(tokens.radiusPill),
+              borderSide: BorderSide(color: tokens.borderColor),
+            ),
+          ),
+        );
+        final highContrast = MediaQuery.highContrastOf(context);
+        final glassActive = tokens.useLiquidGlass && !highContrast;
+        final topBarBorder = Border(
+          bottom: BorderSide(color: tokens.borderColor),
+        );
+        final topBarGlassBorder = Border(
+          bottom: BorderSide(
+            color: LirveloGlassSpec.resolve(
+              tokens,
+              matteSurface: tokens.surfaceColor,
+            ).specularBorderColor,
+            width: 1.0,
+          ),
+        );
+        Widget topBar() => LirveloGlassSurface(
+          key: const Key('desktop_top_bar_glass'),
+          enabled: tokens.useLiquidGlass,
+          grouped: false,
+          tokens: tokens,
+          matteColor: tokens.surfaceColor,
+          matteBorder: topBarBorder,
+          glassBorder: topBarGlassBorder,
+          child: Builder(
+            builder: (barContext) {
+              final barTokens = LirveloThemeTokens.of(barContext);
+              return Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
                   children: [
-                    Expanded(
-                      child: Row(
-                        children: [
-                          // Left Sidebar (Floating Pane)
-                          Container(
-                            key: const Key('desktop_left_sidebar'),
-                            width: effectiveSidebarWidth,
-                            color: tokens.backgroundColor,
-                            padding: EdgeInsets.symmetric(
-                              horizontal: showExpandedSidebar ? 10 : 6,
-                            ),
-                            child: Column(
+                    DesktopBrand(compact: compact || compactBrand),
+                    if (compact || (!inlineSearch && _searchOpen))
+                      SizedBox(width: tightChrome ? 8 : 12)
+                    else
+                      hairlineDivider(),
+                    if (!inlineSearch && _searchOpen) ...[
+                      Expanded(child: searchField()),
+                      action(
+                        strings.close,
+                        Icons.close,
+                        () => closeNarrowSearch(clear: true),
+                      ),
+                    ] else ...[
+                      if (compact)
+                        Expanded(
+                          child: PopupMenuButton<int>(
+                            tooltip: strings.libraryTitle,
+                            onSelected: navigate,
+                            itemBuilder: (_) => [
+                              for (var i = 0; i < items.length; i++)
+                                CheckedPopupMenuItem(
+                                  value: i,
+                                  checked: active == i,
+                                  child: Text(items[i]),
+                                ),
+                            ],
+                            child: Row(
                               children: [
-                                SizedBox(
-                                  height: 46,
-                                  child: Row(
-                                    mainAxisAlignment: showExpandedSidebar
-                                        ? MainAxisAlignment.spaceBetween
-                                        : MainAxisAlignment.center,
-                                    children: [
-                                      if (showExpandedSidebar)
-                                        Expanded(
-                                          child: Padding(
-                                            padding: const EdgeInsets.only(
-                                              left: 8,
-                                            ),
-                                            child: Align(
-                                              alignment: Alignment.centerLeft,
-                                              child: FittedBox(
-                                                fit: BoxFit.scaleDown,
-                                                child: DesktopBrand(
-                                                  compact: false,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        )
-                                      else
-                                        InkWell(
-                                          onTap: wideSidebar
-                                              ? () {
-                                                  setState(
-                                                    () => _sidebarWidth =
-                                                        _kDefaultSidebarWidth,
-                                                  );
-                                                  unawaited(
-                                                    _savePaneWidth(
-                                                      _kSidebarWidthPref,
-                                                      _kDefaultSidebarWidth,
-                                                    ),
-                                                  );
-                                                }
-                                              : null,
-                                          borderRadius: BorderRadius.circular(
-                                            8,
-                                          ),
-                                          child: const Padding(
-                                            padding: EdgeInsets.all(4),
-                                            child: DesktopBrand(compact: true),
-                                          ),
-                                        ),
-                                      if (wideSidebar && showExpandedSidebar)
-                                        IconButton(
-                                          tooltip: strings.desktopCollapsePanel,
-                                          icon: Icon(
-                                            Icons.chevron_left_rounded,
-                                            size: 18,
-                                            color: tokens.subtextColor,
-                                          ),
-                                          constraints:
-                                              const BoxConstraints.tightFor(
-                                                width: 28,
-                                                height: 28,
-                                              ),
-                                          padding: EdgeInsets.zero,
-                                          onPressed: () {
-                                            setState(
-                                              () => _sidebarWidth =
-                                                  _kSidebarCollapsedWidth,
-                                            );
-                                            unawaited(
-                                              _savePaneWidth(
-                                                _kSidebarWidthPref,
-                                                _kSidebarCollapsedWidth,
-                                              ),
-                                            );
-                                          },
-                                        ),
-                                    ],
+                                Flexible(
+                                  child: Text(
+                                    active < 0
+                                        ? strings.tabSettings
+                                        : items[active],
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
-                                for (final (i, icon, title) in [
-                                  (
-                                    0,
-                                    Icons.music_note_rounded,
-                                    strings.desktopNavTracks,
-                                  ),
-                                  (
-                                    1,
-                                    ActionIcons.albumInactive,
-                                    strings.desktopNavAlbums,
-                                  ),
-                                  (
-                                    2,
-                                    Icons.people_outline_rounded,
-                                    strings.desktopNavArtists,
-                                  ),
-                                  (
-                                    3,
-                                    ActionIcons.folderInactive,
-                                    strings.desktopNavFolders,
-                                  ),
-                                ])
-                                  _SidebarLink(
-                                    icon: icon,
-                                    title: title,
-                                    active: widget.index == 0 && _section == i,
-                                    wide: showExpandedSidebar,
-                                    tokens: tokens,
-                                    onTap: () {
-                                      setState(() => _section = i);
-                                      widget.select(0);
-                                    },
-                                  ),
-                                const SizedBox(height: 6),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: _SidebarLink(
-                                        icon: ActionIcons.queue,
-                                        title: strings.tabPlaylists,
-                                        active:
-                                            widget.index == 1 &&
-                                            ref
-                                                    .watch(
-                                                      desktopPlaylistNavProvider,
-                                                    )
-                                                    .type ==
-                                                DesktopPlaylistTargetType
-                                                    .overview,
-                                        wide: showExpandedSidebar,
-                                        tokens: tokens,
-                                        onTap: () {
-                                          ref
-                                              .read(
-                                                desktopPlaylistNavProvider
-                                                    .notifier,
-                                              )
-                                              .openOverview();
-                                          widget.select(1);
-                                        },
-                                      ),
-                                    ),
-                                    if (showExpandedSidebar)
-                                      IconButton(
-                                        tooltip: strings
-                                            .desktopCreatePlaylistTooltip,
-                                        onPressed: () => unawaited(
-                                          _createSidebarPlaylist(strings),
-                                        ),
-                                        icon: Icon(
-                                          Icons.add_rounded,
-                                          size: 16,
-                                          color: tokens.subtextColor,
-                                        ),
-                                        constraints:
-                                            const BoxConstraints.tightFor(
-                                              width: 24,
-                                              height: 24,
-                                            ),
-                                        padding: EdgeInsets.zero,
-                                      ),
-                                  ],
-                                ),
-                                _SidebarLink(
-                                  icon: ActionIcons.favoriteOn,
-                                  iconColor: tokens.secondaryAccentColor,
-                                  title: _favoritesCount > 0
-                                      ? '${strings.smartFavorites} ($_favoritesCount)'
-                                      : strings.smartFavorites,
-                                  active:
-                                      widget.index == 1 &&
-                                      ref
-                                              .watch(desktopPlaylistNavProvider)
-                                              .type ==
-                                          DesktopPlaylistTargetType.favorites,
-                                  wide: showExpandedSidebar,
-                                  tokens: tokens,
-                                  onTap: () {
-                                    ref
-                                        .read(
-                                          desktopPlaylistNavProvider.notifier,
-                                        )
-                                        .openFavorites();
-                                    widget.select(1);
-                                  },
-                                ),
-                                const SizedBox(height: 6),
-                                Expanded(
-                                  child: showExpandedSidebar
-                                      ? ReorderableListView.builder(
-                                          primary: false,
-                                          padding: EdgeInsets.zero,
-                                          buildDefaultDragHandles: false,
-                                          itemCount: _sidebarPlaylists.length,
-                                          onReorderItem:
-                                              _reorderSidebarPlaylists,
-                                          itemBuilder: (context, index) {
-                                            final pl = _sidebarPlaylists[index];
-                                            final plId = pl.id.toInt();
-                                            final navState = ref.watch(
-                                              desktopPlaylistNavProvider,
-                                            );
-                                            final isActive =
-                                                widget.index == 1 &&
-                                                navState.type ==
-                                                    DesktopPlaylistTargetType
-                                                        .userPlaylist &&
-                                                navState.playlistId == plId;
-                                            final customCover = ref
-                                                .watch(playlistCoversProvider)
-                                                .coverPathFor(plId);
-                                            final coverRev = ref
-                                                .watch(playlistCoversProvider)
-                                                .revisionFor(plId);
-
-                                            return _SidebarPlaylistTile(
-                                              key: ValueKey('sb_pl_$plId'),
-                                              index: index,
-                                              playlist: pl,
-                                              coverPaths:
-                                                  _playlistCovers[plId] ??
-                                                  const [],
-                                              customCoverPath: customCover,
-                                              coverRevision: coverRev,
-                                              active: isActive,
-                                              tokens: tokens,
-                                              dragTooltip:
-                                                  strings.desktopDragToReorder,
-                                              onTap: () {
-                                                ref
-                                                    .read(
-                                                      desktopPlaylistNavProvider
-                                                          .notifier,
-                                                    )
-                                                    .openUserPlaylist(
-                                                      plId,
-                                                      pl.name,
-                                                    );
-                                                widget.select(1);
-                                              },
-                                            );
-                                          },
-                                        )
-                                      : ListView(
-                                          primary: false,
-                                          padding: EdgeInsets.zero,
-                                          children: [
-                                            for (final pl in _sidebarPlaylists)
-                                              _CompactSidebarPlaylistButton(
-                                                playlist: pl,
-                                                coverPaths:
-                                                    _playlistCovers[pl.id
-                                                        .toInt()] ??
-                                                    const [],
-                                                customCoverPath: ref
-                                                    .watch(
-                                                      playlistCoversProvider,
-                                                    )
-                                                    .coverPathFor(
-                                                      pl.id.toInt(),
-                                                    ),
-                                                coverRevision: ref
-                                                    .watch(
-                                                      playlistCoversProvider,
-                                                    )
-                                                    .revisionFor(pl.id.toInt()),
-                                                active:
-                                                    widget.index == 1 &&
-                                                    ref
-                                                            .watch(
-                                                              desktopPlaylistNavProvider,
-                                                            )
-                                                            .type ==
-                                                        DesktopPlaylistTargetType
-                                                            .userPlaylist &&
-                                                    ref
-                                                            .watch(
-                                                              desktopPlaylistNavProvider,
-                                                            )
-                                                            .playlistId ==
-                                                        pl.id.toInt(),
-                                                tokens: tokens,
-                                                onTap: () {
-                                                  ref
-                                                      .read(
-                                                        desktopPlaylistNavProvider
-                                                            .notifier,
-                                                      )
-                                                      .openUserPlaylist(
-                                                        pl.id.toInt(),
-                                                        pl.name,
-                                                      );
-                                                  widget.select(1);
-                                                },
-                                              ),
-                                          ],
-                                        ),
-                                ),
-                                const SizedBox(height: 6),
-
-                                _SidebarLink(
-                                  icon: ActionIcons.settingsInactive,
-                                  title: strings.tabSettings,
-                                  active: widget.index == 2,
-                                  wide: showExpandedSidebar,
-                                  tokens: tokens,
-                                  onTap: () => widget.select(2),
-                                ),
-                                const SizedBox(height: 8),
+                                const Icon(Icons.expand_more),
                               ],
                             ),
                           ),
-
-                          if (wideSidebar)
-                            _DesktopResizeDivider(
-                              tooltip: strings.desktopResizeResetTooltip,
-                              onDragDelta: (dx) {
-                                setState(() {
-                                  _sidebarWidth = (_sidebarWidth + dx).clamp(
-                                    _kSidebarCollapsedWidth,
-                                    300.0,
-                                  );
-                                });
-                              },
-                              onDragEnd: () {
-                                final snapped = _sidebarWidth < 136.0
-                                    ? _kSidebarCollapsedWidth
-                                    : _sidebarWidth.clamp(168.0, 300.0);
-                                setState(() => _sidebarWidth = snapped);
-                                unawaited(
-                                  _savePaneWidth(_kSidebarWidthPref, snapped),
-                                );
-                              },
-                              onReset: () {
-                                setState(
-                                  () => _sidebarWidth = _kDefaultSidebarWidth,
-                                );
-                                unawaited(
-                                  _savePaneWidth(
-                                    _kSidebarWidthPref,
-                                    _kDefaultSidebarWidth,
+                        )
+                      else ...[
+                        for (var i = 0; i < visibleTabCount; i++)
+                          Semantics(
+                            selected: i == active,
+                            button: true,
+                            child: InkWell(
+                              key: ValueKey('desktop_nav_$i'),
+                              borderRadius: BorderRadius.circular(
+                                barTokens.radiusSm,
+                              ),
+                              onTap: () => navigate(i),
+                              child: Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: tabPad,
+                                ),
+                                child: AnimatedContainer(
+                                  duration: motion.tabSelection,
+                                  curve: LirveloMotionSpec.curveStandard,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 6,
                                   ),
-                                );
-                              },
-                            )
-                          else
-                            const SizedBox(width: 8),
-
-                          // Center Content + Resizable Right Panel
-                          Expanded(
-                            child: Stack(
-                              children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Container(
-                                        clipBehavior: Clip.antiAlias,
-                                        decoration: paneDecoration(),
-                                        child: DesktopEntrance(
-                                          offset: 6,
-                                          key: ValueKey('pane_${widget.index}'),
-                                          child: switch (widget.index) {
-                                            0 => DesktopLibraryView(
-                                              section: _section,
-                                              focus: _searchFocus,
-                                              addFolder: _addFolder,
-                                              jumpGroup: _jumpGroup,
-                                              jumpNonce: _jumpNonce,
-                                              onJumpSection: (s) {
-                                                setState(() {
-                                                  _section = s;
-                                                  _jumpGroup = null;
-                                                });
-                                                widget.select(0);
-                                              },
-                                            ),
-                                            1 => widget.pages[1],
-                                            _ => const DesktopSettings(),
-                                          },
-                                        ),
+                                  decoration: BoxDecoration(
+                                    border: Border(
+                                      bottom: BorderSide(
+                                        width: 2,
+                                        color: active == i
+                                            ? (glassActive
+                                                  ? barTokens.accentColor
+                                                  : barTokens.focusOn(
+                                                      barTokens.surfaceColor,
+                                                    ))
+                                            : Colors.transparent,
                                       ),
                                     ),
-                                    if (dockRightPanel)
-                                      DesktopReveal(
-                                        visible: panelOpen,
-                                        docked: true,
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            _DesktopResizeDivider(
-                                              tooltip: strings
-                                                  .desktopResizeResetTooltip,
-                                              onDragDelta: (dx) {
-                                                setState(() {
-                                                  _rightWidth =
-                                                      (_rightWidth - dx).clamp(
-                                                        _kRightCollapsedWidth,
-                                                        500.0,
-                                                      );
-                                                });
-                                              },
-                                              onDragEnd: () {
-                                                final snapped =
-                                                    _rightWidth < 175.0
-                                                    ? _kRightCollapsedWidth
-                                                    : _rightWidth.clamp(
-                                                        260.0,
-                                                        500.0,
-                                                      );
-                                                setState(
-                                                  () => _rightWidth = snapped,
-                                                );
-                                                unawaited(
-                                                  _savePaneWidth(
-                                                    _kRightWidthPref,
-                                                    snapped,
-                                                  ),
-                                                );
-                                              },
-                                              onReset: () {
-                                                setState(
-                                                  () => _rightWidth =
-                                                      _kDefaultRightWidth,
-                                                );
-                                                unawaited(
-                                                  _savePaneWidth(
-                                                    _kRightWidthPref,
-                                                    _kDefaultRightWidth,
-                                                  ),
-                                                );
-                                              },
-                                            ),
-                                            Container(
-                                              width: effectiveRightWidth,
-                                              clipBehavior: Clip.antiAlias,
-                                              decoration: paneDecoration(),
-                                              child: DesktopRightPanel(
-                                                width: effectiveRightWidth,
-                                                activeTab: _panelTab,
-                                                onSelectTab: (tab) => setState(
-                                                  () => _panelTab = tab,
-                                                ),
-                                                onToggleCollapse: () {
-                                                  final next =
-                                                      effectiveRightWidth <=
-                                                          96.0
-                                                      ? _kDefaultRightWidth
-                                                      : _kRightCollapsedWidth;
-                                                  setState(
-                                                    () => _rightWidth = next,
-                                                  );
-                                                  unawaited(
-                                                    _savePaneWidth(
-                                                      _kRightWidthPref,
-                                                      next,
-                                                    ),
-                                                  );
-                                                },
-                                                onClose: () =>
-                                                    setPanelOpen(false),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
+                                  ),
+                                  child: Text(
+                                    items[i],
+                                    style: barTokens.bodyStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w500,
+                                      color: i == active
+                                          ? (glassActive
+                                                ? barTokens.accentColor
+                                                : barTokens.foregroundOn(
+                                                    barTokens.surfaceColor,
+                                                  ))
+                                          : barTokens.textColor,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (hasOverflowTabs)
+                          PopupMenuButton<int>(
+                            key: const Key('desktop_nav_overflow'),
+                            tooltip: strings.libraryTitle,
+                            onSelected: navigate,
+                            icon: Icon(
+                              ActionIcons.horizontalMenu,
+                              size: 20,
+                              color: active >= visibleTabCount
+                                  ? barTokens.accentColor
+                                  : barTokens.textColor,
+                            ),
+                            padding: EdgeInsets.zero,
+                            style: IconButton.styleFrom(
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            constraints: const BoxConstraints.tightFor(
+                              width: 36,
+                              height: 36,
+                            ),
+                            itemBuilder: (_) => [
+                              for (
+                                var i = visibleTabCount;
+                                i < items.length;
+                                i++
+                              )
+                                CheckedPopupMenuItem(
+                                  value: i,
+                                  checked: active == i,
+                                  child: Text(items[i]),
+                                ),
+                            ],
+                          ),
+                        const SizedBox(width: 12),
+                        if (!inlineSearch) const Spacer(),
+                      ],
+                      if (inlineSearch) ...[
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 480),
+                              child: searchField(),
+                            ),
+                          ),
+                        ),
+                        hairlineDivider(),
+                      ] else
+                        action(
+                          strings.desktopSearchHint,
+                          ActionIcons.search,
+                          search,
+                        ),
+                      action(strings.smartFavorites, ActionIcons.favoriteOff, () {
+                        ref
+                            .read(desktopPlaylistNavProvider.notifier)
+                            .openFavorites();
+                        widget.select(1);
+                      }),
+                      action(
+                        strings.desktopMyPlaylists,
+                        ActionIcons.playlistsInactive,
+                        () => _playlistMenu(strings),
+                      ),
+                      action(
+                        strings.tabSettings,
+                        widget.index == 2
+                            ? ActionIcons.settingsActive
+                            : ActionIcons.settingsInactive,
+                        () => widget.select(2),
+                        color: widget.index == 2
+                            ? (glassActive
+                                  ? barTokens.accentColor
+                                  : barTokens.foregroundOn(
+                                      barTokens.surfaceColor,
+                                    ))
+                            : null,
+                      ),
+                    ],
+                  ],
+                ),
+              );
+            },
+          ),
+        );
+        bool isTyping() =>
+            isDesktopTextInputFocused(context, searchFocus: _searchFocus);
+
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.keyF, control: true):
+                search,
+            const SingleActivator(
+              LogicalKeyboardKey.space,
+              includeRepeats: false,
+            ): () {
+              if (!isTyping()) player.togglePlayPause();
+            },
+            const SingleActivator(
+              LogicalKeyboardKey.keyN,
+              control: true,
+              includeRepeats: false,
+            ): expand,
+            const SingleActivator(
+              LogicalKeyboardKey.keyM,
+              includeRepeats: false,
+            ): () {
+              if (!isTyping()) player.toggleMute();
+            },
+            const SingleActivator(
+              LogicalKeyboardKey.keyQ,
+              includeRepeats: false,
+            ): () {
+              if (!isTyping()) togglePanelTab(DesktopRightTab.queue);
+            },
+            const SingleActivator(
+              LogicalKeyboardKey.keyL,
+              includeRepeats: false,
+            ): () {
+              if (!isTyping()) togglePanelTab(DesktopRightTab.lyrics);
+            },
+            const SingleActivator(
+              LogicalKeyboardKey.f11,
+              includeRepeats: false,
+            ): () {
+              setState(() => _fullscreen = !_fullscreen);
+              if (_isWindowsPlatform) {
+                desktopNativeChannel.invokeMethod<void>('fullscreen');
+              }
+            },
+            const SingleActivator(
+              LogicalKeyboardKey.escape,
+              includeRepeats: false,
+            ): () {
+              if (_nowPlayingOverlayOpen) {
+                closeNowPlaying();
+              } else if (_searchOpen && !inlineSearch) {
+                closeNarrowSearch();
+              } else if (panelOpen && !dockRightPanel) {
+                setPanelOpen(false);
+              }
+            },
+            const SingleActivator(LogicalKeyboardKey.mediaPlayPause):
+                player.togglePlayPause,
+            const SingleActivator(LogicalKeyboardKey.mediaTrackNext):
+                player.next,
+            const SingleActivator(LogicalKeyboardKey.mediaTrackPrevious):
+                player.previous,
+            const SingleActivator(LogicalKeyboardKey.arrowRight, control: true):
+                player.next,
+            const SingleActivator(LogicalKeyboardKey.arrowLeft, control: true):
+                player.previous,
+            const SingleActivator(
+              LogicalKeyboardKey.arrowRight,
+              shift: true,
+            ): () {
+              if (!isTyping()) {
+                final current =
+                    ref.read(playbackControllerProvider).value?.position ??
+                    Duration.zero;
+                final skip = ref.read(appSettingsProvider).skipSeconds;
+                player.seek(current + Duration(seconds: skip));
+              }
+            },
+            const SingleActivator(
+              LogicalKeyboardKey.arrowLeft,
+              shift: true,
+            ): () {
+              if (!isTyping()) {
+                final current =
+                    ref.read(playbackControllerProvider).value?.position ??
+                    Duration.zero;
+                final skip = ref.read(appSettingsProvider).skipSeconds;
+                final target = current - Duration(seconds: skip);
+                player.seek(target.isNegative ? Duration.zero : target);
+              }
+            },
+            const SingleActivator(
+              LogicalKeyboardKey.arrowUp,
+              control: true,
+            ): () {
+              final vol =
+                  ref.read(playbackControllerProvider).value?.volume ?? 1.0;
+              player.setVolume((vol + 0.05).clamp(0.0, 1.0));
+            },
+            const SingleActivator(
+              LogicalKeyboardKey.arrowDown,
+              control: true,
+            ): () {
+              final vol =
+                  ref.read(playbackControllerProvider).value?.volume ?? 1.0;
+              player.setVolume((vol - 0.05).clamp(0.0, 1.0));
+            },
+          },
+          child: Focus(
+            autofocus: true,
+            child: Stack(
+              children: [
+                TickerMode(
+                  enabled: !_nowPlayingFullyOpaque,
+                  child: ExcludeSemantics(
+                    excluding: _nowPlayingFullyOpaque,
+                    child: IgnorePointer(
+                      ignoring: _nowPlayingFullyOpaque,
+                      child: DecoratedBox(
+                        decoration: glassActive
+                            ? BoxDecoration(
+                                color: tokens.backgroundColor,
+                                gradient: LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  stops: const [0.0, 0.48, 1.0],
+                                  colors: [
+                                    Color.alphaBlend(
+                                      (tokens.dynamicCoverTheme &&
+                                                  tokens.dynamicSeedArgb != null
+                                              ? Color(tokens.dynamicSeedArgb!)
+                                              : tokens.accentColor)
+                                          .withValues(
+                                            alpha: tokens.isLight ? 0.16 : 0.20,
+                                          ),
+                                      tokens.backgroundColor,
+                                    ),
+                                    tokens.backgroundColor,
+                                    Color.alphaBlend(
+                                      tokens.secondaryAccentColor.withValues(
+                                        alpha: tokens.isLight ? 0.14 : 0.18,
                                       ),
+                                      tokens.backgroundColor,
+                                    ),
                                   ],
                                 ),
-                                if (!dockRightPanel)
-                                  Positioned.fill(
-                                    child: DesktopReveal(
-                                      visible: panelOpen,
-                                      child: Stack(
-                                        children: [
-                                          Positioned.fill(
-                                            child: GestureDetector(
-                                              onTap: () => setPanelOpen(false),
-                                              child: ColoredBox(
-                                                color: Colors.black.withValues(
-                                                  alpha: 0.45,
-                                                ),
+                              )
+                            : BoxDecoration(color: tokens.backgroundColor),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            if (glassActive) ...[
+                              Positioned.fill(
+                                child: IgnorePointer(
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      gradient: RadialGradient(
+                                        center: const Alignment(-0.78, 0.92),
+                                        radius: 1.05,
+                                        colors: [
+                                          (tokens.dynamicCoverTheme &&
+                                                      tokens.dynamicSeedArgb !=
+                                                          null
+                                                  ? Color(
+                                                      tokens.dynamicSeedArgb!,
+                                                    )
+                                                  : tokens.accentColor)
+                                              .withValues(
+                                                alpha: tokens.isLight
+                                                    ? 0.18
+                                                    : 0.22,
                                               ),
-                                            ),
-                                          ),
-                                          Align(
-                                            alignment: Alignment.centerRight,
-                                            child: Container(
-                                              width: effectiveRightWidth.clamp(
-                                                280.0,
-                                                380.0,
-                                              ),
-                                              clipBehavior: Clip.antiAlias,
-                                              decoration: paneDecoration(),
-                                              child: DesktopRightPanel(
-                                                width: effectiveRightWidth
-                                                    .clamp(280.0, 380.0),
-                                                activeTab: _panelTab,
-                                                onSelectTab: (tab) => setState(
-                                                  () => _panelTab = tab,
-                                                ),
-                                                onClose: () =>
-                                                    setPanelOpen(false),
-                                              ),
-                                            ),
-                                          ),
+                                          Colors.transparent,
                                         ],
                                       ),
                                     ),
                                   ),
+                                ),
+                              ),
+                              Positioned.fill(
+                                child: IgnorePointer(
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      gradient: RadialGradient(
+                                        center: const Alignment(0.84, -0.78),
+                                        radius: 0.95,
+                                        colors: [
+                                          tokens.secondaryAccentColor
+                                              .withValues(
+                                                alpha: tokens.isLight
+                                                    ? 0.14
+                                                    : 0.18,
+                                              ),
+                                          Colors.transparent,
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                            Column(
+                              children: [
+                                SizedBox(height: headerHeight, child: topBar()),
+                            Expanded(
+                              child: Center(
+                                child: ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: _fullscreen
+                                        ? 2080
+                                        : double.infinity,
+                                  ),
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          if (mode != DesktopMode.narrow)
+                                            SizedBox(
+                                              width: mode.left(bodyWidth),
+                                              child: RepaintBoundary(
+                                                child: DesktopListeningArea(
+                                                  artworkKey: _miniArt,
+                                                  mode: mode,
+                                                ),
+                                              ),
+                                            ),
+                                          Expanded(
+                                            child: RepaintBoundary(
+                                              child: AnimatedContainer(
+                                                duration: tokens
+                                                    .atmosphereDuration(
+                                                      context,
+                                                    ),
+                                                decoration: BoxDecoration(
+                                                  gradient: widget.index == 0
+                                                      ? tokens.artworkLight(
+                                                          context,
+                                                          base: tokens
+                                                              .backgroundColor,
+                                                          strength: .055,
+                                                          center:
+                                                              const Alignment(
+                                                                -.7,
+                                                                -.75,
+                                                              ),
+                                                        )
+                                                      : null,
+                                                ),
+                                                child: PageStorage(
+                                                  bucket: _pageStorageBucket,
+                                                  child: switch (widget.index) {
+                                                    0 => _libraryView(mode),
+                                                    1 => widget.pages[1],
+                                                    _ =>
+                                                      const DesktopSettings(),
+                                                  },
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          SizedBox(
+                                            width: dockRightPanel && panelOpen
+                                                ? panelWidth
+                                                : 0,
+                                          ),
+                                        ],
+                                      ),
+                                      if (!dockRightPanel && panelOpen)
+                                        ModalBarrier(
+                                          dismissible: true,
+                                          onDismiss: () => setPanelOpen(false),
+                                          color: Colors.black38,
+                                        ),
+                                      Positioned(
+                                        right: 0,
+                                        top: 0,
+                                        bottom: 0,
+                                        width: panelWidth,
+                                        child: DesktopReveal(
+                                          visible: panelOpen,
+                                          child: FocusScope(
+                                            node: _panelFocus,
+                                            child: TickerMode(
+                                              enabled: panelOpen,
+                                              child: RepaintBoundary(
+                                                child: Stack(
+                                                  fit: StackFit.expand,
+                                                  children: [
+                                                    DesktopRightPanel(
+                                                      width: panelWidth,
+                                                      activeTab: _panelTab,
+                                                      isOverlay:
+                                                          !dockRightPanel,
+                                                      onClose: () =>
+                                                          setPanelOpen(false),
+                                                      onSelectTab: (tab) =>
+                                                          setState(
+                                                            () =>
+                                                                _panelTab = tab,
+                                                          ),
+                                                    ),
+                                                    if (dockRightPanel)
+                                                      Positioned(
+                                                        left: 0,
+                                                        top: 0,
+                                                        bottom: 0,
+                                                        child: _DesktopResizeDivider(
+                                                          tooltip: strings
+                                                              .desktopResizeResetTooltip,
+                                                          onDragDelta: (dx) =>
+                                                              setState(
+                                                                () => _rightWidth =
+                                                                    mode.panel(
+                                                                      bodyWidth,
+                                                                      panelWidth -
+                                                                          dx,
+                                                                    ),
+                                                              ),
+                                                          onDragEnd: () =>
+                                                              _savePaneWidth(
+                                                                _kRightWidthPref,
+                                                                _rightWidth,
+                                                              ),
+                                                          onReset: () {
+                                                            setState(
+                                                              () =>
+                                                                  _rightWidth =
+                                                                      0,
+                                                            );
+                                                            _savePaneWidth(
+                                                              _kRightWidthPref,
+                                                              0,
+                                                            );
+                                                          },
+                                                        ),
+                                                      ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            LirveloGlassSurface(
+                              key: const Key('desktop_bottom_bar_glass'),
+                              enabled: tokens.useLiquidGlass,
+                              grouped: false,
+                              tokens: tokens,
+                              height: barHeight,
+                              animationDuration: tokens.atmosphereDuration(
+                                context,
+                              ),
+                              matteColor: tokens.backgroundColor,
+                              matteGradient: tokens.artworkLight(
+                                context,
+                                base: tokens.backgroundColor,
+                                strength: .08,
+                                center: const Alignment(-.78, 0),
+                                radius: 4.5,
+                              ),
+                              matteBorder: Border(
+                                top: BorderSide(color: tokens.borderColor),
+                              ),
+                              glassBorder: Border(
+                                top: BorderSide(
+                                  color: LirveloGlassSpec.resolve(
+                                    tokens,
+                                    matteSurface: tokens.backgroundColor,
+                                  ).specularBorderColor,
+                                  width: 1.0,
+                                ),
+                              ),
+                              child: DesktopPlayerBar(
+                                artworkKey: _miniArt,
+                                compact: mode == DesktopMode.narrow,
+                                panelOpen: panelOpen,
+                                activePanelTab: _panelTab,
+                                onToggleQueue: () =>
+                                    togglePanelTab(DesktopRightTab.queue),
+                                onToggleLyrics: () =>
+                                    togglePanelTab(DesktopRightTab.lyrics),
+                              ),
+                            ),
                               ],
                             ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned.fill(
+                  child: DesktopReveal(
+                    vertical: true,
+                    visible: _nowPlayingOverlayOpen,
+                    onFullyVisibleChanged: (opaque) {
+                      if (mounted && _nowPlayingFullyOpaque != opaque) {
+                        setState(() => _nowPlayingFullyOpaque = opaque);
+                      }
+                    },
+                    flight: (progress, body) => Stack(
+                      key: _stage,
+                      fit: StackFit.expand,
+                      children: [
+                        if (progress < 1)
+                          IgnorePointer(
+                            child: ColoredBox(
+                              color: tokens.backgroundColor.withValues(
+                                alpha: (progress * 2.8).clamp(0.0, 1.0),
+                              ),
+                            ),
                           ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Container(
-                      clipBehavior: Clip.antiAlias,
-                      decoration: BoxDecoration(
-                        color: tokens.surfaceColor,
-                        border: Border(
-                          top: BorderSide(color: tokens.borderColor),
+                        DesktopFlightScope(
+                          key: const ValueKey('full-player'),
+                          flying: progress < 1,
+                          child: body,
                         ),
-                      ),
-                      child: DesktopPlayerBar(
-                        artworkKey: _miniArt,
-                        showingCover: showingCover,
-                        onToggleCover: toggleCover,
-                        panelOpen: panelOpen,
-                        activePanelTab: _panelTab,
-                        onToggleQueue: () =>
-                            togglePanelTab(DesktopRightTab.queue),
-                        onToggleLyrics: () =>
-                            togglePanelTab(DesktopRightTab.lyrics),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-
-            Positioned.fill(
-              child: DesktopReveal(
-                vertical: true,
-                visible: _nowPlayingOverlayOpen,
-                flight: (progress, body) => Stack(
-                  key: _stage,
-                  fit: StackFit.expand,
-                  children: [
-                    if (progress < 1)
-                      IgnorePointer(
-                        child: ColoredBox(
-                          color: tokens.backgroundColor.withValues(
-                            alpha: (progress * 2.8).clamp(0.0, 1.0),
+                        if (progress < 1)
+                          IgnorePointer(
+                            child: DesktopCoverFlight(
+                              progress: progress,
+                              mini: () => _coverRect(_miniArt),
+                              full: () => _coverRect(_largeArt),
+                            ),
                           ),
-                        ),
-                      ),
-                    DesktopFlightScope(
-                      key: const ValueKey('full-player'),
-                      flying: progress < 1,
-                      child: body,
+                      ],
                     ),
-                    if (progress < 1)
-                      IgnorePointer(
-                        child: DesktopCoverFlight(
-                          progress: progress,
-                          mini: () => _coverRect(_miniArt),
-                          full: () => _coverRect(_largeArt),
-                        ),
+                    child: TickerMode(
+                      enabled: _nowPlayingOverlayOpen,
+                      child: DesktopNowPlayingOverlay(
+                        artworkKey: _largeArt,
+                        fullscreen: _fullscreen,
+                        onClose: closeNowPlaying,
                       ),
-                  ],
+                    ),
+                  ),
                 ),
-                child: DesktopNowPlayingOverlay(
-                  artworkKey: _largeArt,
-                  onClose: () => setState(() => _nowPlayingOverlayOpen = false),
-                ),
-              ),
+              ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -1196,85 +1497,6 @@ class _DesktopResizeDividerState extends State<_DesktopResizeDivider> {
                       ? tokens.textColor
                       : tokens.borderColor.withValues(alpha: 0.7),
                 ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SidebarLink extends StatelessWidget {
-  const _SidebarLink({
-    required this.icon,
-    required this.title,
-    required this.active,
-    required this.wide,
-    required this.tokens,
-    required this.onTap,
-    this.iconColor,
-  });
-
-  final IconData icon;
-  final String title;
-  final bool active;
-  final bool wide;
-  final LirveloThemeTokens tokens;
-  final VoidCallback onTap;
-  final Color? iconColor;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Tooltip(
-        message: wide ? '' : title,
-        child: Material(
-          animationDuration: LirveloMotionSpec.of(context).fastFade,
-          color: active
-              ? tokens.accentColor.withValues(alpha: .13)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(tokens.controlRadius),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(tokens.controlRadius),
-            hoverColor: tokens.elevatedSurfaceColor.withValues(alpha: 0.6),
-            onTap: onTap,
-            child: SizedBox(
-              height: 34,
-              child: Row(
-                mainAxisAlignment: wide
-                    ? MainAxisAlignment.start
-                    : MainAxisAlignment.center,
-                children: [
-                  if (wide) const SizedBox(width: 12),
-                  Icon(
-                    icon,
-                    size: 19,
-                    color: active
-                        ? tokens.accentColor
-                        : (iconColor ?? tokens.subtextColor),
-                  ),
-                  if (wide) ...[
-                    const SizedBox(width: 11),
-                    Expanded(
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: tokens.bodyStyle(
-                          color: active
-                              ? tokens.textColor
-                              : tokens.subtextColor,
-                          fontSize: 14,
-                          fontWeight: active
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
               ),
             ),
           ),
@@ -1380,62 +1602,6 @@ class _SidebarPlaylistTileState extends State<_SidebarPlaylistTile> {
                   else
                     const SizedBox(width: 6),
                 ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CompactSidebarPlaylistButton extends StatelessWidget {
-  const _CompactSidebarPlaylistButton({
-    required this.playlist,
-    required this.coverPaths,
-    required this.customCoverPath,
-    required this.coverRevision,
-    required this.active,
-    required this.tokens,
-    required this.onTap,
-  });
-
-  final rust_pl.Playlist playlist;
-  final List<String> coverPaths;
-  final String? customCoverPath;
-  final int coverRevision;
-  final bool active;
-  final LirveloThemeTokens tokens;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Tooltip(
-        message: playlist.name,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(tokens.controlRadius),
-          onTap: onTap,
-          child: Container(
-            width: 38,
-            height: 38,
-            padding: const EdgeInsets.all(2),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(tokens.controlRadius),
-              border: Border.all(
-                color: active ? tokens.accentColor : Colors.transparent,
-                width: 1.5,
-              ),
-            ),
-            child: Center(
-              child: PlaylistArtworkCollage(
-                coverPaths: coverPaths,
-                customCoverPath: customCoverPath,
-                cacheRevision: coverRevision,
-                size: 32,
-                tokens: tokens,
-                radius: tokens.controlRadius * 0.7,
               ),
             ),
           ),

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:lirvelo/ui/components/action_icons.dart';
 import 'package:lirvelo/ui/components/motion_bottom_sheet.dart';
 import 'package:lirvelo/ui/components/motion_routes.dart';
@@ -11,7 +13,8 @@ import 'package:lirvelo/playback/lyrics_controller.dart';
 import 'package:lirvelo/playback/replay_gain_controller.dart';
 import 'package:lirvelo/settings/app_settings_controller.dart';
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
-import 'package:lirvelo/ui/components/equalizer_dialog.dart';
+import 'package:lirvelo/ui/navigation/main_navigation_shell.dart'
+    show AndroidBottomChromeMetrics;
 import 'package:lirvelo/ui/navigation/navigation_back_controller.dart';
 import 'package:lirvelo/ui/settings/appearance_settings_screen.dart';
 import 'package:lirvelo/ui/settings/audio_settings_screen.dart';
@@ -56,11 +59,13 @@ class SettingsTab extends ConsumerStatefulWidget {
 
 class _SettingsTabState extends ConsumerState<SettingsTab> {
   final _searchController = TextEditingController();
+  final _scrollController = ScrollController();
   String _filter = '';
 
   @override
   void dispose() {
     _searchController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
@@ -72,6 +77,9 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
   void _showLanguageSheet(AppStrings strings, LirveloThemeTokens tokens) {
     showMotionBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
       backgroundColor: tokens.surfaceColor,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(
@@ -83,23 +91,14 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
           final current = sheetRef.watch(appLanguageProvider);
           final sheetStrings = sheetRef.watch(stringsProvider);
           return SafeArea(
+            top: false,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              key: const Key('settings_language_sheet'),
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Center(
-                    child: Container(
-                      width: 36,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: tokens.borderColor,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
                   Text(
                     sheetStrings.languageLabel,
                     style: tokens.displayStyle(
@@ -109,33 +108,57 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  for (final entry in [
-                    (AppLanguage.tr, sheetStrings.languageTR),
-                    (AppLanguage.en, sheetStrings.languageEN),
-                  ])
-                    ListTile(
-                      key: Key('settings_language_option_${entry.$1.name}'),
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(
-                        entry.$2,
-                        style: TextStyle(
-                          color: tokens.textColor,
-                          fontWeight: FontWeight.w600,
-                        ),
+                  ListTile(
+                    key: const Key('settings_language_option_en'),
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      sheetStrings.languageEN,
+                      style: TextStyle(
+                        color: current == AppLanguage.en
+                            ? tokens.accentColor
+                            : tokens.textColor,
+                        fontWeight: FontWeight.w600,
                       ),
-                      trailing: current == entry.$1
-                          ? Icon(
-                              Icons.check_circle_rounded,
-                              color: tokens.accentColor,
-                            )
-                          : null,
-                      onTap: () {
-                        sheetRef
-                            .read(appLanguageProvider.notifier)
-                            .setLanguage(entry.$1);
-                        Navigator.of(sheetContext).pop();
-                      },
                     ),
+                    trailing: current == AppLanguage.en
+                        ? Icon(
+                            Icons.check_circle_rounded,
+                            color: tokens.accentColor,
+                          )
+                        : null,
+                    onTap: () {
+                      sheetRef
+                          .read(appLanguageProvider.notifier)
+                          .setLanguage(AppLanguage.en);
+                      Navigator.of(sheetContext).pop();
+                    },
+                  ),
+                  const SettingsHairlineDivider(),
+                  ListTile(
+                    key: const Key('settings_language_option_tr'),
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      sheetStrings.languageTR,
+                      style: TextStyle(
+                        color: current == AppLanguage.tr
+                            ? tokens.accentColor
+                            : tokens.textColor,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    trailing: current == AppLanguage.tr
+                        ? Icon(
+                            Icons.check_circle_rounded,
+                            color: tokens.accentColor,
+                          )
+                        : null,
+                    onTap: () {
+                      sheetRef
+                          .read(appLanguageProvider.notifier)
+                          .setLanguage(AppLanguage.tr);
+                      Navigator.of(sheetContext).pop();
+                    },
+                  ),
                 ],
               ),
             ),
@@ -188,16 +211,13 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
     int trackCount,
     int hiddenDuplicates,
   ) {
-    final parts = <String>[
-      strings.trackCountLabel(trackCount),
-      filterState.minTrackDurationSec > 0
-          ? strings.secShort(filterState.minTrackDurationSec)
-          : strings.minDurationOff,
-    ];
     if (filterState.hideDuplicates && hiddenDuplicates > 0) {
-      parts.add(strings.hiddenDuplicatesCount(hiddenDuplicates));
+      return '${strings.trackCountLabel(trackCount)} · ${strings.hiddenDuplicatesShort(hiddenDuplicates)}';
     }
-    return parts.join(' · ');
+    if (filterState.minTrackDurationSec > 0) {
+      return '${strings.trackCountLabel(trackCount)} · ≥${strings.secShort(filterState.minTrackDurationSec)}';
+    }
+    return strings.trackCountLabel(trackCount);
   }
 
   List<_SearchableSettingEntry> _buildSearchEntries(
@@ -236,12 +256,39 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
         onTap: openAppearance,
       ),
       _SearchableSettingEntry(
+        title: strings.nowPlayingStyleTitle,
+        category: strings.settingsCategoryAppearance,
+        keywords:
+            'now playing style layout classic full bleed minimal focus lyrics first ambient mesh düzen stil şimdi çalıyor',
+        icon: ActionIcons.style,
+        iconColor: tokens.accentColor,
+        onTap: openAppearance,
+      ),
+      _SearchableSettingEntry(
+        title: strings.surfaceFinishTitle,
+        category: strings.settingsCategoryAppearance,
+        keywords:
+            'matte liquid glass surface finish blur translucent mat sıvı cam yüzey dokusu',
+        icon: Icons.layers_outlined,
+        iconColor: tokens.accentColor,
+        onTap: () => _pushSubScreen(const SurfaceAndGlowSettingsScreen()),
+      ),
+      _SearchableSettingEntry(
+        title: strings.dynamicCoverThemeTitle,
+        category: strings.settingsCategoryAppearance,
+        keywords:
+            'dynamic cover theme color extraction palette dinamik kapak tema renk',
+        icon: Icons.colorize_rounded,
+        iconColor: tokens.accentColor,
+        onTap: openAppearance,
+      ),
+      _SearchableSettingEntry(
         title: strings.nowPlayingBgTitle,
         category: strings.settingsCategoryAppearance,
         keywords: 'glow backdrop ışık arka plan cover artwork',
         icon: Icons.blur_on_rounded,
         iconColor: tokens.accentColor,
-        onTap: openAppearance,
+        onTap: () => _pushSubScreen(const SurfaceAndGlowSettingsScreen()),
       ),
       _SearchableSettingEntry(
         title: strings.alphabetScrollerFastTitle,
@@ -249,7 +296,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
         keywords: 'a-z alphabet scroller index harf çubuğu',
         icon: Icons.sort_by_alpha_rounded,
         iconColor: tokens.accentColor,
-        onTap: openAppearance,
+        onTap: () => _pushSubScreen(const InterfaceMotionSettingsScreen()),
       ),
       _SearchableSettingEntry(
         title: strings.reduceMotionTitle,
@@ -257,7 +304,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
         keywords: 'reduce motion low power battery animation glow marquee düşük güç pil animasyon',
         icon: Icons.battery_saver_rounded,
         iconColor: tokens.accentColor,
-        onTap: openAppearance,
+        onTap: () => _pushSubScreen(const InterfaceMotionSettingsScreen()),
       ),
       _SearchableSettingEntry(
         title: strings.densityTitle,
@@ -265,7 +312,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
         keywords: 'density compact comfortable yoğunluk text scale corner language dil türkçe english',
         icon: ActionIcons.tune,
         iconColor: tokens.accentColor,
-        onTap: openAppearance,
+        onTap: () => _pushSubScreen(const InterfaceMotionSettingsScreen()),
       ),
       _SearchableSettingEntry(
         title: strings.languageLabel,
@@ -281,7 +328,7 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
         keywords: 'eq equalizer ekolayzer ekolayzır bass preset frekans',
         icon: ActionIcons.equalizer,
         iconColor: tokens.accentColor,
-        onTap: () => showEqualizerSheet(context),
+        onTap: openAudio,
       ),
       _SearchableSettingEntry(
         title: strings.disableBuiltInDspTitle,
@@ -380,6 +427,27 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(navigationBackProvider.select((s) => s.scrollToTopNonce), (_, _) {
+      if (ref.read(navigationBackProvider).scrollToTopTab == 2 &&
+          mounted &&
+          _scrollController.hasClients &&
+          _scrollController.offset > 0.0) {
+        final instant =
+            !LirveloMotionSpec.of(context).spatialMotionEnabled ||
+            MediaQuery.disableAnimationsOf(context);
+        if (instant) {
+          _scrollController.jumpTo(0.0);
+        } else {
+          unawaited(
+            _scrollController.animateTo(
+              0.0,
+              duration: const Duration(milliseconds: 300),
+              curve: Curves.easeOutCubic,
+            ),
+          );
+        }
+      }
+    });
     ref.listen(navigationBackProvider.select((s) => s.backActionNonce), (_, _) {
       final action = ref.read(navigationBackProvider).lastBackAction;
       if (action == 'close_settings_search' && mounted) {
@@ -414,7 +482,14 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
       body: SafeArea(
         bottom: false,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          key: const Key('settings_root_listview'),
+          controller: _scrollController,
+          padding: EdgeInsets.fromLTRB(
+            16,
+            12,
+            16,
+            AndroidBottomChromeMetrics.clearanceOf(context, fallback: 16),
+          ),
           children: [
             Text(
               strings.settingsTitle,
@@ -427,9 +502,9 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
             ),
             const SizedBox(height: 14),
 
-            // Compact Pill Search Bar
+            // Clean borderless surface search pill
             SizedBox(
-              height: 50,
+              height: 48,
               child: TextField(
                 key: const Key('settings_search_field'),
                 controller: _searchController,
@@ -447,6 +522,11 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                   ),
                   suffixIcon: _filter.isNotEmpty
                       ? IconButton(
+                          constraints: const BoxConstraints(
+                            minWidth: 48,
+                            minHeight: 48,
+                          ),
+                          tooltip: strings.clearSearchTooltip,
                           icon: Icon(
                             Icons.close_rounded,
                             size: 18,
@@ -467,13 +547,18 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                   fillColor: tokens.surfaceColor,
                   contentPadding: EdgeInsets.zero,
                   border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(tokens.controlRadius),
-                    borderSide: BorderSide(color: tokens.borderColor),
+                    borderRadius: BorderRadius.circular(tokens.radiusMd),
+                    borderSide: BorderSide.none,
                   ),
                   enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(tokens.controlRadius),
+                    borderRadius: BorderRadius.circular(tokens.radiusMd),
+                    borderSide: BorderSide.none,
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(tokens.radiusMd),
                     borderSide: BorderSide(
-                      color: tokens.borderColor.withValues(alpha: 0.7),
+                      color: tokens.accentColor.withValues(alpha: 0.45),
+                      width: 1.0,
                     ),
                   ),
                 ),
@@ -485,10 +570,12 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                 },
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
 
             if (isSearching) ...[
-              SettingsGroupHeader(title: strings.settingsSearchResultsHeader),
+              SettingsSectionHeader(
+                title: strings.settingsSearchResultsHeader.toUpperCase(),
+              ),
               if (searchMatches.isEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 28),
@@ -503,144 +590,91 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                   ),
                 )
               else
-                SettingsGroupCard(
-                  children: [
-                    for (int i = 0; i < searchMatches.length; i++) ...[
-                      if (i > 0) const SettingsDivider(),
-                      SettingsHubTile(
-                        icon: searchMatches[i].icon,
-                        iconColor: searchMatches[i].iconColor,
-                        title: searchMatches[i].title,
-                        subtitle: searchMatches[i].category,
-                        onTap: searchMatches[i].onTap,
-                      ),
-                    ],
-                  ],
-                ),
+                for (final match in searchMatches)
+                  SettingsFramelessRow(
+                    icon: match.icon,
+                    iconColor: match.iconColor,
+                    title: match.title,
+                    subtitle: match.category,
+                    onTap: match.onTap,
+                  ),
             ] else ...[
-              // Group 1: Visual, Audio & Lyrics
-              SettingsGroupCard(
-                children: [
-                  SettingsHubTile(
-                    key: const Key('settings_hub_appearance'),
-                    icon: Icons.palette_outlined,
-                    iconColor: tokens.accentColor,
-                    title: strings.settingsCategoryAppearance,
-                    subtitle: _appearanceSummary(strings, tokens),
-                    onTap: () =>
-                        _pushSubScreen(const AppearanceSettingsScreen()),
-                  ),
-                  const SettingsDivider(),
-                  SettingsHubTile(
-                    key: const Key('settings_hub_audio'),
-                    icon: Icons.headphones_rounded,
-                    iconColor: tokens.secondaryAccentColor,
-                    title: strings.settingsCategoryAudio,
-                    subtitle: _audioSummary(strings, appSettings, rgState),
-                    onTap: () => _pushSubScreen(const AudioSettingsScreen()),
-                  ),
-                  const SettingsDivider(),
-                  SettingsHubTile(
-                    key: const Key('settings_hub_lyrics'),
-                    icon: ActionIcons.lyrics,
-                    iconColor: tokens.accentColor,
-                    title: strings.settingsCategoryLyrics,
-                    subtitle: _lyricsSummary(strings, appSettings, lyricsState),
-                    onTap: () => _pushSubScreen(const LyricsSettingsScreen()),
-                  ),
-                ],
+              // Signature Appearance Hero Card (4-swatch strip + static vinyl)
+              SettingsAppearanceHeroCard(
+                key: const Key('settings_hub_appearance'),
+                title: strings.settingsCategoryAppearance,
+                subtitle: _appearanceSummary(strings, tokens),
+                tokens: tokens,
+                onTap: () => _pushSubScreen(const AppearanceSettingsScreen()),
               ),
-              const SizedBox(height: 12),
 
-              // Group 2: Library & Backup/Setup
-              SettingsGroupCard(
-                children: [
-                  SettingsHubTile(
-                    key: const Key('settings_hub_library'),
-                    icon: ActionIcons.libraryInactive,
-                    iconColor: tokens.secondaryAccentColor,
-                    title: strings.settingsCategoryLibrary,
-                    subtitle: _librarySummary(
-                      strings,
-                      filterState,
-                      allTracks.length,
-                      hiddenDuplicates,
-                    ),
-                    onTap: () => _pushSubScreen(const LibrarySettingsScreen()),
-                  ),
-                  const SettingsDivider(),
-                  SettingsHubTile(
-                    key: const Key('settings_hub_backup'),
-                    icon: Icons.storage_rounded,
-                    iconColor: tokens.accentColor,
-                    title: strings.settingsCategoryBackup,
-                    subtitle: strings.settingsBackupSummary,
-                    onTap: () => _pushSubScreen(const BackupSettingsScreen()),
-                  ),
-                  const SettingsDivider(),
-                  ValueListenableBuilder(
-                    valueListenable: onlineConsent,
-                    builder: (context, granted, _) => SwitchListTile(
-                      key: const Key('settings_hub_online_access'),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 4,
-                      ),
-                      secondary: SizedBox.square(
-                        dimension: 38,
-                        child: Icon(
-                          Icons.language_rounded,
-                          size: 26,
-                          color: tokens.accentColor,
-                        ),
-                      ),
-                      title: Text(
-                        strings.onlineConsentTitle,
-                        style: TextStyle(
-                          color: tokens.textColor,
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      subtitle: Text(
-                        strings.onlineConsentDescription,
-                        style: TextStyle(
-                          color: tokens.subtextColor,
-                          fontSize: 12,
-                        ),
-                      ),
-                      value: granted,
-                      onChanged: updateOnlineConsent,
-                    ),
-                  ),
-                  const SettingsDivider(),
-                  SettingsHubTile(
-                    key: const Key('settings_hub_language'),
-                    icon: Icons.translate_rounded,
-                    iconColor: tokens.accentColor,
-                    title: strings.languageLabel,
-                    subtitle: strings.isTurkish
-                        ? strings.languageTR
-                        : strings.languageEN,
-                    onTap: () => _showLanguageSheet(strings, tokens),
-                  ),
-                ],
+              // MUSIC Section (frameless rows directly on canvas)
+              SettingsSectionHeader(title: strings.settingsSectionMusic),
+              SettingsFramelessRow(
+                key: const Key('settings_hub_audio'),
+                icon: Icons.headphones_outlined,
+                title: strings.settingsCategoryAudio,
+                subtitle: _audioSummary(strings, appSettings, rgState),
+                onTap: () => _pushSubScreen(const AudioSettingsScreen()),
               ),
-              const SizedBox(height: 12),
+              SettingsFramelessRow(
+                key: const Key('settings_hub_lyrics'),
+                icon: ActionIcons.lyrics,
+                title: strings.settingsCategoryLyrics,
+                subtitle: _lyricsSummary(strings, appSettings, lyricsState),
+                onTap: () => _pushSubScreen(const LyricsSettingsScreen()),
+              ),
+              SettingsFramelessRow(
+                key: const Key('settings_hub_library'),
+                icon: ActionIcons.libraryInactive,
+                title: strings.settingsCategoryLibrary,
+                subtitle: _librarySummary(
+                  strings,
+                  filterState,
+                  allTracks.length,
+                  hiddenDuplicates,
+                ),
+                onTap: () => _pushSubScreen(const LibrarySettingsScreen()),
+              ),
 
-              // Group 3: About Lirvelo
-              SettingsGroupCard(
-                children: [
-                  SettingsHubTile(
-                    key: const Key('settings_hub_about'),
-                    icon: ActionIcons.info,
-                    iconColor: tokens.subtextColor,
-                    title: strings.settingsCategoryAbout,
-                    subtitle: strings.settingsAboutSummary,
-                    onTap: () =>
-                        showAboutLirveloDialog(context, strings, tokens),
+              // APP Section (frameless rows directly on canvas)
+              SettingsSectionHeader(title: strings.settingsSectionApp),
+              ValueListenableBuilder(
+                valueListenable: onlineConsent,
+                builder: (context, granted, _) => SettingsFramelessRow(
+                  key: const Key('settings_hub_online_access'),
+                  icon: Icons.language_outlined,
+                  title: strings.onlineConsentTitle,
+                  subtitle: strings.settingsOnlineAccessSummary,
+                  onTap: () => updateOnlineConsent(!granted),
+                  trailingWidget: Switch(
+                    value: granted,
+                    onChanged: updateOnlineConsent,
                   ),
-                ],
+                ),
+              ),
+              SettingsFramelessRow(
+                key: const Key('settings_hub_backup'),
+                icon: Icons.inventory_2_outlined,
+                title: strings.settingsCategoryBackup,
+                subtitle: strings.settingsBackupShortSummary,
+                onTap: () => _pushSubScreen(const BackupSettingsScreen()),
+              ),
+              SettingsFramelessRow(
+                key: const Key('settings_hub_language'),
+                icon: Icons.translate_rounded,
+                title: strings.languageLabel,
+                trailingValue: strings.isTurkish
+                    ? strings.languageTR
+                    : strings.languageEN,
+                onTap: () => _showLanguageSheet(strings, tokens),
+              ),
+              SettingsFramelessRow(
+                key: const Key('settings_hub_about'),
+                icon: ActionIcons.info,
+                title: strings.settingsCategoryAbout,
+                trailingValue: strings.settingsAboutTrailing,
+                onTap: () => showAboutLirveloDialog(context, strings, tokens),
               ),
               const SizedBox(height: 16),
             ],

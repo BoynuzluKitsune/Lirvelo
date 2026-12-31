@@ -141,6 +141,17 @@ class EqualizerController extends Notifier<EqualizerState> {
     }
   }
 
+  /// Re-queries the active backend for hardware equalizer capabilities
+  /// (e.g. after leaving Android audio offload or DSP bypass mode).
+  Future<void> refreshDeviceInfo() {
+    if (!ref.mounted) return Future<void>.value();
+    final backend = ref.read(activePlaybackBackendProvider);
+    if (backend == null) return Future<void>.value();
+    final future = _syncWithBackend(backend);
+    _trackIo(future);
+    return future;
+  }
+
   void _trackIo(Future<void> future) {
     final chained = (_pendingIo ?? Future<void>.value())
         .catchError((Object _) {})

@@ -20,11 +20,13 @@ class AmbientMeshBackdrop extends StatelessWidget {
     required this.spec,
     required this.isForeground,
     this.auraImage,
+    this.center,
   });
 
   final AmbientMeshColorSpec spec;
   final bool isForeground;
   final ui.Image? auraImage;
+  final Alignment? center;
 
   @override
   Widget build(BuildContext context) {
@@ -32,10 +34,13 @@ class AmbientMeshBackdrop extends StatelessWidget {
     final visible = isForeground && TickerMode.valuesOf(context).enabled;
     final duration = (!visible || !motion.spatialMotionEnabled)
         ? Duration.zero
-        : motion.durationAmbient;
+        : motion.artworkAtmosphere;
+    final highContrast = MediaQuery.highContrastOf(context);
     final target = _AmbientAuraFrame(
       spec: spec,
-      currImage: auraImage,
+      currImage: highContrast || spec.deepBase == Colors.black
+          ? null
+          : auraImage,
       prevImage: null,
       mix: 1.0,
     );
@@ -45,15 +50,21 @@ class AmbientMeshBackdrop extends StatelessWidget {
         duration: duration,
         curve: LirveloMotionSpec.curveStandard,
         tween: _AmbientAuraTween(end: target),
-        builder: (_, frame, _) => CustomPaint(
-          key: const Key('ambient_mesh_canvas'),
-          painter: AmbientMeshPainter(
-            frame.spec,
-            currImage: frame.currImage,
-            prevImage: frame.prevImage,
-            imageMix: frame.mix,
+        builder: (_, frame, _) => MotionTween<Alignment>(
+          tween: AlignmentTween(end: center ?? const Alignment(-.12, -.5)),
+          duration: duration == Duration.zero ? Duration.zero : motion.panel,
+          curve: LirveloMotionSpec.curveStandard,
+          builder: (_, anchor, _) => CustomPaint(
+            key: const Key('ambient_mesh_canvas'),
+            painter: AmbientMeshPainter(
+              frame.spec,
+              center: anchor,
+              currImage: frame.currImage,
+              prevImage: frame.prevImage,
+              imageMix: frame.mix,
+            ),
+            child: const SizedBox.expand(),
           ),
-          child: const SizedBox.expand(),
         ),
       ),
     );
@@ -116,12 +127,14 @@ class AmbientMeshPainter extends CustomPainter {
     this.currImage,
     this.prevImage,
     this.imageMix = 1.0,
+    this.center = const Alignment(-.12, -.5),
   });
 
   final AmbientMeshColorSpec spec;
   final ui.Image? currImage;
   final ui.Image? prevImage;
   final double imageMix;
+  final Alignment center;
 
   @visibleForTesting
   static int paintCountForTest = 0;
@@ -148,7 +161,7 @@ class AmbientMeshPainter extends CustomPainter {
       width: rect.width * 1.12,
       height: rect.height * 1.12,
     );
-    final alpha = (0.50 * opacity).clamp(0.0, 0.50);
+    final alpha = (0.12 * opacity).clamp(0.0, 0.12);
     final paint = Paint()
       ..filterQuality = FilterQuality.high
       ..isAntiAlias = true
@@ -168,23 +181,9 @@ class AmbientMeshPainter extends CustomPainter {
 
     canvas.drawRect(rect, Paint()..color = spec.deepBase);
 
-    // Rich diagonal organic mesh base + broad elliptical atmospheric washes.
-    canvas.drawRect(
-      rect,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          stops: const [0.0, 0.38, 0.72, 1.0],
-          colors: [
-            spec.orbPrimary,
-            spec.deepBase,
-            spec.orbTertiary,
-            spec.orbSecondary,
-          ],
-        ).createShader(rect),
-    );
-
+    final wide = size.width >= 560;
+    canvas.save();
+    canvas.clipRect(rect);
     void drawEllipticalWash(
       Alignment alignment,
       Color color,
@@ -209,19 +208,27 @@ class AmbientMeshPainter extends CustomPainter {
     }
 
     drawEllipticalWash(
-      const Alignment(-0.72, -0.58),
-      spec.orbPrimary.withValues(alpha: 0.68),
-      0.68,
-      1.35,
-      0.92,
+      center,
+      spec.orbPrimary.withValues(alpha: .32),
+      .38,
+      1.05,
+      .92,
     );
     drawEllipticalWash(
-      const Alignment(0.75, 0.42),
-      spec.orbSecondary.withValues(alpha: 0.62),
-      0.66,
-      1.25,
-      0.98,
+      wide ? const Alignment(.42, .12) : const Alignment(.52, -.16),
+      spec.orbSecondary.withValues(alpha: .12),
+      .26,
+      .90,
+      1.0,
     );
+    drawEllipticalWash(
+      const Alignment(-.52, -.04),
+      spec.orbTertiary.withValues(alpha: .10),
+      .24,
+      1.0,
+      .86,
+    );
+    canvas.restore();
 
     // Hardware bilinear upscaling of 42x42 cover image creates seamless aura.
     if (prevImage != null && imageMix < 1.0) {
@@ -236,8 +243,6 @@ class AmbientMeshPainter extends CustomPainter {
       );
     }
 
-    final wide = size.width >= 560;
-    canvas.drawRect(rect, Paint()..color = spec.tintWash);
     canvas.drawRect(
       rect,
       Paint()
@@ -246,13 +251,25 @@ class AmbientMeshPainter extends CustomPainter {
           end: wide ? Alignment.centerRight : Alignment.bottomCenter,
           stops: wide ? const [0, .30, .46, 1] : const [0, .34, .47, 1],
           colors: [
-            spec.veil.withValues(alpha: .28),
-            spec.veil.withValues(alpha: .36),
-            spec.veil,
-            spec.veil.withValues(alpha: .84),
+            spec.veil.withValues(alpha: .08),
+            spec.veil.withValues(alpha: .16),
+            spec.veil.withValues(alpha: .38),
+            spec.veil.withValues(alpha: .60),
           ],
         ).createShader(rect),
     );
+    if (spec.deepBase == Colors.black) {
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..shader = const LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [Colors.transparent, Colors.black],
+            stops: [.6, .93],
+          ).createShader(rect),
+      );
+    }
     const top = AmbientMeshColorSpec.topBarScrim;
     final bar = Rect.fromLTWH(0, 0, size.width, 160);
     canvas.drawRect(
@@ -269,6 +286,7 @@ class AmbientMeshPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant AmbientMeshPainter oldDelegate) =>
+      oldDelegate.center != center ||
       oldDelegate.spec != spec ||
       !identical(oldDelegate.currImage, currImage) ||
       !identical(oldDelegate.prevImage, prevImage) ||

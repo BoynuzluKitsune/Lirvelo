@@ -82,6 +82,28 @@ class _LirveloAppState extends ConsumerState<LirveloApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    ref.listenManual(
+      playbackControllerProvider.select((state) {
+        final track = state.value?.currentTrack;
+        return (track?.coverPath, track?.fileModified, track?.id);
+      }),
+      (_, cover) => _scheduleDynamicCoverSync(
+        cover,
+        enabled: ref.read(themeControllerProvider).dynamicCoverTheme,
+      ),
+      fireImmediately: true,
+    );
+    ref.listenManual(
+      themeControllerProvider.select((t) => t.dynamicCoverTheme),
+      (_, enabled) {
+        final track = ref.read(playbackControllerProvider).value?.currentTrack;
+        _scheduleDynamicCoverSync((
+          track?.coverPath,
+          track?.fileModified,
+          track?.id,
+        ), enabled: enabled);
+      },
+    );
     _external = ExternalAudio(
       (path) async => rust.findTrackByPath(
         dbPath: await AppPaths.databasePath(),
@@ -90,7 +112,9 @@ class _LirveloAppState extends ConsumerState<LirveloApp>
       (tracks, index) async {
         await ref.read(playbackControllerProvider.future);
         if (!mounted) return;
-        await ref.read(playbackControllerProvider.notifier).playTrackList(tracks, index);
+        await ref
+            .read(playbackControllerProvider.notifier)
+            .playTrackList(tracks, index);
       },
     )..attach(widget.arguments);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -108,14 +132,18 @@ class _LirveloAppState extends ConsumerState<LirveloApp>
     super.dispose();
   }
 
-  void _scheduleDynamicCoverSync(String? coverPath, {required bool enabled}) {
+  void _scheduleDynamicCoverSync(
+    (String?, Object?, Object?) cover, {
+    required bool enabled,
+  }) {
     _dynamicCoverDebounce?.cancel();
     final reqId = ++_dynamicCoverRequestId;
     if (!enabled) return;
 
     _dynamicCoverDebounce = Timer(const Duration(milliseconds: 250), () async {
       final seed = await DynamicCoverThemeService.extractSeedFromFile(
-        coverPath,
+        cover.$1,
+        revision: cover.$2,
       );
       if (!mounted || reqId != _dynamicCoverRequestId) return;
       if (!ref.read(themeControllerProvider).dynamicCoverTheme) return;
@@ -125,7 +153,8 @@ class _LirveloAppState extends ConsumerState<LirveloApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
       ref.read(playbackControllerProvider.notifier).checkpointPlayingPosition();
     }
     ref
@@ -143,31 +172,6 @@ class _LirveloAppState extends ConsumerState<LirveloApp>
     // Eagerly initialize PlaybackController even during headless cold-start
     // (e.g. WidgetActionActivity waking AudioService before MainActivity runs).
     ref.read(playbackControllerProvider);
-    ref.listen<String?>(
-      playbackControllerProvider.select(
-        (s) => s.value?.currentTrack?.coverPath,
-      ),
-      (prev, next) {
-        if (prev != next) {
-          _scheduleDynamicCoverSync(
-            next,
-            enabled: ref.read(themeControllerProvider).dynamicCoverTheme,
-          );
-        }
-      },
-    );
-    ref.listen<bool>(
-      themeControllerProvider.select((t) => t.dynamicCoverTheme),
-      (prev, enabled) {
-        if (prev != enabled) {
-          _scheduleDynamicCoverSync(
-            ref.read(playbackControllerProvider).value?.currentTrack?.coverPath,
-            enabled: enabled,
-          );
-        }
-      },
-    );
-
     final configuredTheme = ref.watch(themeControllerProvider);
     final themeTokens = MediaQuery.maybeDisableAnimationsOf(context) == true
         ? configuredTheme.copyWith(reduceMotion: true)

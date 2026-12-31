@@ -261,6 +261,12 @@ void main() {
     final importIdx = events.indexWhere((e) => e.startsWith('import:external_backup.json'));
     expect(safetyIdx, greaterThanOrEqualTo(0));
     expect(importIdx, greaterThan(safetyIdx));
+    final filename = events[safetyIdx].substring('export:'.length);
+    final safety = File(p.join(backupsDir, filename));
+    final settingsFile = companionSettingsFile(safety)!;
+    final snapshot = jsonDecode(settingsFile.readAsStringSync()) as Map;
+    expect(snapshot['theme_liquid_glass'], isA<bool>());
+    expect(snapshot['theme_progress_style'], isA<String>());
   });
 
   test('cleanupStalePickedCovers removes unapplied files and preserves kept file', () async {

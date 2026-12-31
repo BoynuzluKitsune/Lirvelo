@@ -27,12 +27,14 @@ Future<void> showEqualizerSheet(BuildContext context) {
 class EqualizerDialog extends ConsumerStatefulWidget {
   const EqualizerDialog({super.key});
 
-  static String formatFrequency(double hz) {
+  static String formatFrequency(double hz, {bool turkishComma = false}) {
     if (hz >= 1000.0) {
       final khz = hz / 1000.0;
       final formatted = khz == khz.roundToDouble()
           ? khz.toStringAsFixed(0)
-          : khz.toStringAsFixed(1);
+          : (turkishComma
+                ? khz.toStringAsFixed(1).replaceAll('.', ',')
+                : khz.toStringAsFixed(1));
       return '$formatted kHz';
     }
     return '${hz.round()} Hz';
@@ -59,21 +61,7 @@ class _EqualizerDialogState extends ConsumerState<EqualizerDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final eqState = ref.watch(equalizerControllerProvider);
-    final eqController = ref.read(equalizerControllerProvider.notifier);
-    _eqController = eqController;
-    final dspBypassed = ref.watch(
-      appSettingsProvider.select((s) => s.disableBuiltInDsp),
-    );
-    final settingsController = ref.read(appSettingsProvider.notifier);
-    final strings = ref.watch(stringsProvider);
     final tokens = LirveloThemeTokens.of(context);
-
-    final controlsActive = eqState.enabled && !dspBypassed;
-    final presetIds = <String>[
-      ...EqualizerController.presets.keys,
-      EqualizerController.presetCustom,
-    ];
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -98,10 +86,143 @@ class _EqualizerDialogState extends ConsumerState<EqualizerDialog> {
             ),
           ),
           const SizedBox(height: 16),
+          EqualizerPanel(
+            frameless: false,
+            onEqControllerReady: (c) => _eqController = c,
+          ),
+        ],
+      ),
+    );
+  }
+}
 
-          // Header row
-          Row(
+/// Reusable 5-band Equalizer controls shared by [EqualizerDialog] and
+/// [AudioSettingsScreen] (Board 10-1).
+class EqualizerPanel extends ConsumerStatefulWidget {
+  const EqualizerPanel({
+    super.key,
+    this.frameless = true,
+    this.onEqControllerReady,
+  });
+
+  final bool frameless;
+  final ValueChanged<EqualizerController>? onEqControllerReady;
+
+  @override
+  ConsumerState<EqualizerPanel> createState() => _EqualizerPanelState();
+}
+
+class _EqualizerPanelState extends ConsumerState<EqualizerPanel> {
+  EqualizerController? _eqController;
+
+  @override
+  void dispose() {
+    if (widget.onEqControllerReady == null) {
+      _eqController?.persistBandGains();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final eqState = ref.watch(equalizerControllerProvider);
+    final eqController = ref.read(equalizerControllerProvider.notifier);
+    _eqController = eqController;
+    widget.onEqControllerReady?.call(eqController);
+    final dspBypassed = ref.watch(
+      appSettingsProvider.select((s) => s.disableBuiltInDsp),
+    );
+    final settingsController = ref.read(appSettingsProvider.notifier);
+    final strings = ref.watch(stringsProvider);
+    final tokens = LirveloThemeTokens.of(context);
+
+    final controlsActive = eqState.enabled && !dspBypassed;
+    final presetIds = <String>[
+      ...EqualizerController.presets.keys,
+      EqualizerController.presetCustom,
+    ];
+
+    final bandsContent = eqState.bandGains.length > 6
+        ? SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: List.generate(eqState.bandGains.length, (i) {
+                return SizedBox(
+                  width: 64,
+                  child: _BandSliderColumn(
+                    index: i,
+                    gainDb: eqState.bandGains[i],
+                    freqHz: i < eqState.centerFrequenciesHz.length
+                        ? eqState.centerFrequenciesHz[i]
+                        : 0.0,
+                    minDb: eqState.minDecibels,
+                    maxDb: eqState.maxDecibels,
+                    enabled: controlsActive,
+                    turkishComma: strings.isTurkish,
+                    tokens: tokens,
+                    onChanged: (v) =>
+                        eqController.setBandGain(i, v, persist: false),
+                    onChangeEnd: (_) =>
+                        eqController.persistBandGains(force: true),
+                  ),
+                );
+              }),
+            ),
+          )
+        : Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
+              SizedBox(
+                width: 34,
+                height: 152,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    for (final tick in const ['+12', '0', '-12'])
+                      Text(
+                        tick,
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: kTabularFigures,
+                          color: tokens.subtextColor.withValues(alpha: 0.78),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 4),
+              ...List.generate(eqState.bandGains.length, (i) {
+                return Expanded(
+                  child: _BandSliderColumn(
+                    index: i,
+                    gainDb: eqState.bandGains[i],
+                    freqHz: i < eqState.centerFrequenciesHz.length
+                        ? eqState.centerFrequenciesHz[i]
+                        : 0.0,
+                    minDb: eqState.minDecibels,
+                    maxDb: eqState.maxDecibels,
+                    enabled: controlsActive,
+                    turkishComma: strings.isTurkish,
+                    tokens: tokens,
+                    onChanged: (v) =>
+                        eqController.setBandGain(i, v, persist: false),
+                    onChangeEnd: (_) =>
+                        eqController.persistBandGains(force: true),
+                  ),
+                );
+              }),
+            ],
+          );
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            if (!widget.frameless) ...[
               Container(
                 width: 36,
                 height: 36,
@@ -116,197 +237,147 @@ class _EqualizerDialogState extends ConsumerState<EqualizerDialog> {
                 ),
               ),
               const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  strings.equalizerTitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: tokens.displayStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    color: tokens.textColor,
-                  ),
-                ),
-              ),
-              IconButton(
-                key: const Key('eq_reset_flat_button'),
-                tooltip: strings.eqResetFlat,
-                onPressed: () {
-                  HapticFeedback.lightImpact();
-                  eqController.resetFlat();
-                },
-                icon: Icon(
-                  Icons.refresh_rounded,
-                  color: tokens.subtextColor,
-                  size: 20,
-                ),
-              ),
-              Switch(
-                key: const Key('eq_master_switch'),
-                value: eqState.enabled,
-                activeTrackColor: tokens.accentColor,
-                activeThumbColor: tokens.onAccentColor,
-                onChanged: (val) {
-                  HapticFeedback.selectionClick();
-                  eqController.setEnabled(val);
-                },
-              ),
             ],
-          ),
-
-          if (dspBypassed) ...[
-            const SizedBox(height: 12),
-            Container(
-              key: const Key('eq_dsp_bypassed_banner'),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: tokens.elevatedSurfaceColor,
-                borderRadius: BorderRadius.circular(tokens.radiusMd),
-                border: Border.all(color: tokens.borderColor),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    ActionIcons.info,
-                    size: 18,
-                    color: tokens.accentColor,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      strings.eqDspBypassedBanner,
-                      style: tokens.bodyStyle(
-                        fontSize: 12,
-                        color: tokens.textColor,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  TextButton(
-                    key: const Key('eq_reenable_dsp_button'),
-                    onPressed: () {
-                      HapticFeedback.selectionClick();
-                      settingsController.setDisableBuiltInDsp(false);
-                    },
-                    style: TextButton.styleFrom(
-                      foregroundColor: tokens.accentColor,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
-                      ),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    child: Text(
-                      strings.eqReenableDsp,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
+            Expanded(
+              child: Text(
+                strings.equalizerTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: tokens.displayStyle(
+                  fontSize: widget.frameless ? 15.5 : 18,
+                  fontWeight: FontWeight.w700,
+                  color: tokens.textColor,
+                ),
               ),
             ),
+            IconButton(
+              key: const Key('eq_reset_flat_button'),
+              tooltip: strings.eqResetFlat,
+              onPressed: () {
+                HapticFeedback.lightImpact();
+                eqController.resetFlat();
+              },
+              icon: Icon(
+                Icons.refresh_rounded,
+                color: tokens.subtextColor,
+                size: 20,
+              ),
+            ),
+            Switch(
+              key: const Key('eq_master_switch'),
+              value: eqState.enabled,
+              activeTrackColor: tokens.accentColor,
+              activeThumbColor: tokens.onAccentColor,
+              onChanged: (val) {
+                HapticFeedback.selectionClick();
+                eqController.setEnabled(val);
+              },
+            ),
           ],
-
-          const SizedBox(height: 14),
-
-          // Horizontal scrollable Preset Pills
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
+        ),
+        if (dspBypassed) ...[
+          const SizedBox(height: 10),
+          Container(
+            key: const Key('eq_dsp_bypassed_banner'),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: tokens.elevatedSurfaceColor,
+              borderRadius: BorderRadius.circular(tokens.radiusMd),
+              border: Border.all(
+                color: tokens.borderColor.withValues(alpha: 0.65),
+              ),
+            ),
             child: Row(
               children: [
-                for (var i = 0; i < presetIds.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 8),
-                  _PresetPill(
-                    label: strings.eqPresetLabel(presetIds[i]),
-                    selected: eqState.presetName == presetIds[i],
-                    tokens: tokens,
-                    onTap: presetIds[i] == EqualizerController.presetCustom
-                        ? null
-                        : () {
-                            HapticFeedback.selectionClick();
-                            eqController.selectPreset(presetIds[i]);
-                          },
+                Icon(
+                  ActionIcons.info,
+                  size: 18,
+                  color: tokens.accentColor,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    strings.eqDspBypassedBanner,
+                    style: tokens.bodyStyle(
+                      fontSize: 12,
+                      color: tokens.textColor,
+                    ),
                   ),
-                ],
+                ),
+                const SizedBox(width: 8),
+                TextButton(
+                  key: const Key('eq_reenable_dsp_button'),
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    settingsController.setDisableBuiltInDsp(false);
+                  },
+                  style: TextButton.styleFrom(
+                    foregroundColor: tokens.accentColor,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(
+                    strings.eqReenableDsp,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
-
-          const SizedBox(height: 16),
-
-          // Vertical Band Sliders
-          AnimatedOpacity(
-            duration: LirveloMotionSpec.of(context).fastFade,
-            curve: LirveloMotionSpec.curveStandard,
-            opacity: controlsActive ? 1.0 : 0.45,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
-              decoration: BoxDecoration(
-                color: tokens.elevatedSurfaceColor,
-                borderRadius: BorderRadius.circular(tokens.radiusMd),
-                border: Border.all(color: tokens.borderColor),
-              ),
-              child: eqState.bandGains.length > 6
-                  ? SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: List.generate(eqState.bandGains.length, (i) {
-                          return SizedBox(
-                            width: 64,
-                            child: _BandSliderColumn(
-                              index: i,
-                              gainDb: eqState.bandGains[i],
-                              freqHz: i < eqState.centerFrequenciesHz.length
-                                  ? eqState.centerFrequenciesHz[i]
-                                  : 0.0,
-                              minDb: eqState.minDecibels,
-                              maxDb: eqState.maxDecibels,
-                              enabled: controlsActive,
-                              tokens: tokens,
-                              onChanged: (v) => eqController.setBandGain(
-                                i,
-                                v,
-                                persist: false,
-                              ),
-                              onChangeEnd: (_) =>
-                                  eqController.persistBandGains(force: true),
-                            ),
-                          );
-                        }),
-                      ),
-                    )
-                  : Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: List.generate(eqState.bandGains.length, (i) {
-                        return Expanded(
-                          child: _BandSliderColumn(
-                            index: i,
-                            gainDb: eqState.bandGains[i],
-                            freqHz: i < eqState.centerFrequenciesHz.length
-                                ? eqState.centerFrequenciesHz[i]
-                                : 0.0,
-                            minDb: eqState.minDecibels,
-                            maxDb: eqState.maxDecibels,
-                            enabled: controlsActive,
-                            tokens: tokens,
-                            onChanged: (v) => eqController.setBandGain(
-                              i,
-                              v,
-                              persist: false,
-                            ),
-                            onChangeEnd: (_) =>
-                                eqController.persistBandGains(force: true),
-                          ),
-                        );
-                      }),
-                    ),
-            ),
-          ),
         ],
-      ),
+        const SizedBox(height: 12),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (var i = 0; i < presetIds.length; i++) ...[
+                if (i > 0) const SizedBox(width: 8),
+                _PresetPill(
+                  label: strings.eqPresetLabel(presetIds[i]),
+                  selected: eqState.presetName == presetIds[i],
+                  tokens: tokens,
+                  onTap: presetIds[i] == EqualizerController.presetCustom
+                      ? null
+                      : () {
+                          HapticFeedback.selectionClick();
+                          eqController.selectPreset(presetIds[i]);
+                        },
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        AnimatedOpacity(
+          duration: LirveloMotionSpec.of(context).fastFade,
+          curve: LirveloMotionSpec.curveStandard,
+          opacity: controlsActive ? 1.0 : 0.45,
+          child: widget.frameless
+              ? Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: bandsContent,
+                )
+              : Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 14,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.elevatedSurfaceColor,
+                    borderRadius: BorderRadius.circular(tokens.radiusMd),
+                    border: Border.all(color: tokens.borderColor),
+                  ),
+                  child: bandsContent,
+                ),
+        ),
+      ],
     );
   }
 }
@@ -364,6 +435,7 @@ class _BandSliderColumn extends StatelessWidget {
     required this.minDb,
     required this.maxDb,
     required this.enabled,
+    required this.turkishComma,
     required this.tokens,
     required this.onChanged,
     required this.onChangeEnd,
@@ -375,6 +447,7 @@ class _BandSliderColumn extends StatelessWidget {
   final double minDb;
   final double maxDb;
   final bool enabled;
+  final bool turkishComma;
   final LirveloThemeTokens tokens;
   final ValueChanged<double> onChanged;
   final ValueChanged<double> onChangeEnd;
@@ -414,6 +487,8 @@ class _BandSliderColumn extends StatelessWidget {
                 max: maxDb,
                 activeColor: tokens.accentColor,
                 inactiveColor: tokens.borderColor,
+                semanticFormatterCallback: (v) =>
+                    '${v >= 0 ? '+' : ''}${v.toStringAsFixed(1)} dB',
                 onChanged: enabled ? onChanged : null,
                 onChangeEnd: enabled ? onChangeEnd : null,
               ),
@@ -422,7 +497,7 @@ class _BandSliderColumn extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         Text(
-          EqualizerDialog.formatFrequency(freqHz),
+          EqualizerDialog.formatFrequency(freqHz, turkishComma: turkishComma),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(

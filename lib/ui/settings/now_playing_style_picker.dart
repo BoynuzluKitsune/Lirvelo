@@ -1,10 +1,226 @@
-import 'package:lirvelo/ui/components/action_icons.dart';
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lirvelo/l10n/app_strings.dart';
 import 'package:lirvelo/settings/app_settings_controller.dart';
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
+import 'package:lirvelo/ui/components/action_icons.dart';
+import 'package:lirvelo/ui/components/motion_bottom_sheet.dart';
 import 'package:material_ui/material_ui.dart';
+
+/// Unified thumb-friendly modal bottom sheet listing all 5 [NowPlayingStyle]
+/// options with layout thumbnails, titles, 1-line subtitles, and radio/check
+/// selection states.
+void showNowPlayingStyleSheet({
+  required BuildContext context,
+  required WidgetRef ref,
+  required AppStrings strings,
+  required LirveloThemeTokens tokens,
+}) {
+  showMotionBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    backgroundColor: tokens.surfaceColor,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(
+        top: Radius.circular(tokens.radiusLg),
+      ),
+    ),
+    builder: (sheetCtx) => SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        key: const Key('now_playing_style_sheet'),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+        child: Consumer(
+          builder: (_, sheetRef, _) {
+            final current = sheetRef.watch(
+              appSettingsProvider.select((s) => s.nowPlayingStyle),
+            );
+            final styles = NowPlayingStyle.values;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+                  child: Text(
+                    strings.playerStyleSheetTitle,
+                    style: tokens.displayStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.3,
+                      color: tokens.textColor,
+                    ),
+                  ),
+                ),
+                for (var i = 0; i < styles.length; i++) ...[
+                  if (i > 0 &&
+                      styles[i] != current &&
+                      styles[i - 1] != current)
+                    Divider(
+                      height: 1,
+                      thickness: 0.6,
+                      indent: 4,
+                      endIndent: 4,
+                      color: tokens.borderColor.withValues(alpha: 0.35),
+                    ),
+                  Padding(
+                    padding: EdgeInsets.symmetric(
+                      vertical: styles[i] == current ? 3 : 1,
+                    ),
+                    child: _UnifiedStyleOptionRow(
+                      style: styles[i],
+                      selected: styles[i] == current,
+                      tokens: tokens,
+                      strings: strings,
+                      onTap: () {
+                        unawaited(HapticFeedback.selectionClick());
+                        unawaited(
+                          sheetRef
+                              .read(appSettingsProvider.notifier)
+                              .setNowPlayingStyle(styles[i]),
+                        );
+                        Navigator.pop(sheetCtx);
+                      },
+                    ),
+                  ),
+                ],
+              ],
+            );
+          },
+        ),
+      ),
+    ),
+  );
+}
+
+class _UnifiedStyleOptionRow extends StatelessWidget {
+  const _UnifiedStyleOptionRow({
+    required this.style,
+    required this.selected,
+    required this.tokens,
+    required this.strings,
+    required this.onTap,
+  });
+
+  final NowPlayingStyle style;
+  final bool selected;
+  final LirveloThemeTokens tokens;
+  final AppStrings strings;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(tokens.radiusMd);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label:
+          '${strings.nowPlayingStyleName(style)}, ${strings.nowPlayingStyleShortDesc(style)}',
+      child: Material(
+        color: selected
+            ? tokens.accentColor.withValues(alpha: 0.12)
+            : Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: selected
+              ? BorderSide(
+                  color: tokens.accentColor.withValues(alpha: 0.75),
+                  width: 1.25,
+                )
+              : BorderSide.none,
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: Key('now_playing_style_option_${style.name}'),
+          borderRadius: radius,
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 56),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                children: [
+                  NowPlayingStylePreviewThumbnail(
+                    style: style,
+                    tokens: tokens,
+                    width: 42,
+                    height: 30,
+                    selected: selected,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          strings.nowPlayingStyleName(style),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: tokens.displayStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                            color: selected
+                                ? tokens.accentColor
+                                : tokens.textColor,
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          strings.nowPlayingStyleShortDesc(style),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: tokens.bodyStyle(
+                            fontSize: 12,
+                            color: tokens.subtextColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  if (selected)
+                    Container(
+                      key: Key('now_playing_style_check_${style.name}'),
+                      width: 24,
+                      height: 24,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: tokens.accentColor,
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        Icons.check_rounded,
+                        size: 16,
+                        color: tokens.onAccentColor,
+                      ),
+                    )
+                  else
+                    Container(
+                      width: 22,
+                      height: 22,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: tokens.borderColor,
+                          width: 1.5,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// Lightweight showcase selector for [NowPlayingStyle].
 ///
@@ -197,6 +413,446 @@ class _WindowDot extends StatelessWidget {
   }
 }
 
+/// Compact static thumbnail illustrating one of the 5 [NowPlayingStyle] layouts.
+///
+/// Uses pure Canvas drawing with zero tickers, zero `BackdropFilter`, and zero
+/// dynamic color extraction.
+class NowPlayingStylePreviewThumbnail extends StatelessWidget {
+  const NowPlayingStylePreviewThumbnail({
+    super.key,
+    required this.style,
+    required this.tokens,
+    this.width = 36,
+    this.height = 24,
+    this.selected = false,
+  });
+
+  final NowPlayingStyle style;
+  final LirveloThemeTokens tokens;
+  final double width;
+  final double height;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(
+      math.max(4.0, tokens.radiusSm * 0.6),
+    );
+    return SizedBox(
+      width: width,
+      height: height,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          border: Border.all(
+            color: selected
+                ? tokens.accentColor
+                : tokens.borderColor.withValues(alpha: 0.75),
+            width: selected ? 1.3 : 0.75,
+          ),
+        ),
+        child: ClipRRect(
+          borderRadius: radius,
+          child: CustomPaint(
+            painter: _CompactStyleThumbnailPainter(
+              style: style,
+              tokens: tokens,
+            ),
+            child: const SizedBox.expand(),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CompactStyleThumbnailPainter extends CustomPainter {
+  const _CompactStyleThumbnailPainter({
+    required this.style,
+    required this.tokens,
+  });
+
+  final NowPlayingStyle style;
+  final LirveloThemeTokens tokens;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final rect = Offset.zero & size;
+    final fg = tokens.textColor;
+    final muted = tokens.subtextColor;
+    final accent = tokens.accentColor;
+
+    switch (style) {
+      case NowPlayingStyle.classic:
+        canvas.drawRect(rect, Paint()..color = tokens.backgroundColor);
+        final art = h * 0.46;
+        final ax = w * 0.30;
+        final ay = h * 0.16;
+        canvas.drawCircle(
+          Offset(ax + art * 0.92, ay + art * 0.50),
+          art * 0.44,
+          Paint()..color = const Color(0xFF1A1E24),
+        );
+        canvas.drawCircle(
+          Offset(ax + art * 0.92, ay + art * 0.50),
+          art * 0.14,
+          Paint()..color = accent,
+        );
+        _paintMiniAlbumArt(
+          canvas,
+          Rect.fromLTWH(ax, ay, art, art),
+          math.max(1.5, h * 0.08),
+        );
+        _paintPillBar(canvas, w * 0.20, h * 0.78, w * 0.60, h * 0.07, muted.withValues(alpha: 0.45));
+        _paintPillBar(canvas, w * 0.20, h * 0.78, w * 0.34, h * 0.07, accent);
+
+      case NowPlayingStyle.fullBleed:
+        canvas.drawRect(rect, Paint()..color = const Color(0xFF11141B));
+        _paintMiniAlbumArt(
+          canvas,
+          Rect.fromLTWH(0, 0, w, h * 0.78),
+          0,
+        );
+        canvas.drawRect(
+          Rect.fromLTWH(0, h * 0.35, w, h * 0.65),
+          Paint()
+            ..shader = const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [Colors.transparent, Color(0xE80A0D12)],
+            ).createShader(Rect.fromLTWH(0, h * 0.35, w, h * 0.65)),
+        );
+        _paintPillBar(canvas, w * 0.12, h * 0.66, w * 0.50, h * 0.09, const Color(0xFFF6F8FB));
+        _paintPillBar(canvas, w * 0.12, h * 0.80, w * 0.30, h * 0.06, const Color(0xB3DCE3EC));
+
+      case NowPlayingStyle.minimalFocus:
+        canvas.drawRect(rect, Paint()..color = tokens.backgroundColor);
+        final art = math.min(w, h) * 0.52;
+        final artRect = Rect.fromCenter(
+          center: Offset(w * 0.50, h * 0.38),
+          width: art,
+          height: art,
+        );
+        _paintMiniAlbumArt(canvas, artRect, math.max(1.5, art * 0.12));
+        canvas.drawLine(
+          Offset(w * 0.24, h * 0.74),
+          Offset(w * 0.76, h * 0.74),
+          Paint()
+            ..color = fg.withValues(alpha: 0.25)
+            ..strokeWidth = 0.8,
+        );
+        canvas.drawCircle(Offset(w * 0.50, h * 0.86), math.max(1.6, h * 0.08), Paint()..color = fg);
+
+      case NowPlayingStyle.lyricsFirst:
+        canvas.drawRect(rect, Paint()..color = tokens.backgroundColor);
+        final art = math.min(w * 0.24, h * 0.42);
+        _paintMiniAlbumArt(
+          canvas,
+          Rect.fromLTWH(w * 0.10, h * 0.16, art, art),
+          math.max(1.5, art * 0.16),
+        );
+        for (var i = 0; i < 3; i++) {
+          final isMid = i == 1;
+          _paintPillBar(
+            canvas,
+            w * 0.40,
+            h * (0.20 + i * 0.20),
+            w * (isMid ? 0.50 : 0.36),
+            h * (isMid ? 0.10 : 0.07),
+            isMid ? accent : muted.withValues(alpha: 0.42),
+          );
+        }
+        _paintPillBar(canvas, w * 0.10, h * 0.82, w * 0.80, h * 0.07, muted.withValues(alpha: 0.30));
+        _paintPillBar(canvas, w * 0.10, h * 0.82, w * 0.44, h * 0.07, accent);
+
+      case NowPlayingStyle.ambientMesh:
+        canvas.drawRect(
+          rect,
+          Paint()
+            ..shader = LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                const Color(0xFF1F182C),
+                Color.lerp(const Color(0xFF281A24), accent, 0.24)!,
+                const Color(0xFF121827),
+              ],
+            ).createShader(rect),
+        );
+        canvas.drawRect(
+          rect,
+          Paint()
+            ..shader = RadialGradient(
+              center: const Alignment(-0.25, -0.20),
+              radius: 0.78,
+              colors: [
+                accent.withValues(alpha: 0.42),
+                Colors.transparent,
+              ],
+            ).createShader(rect),
+        );
+        final art = math.min(w, h) * 0.46;
+        final artRect = Rect.fromCenter(
+          center: Offset(w * 0.50, h * 0.38),
+          width: art,
+          height: art,
+        );
+        _paintMiniAlbumArt(canvas, artRect, math.max(1.5, art * 0.16));
+        _paintPillBar(canvas, w * 0.18, h * 0.72, w * 0.64, h * 0.16, const Color(0x880E121B));
+        _paintPillBar(canvas, w * 0.26, h * 0.785, w * 0.30, h * 0.045, accent);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CompactStyleThumbnailPainter oldDelegate) =>
+      oldDelegate.style != style || oldDelegate.tokens != tokens;
+}
+
+/// Reusable selectable card for a [NowPlayingStyle].
+///
+/// Shows an accent border + check badge when [selected], and a clearly distinct
+/// outer focus ring when focused via keyboard (`Tab`). Supports `Enter`/`Space`
+/// activation through [InkWell]. Zero tickers, zero `BackdropFilter`, and zero
+/// dynamic color extraction.
+class NowPlayingStylePreviewCard extends StatefulWidget {
+  const NowPlayingStylePreviewCard({
+    super.key,
+    required this.style,
+    required this.selected,
+    required this.tokens,
+    required this.strings,
+    required this.onTap,
+    this.compact = false,
+    this.horizontal = false,
+    this.tapKey,
+  });
+
+  final NowPlayingStyle style;
+  final bool selected;
+  final LirveloThemeTokens tokens;
+  final AppStrings strings;
+  final VoidCallback onTap;
+  final bool compact;
+  final bool horizontal;
+  final Key? tapKey;
+
+  @override
+  State<NowPlayingStylePreviewCard> createState() =>
+      _NowPlayingStylePreviewCardState();
+}
+
+class _NowPlayingStylePreviewCardState
+    extends State<NowPlayingStylePreviewCard> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = widget.style;
+    final selected = widget.selected;
+    final tokens = widget.tokens;
+    final strings = widget.strings;
+    final radius = widget.horizontal ? tokens.controlRadius : tokens.radiusMd;
+    final bezelColor = tokens.isLight
+        ? const Color(0xFFE6E8EC)
+        : const Color(0xFF15181E);
+
+    final innerContent = widget.horizontal
+        ? Row(
+            children: [
+              NowPlayingStylePreviewThumbnail(
+                style: style,
+                tokens: tokens,
+                width: 44,
+                height: 30,
+                selected: selected,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      strings.nowPlayingStyleName(style),
+                      style: tokens.displayStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: selected ? tokens.accentColor : tokens.textColor,
+                      ),
+                    ),
+                    if (!widget.compact) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        strings.nowPlayingStyleDesc(style),
+                        style: tokens.bodyStyle(
+                          fontSize: 11.5,
+                          height: 1.25,
+                          color: tokens.subtextColor,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (selected) ...[
+                const SizedBox(width: 8),
+                Icon(
+                  Icons.check_circle_rounded,
+                  size: 17,
+                  color: tokens.accentColor,
+                ),
+              ],
+            ],
+          )
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: widget.compact ? MainAxisSize.min : MainAxisSize.max,
+            children: [
+              AspectRatio(
+                aspectRatio: widget.compact ? 9 / 10.5 : 9 / 12.2,
+                child: Container(
+                  padding: EdgeInsets.all(widget.compact ? 3.0 : 4.5),
+                  decoration: BoxDecoration(
+                    color: bezelColor,
+                    borderRadius: BorderRadius.circular(
+                      widget.compact ? 12 : 18,
+                    ),
+                    border: Border.all(
+                      color: selected
+                          ? tokens.accentColor.withValues(alpha: 0.78)
+                          : tokens.borderColor.withValues(alpha: 0.75),
+                      width: 1.0,
+                    ),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(
+                      widget.compact ? 9.0 : 13.5,
+                    ),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        CustomPaint(
+                          painter: _MobilePhoneMockupPainter(
+                            style: style,
+                            tokens: tokens,
+                          ),
+                        ),
+                        Positioned(
+                          top: widget.compact ? 3 : 5,
+                          left: 0,
+                          right: 0,
+                          child: Center(
+                            child: Container(
+                              width: widget.compact ? 14 : 20,
+                              height: 3,
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.45),
+                                borderRadius: BorderRadius.circular(2),
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (selected)
+                          Positioned(
+                            top: widget.compact ? 4 : 6,
+                            right: widget.compact ? 4 : 6,
+                            child: Container(
+                              decoration: const BoxDecoration(
+                                color: Color(0xCC0A0D12),
+                                shape: BoxShape.circle,
+                              ),
+                              padding: const EdgeInsets.all(1.5),
+                              child: Icon(
+                                Icons.check_circle_rounded,
+                                size: widget.compact ? 14 : 16,
+                                color: tokens.accentColor,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              SizedBox(height: widget.compact ? 5 : 7),
+              Text(
+                strings.nowPlayingStyleName(style),
+                maxLines: widget.compact ? 1 : null,
+                overflow: widget.compact ? TextOverflow.ellipsis : null,
+                style: tokens.displayStyle(
+                  fontSize: widget.compact ? 11.0 : 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: selected ? tokens.accentColor : tokens.textColor,
+                ),
+              ),
+              if (!widget.compact) ...[
+                const SizedBox(height: 2),
+                Text(
+                  strings.nowPlayingStyleDesc(style),
+                  style: tokens.bodyStyle(
+                    fontSize: 10.5,
+                    height: 1.24,
+                    color: tokens.subtextColor,
+                  ),
+                ),
+              ],
+            ],
+          );
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      label:
+          '${strings.nowPlayingStyleName(style)}, ${strings.nowPlayingStyleDesc(style)}',
+      child: Material(
+        color: selected
+            ? tokens.accentColor.withValues(alpha: 0.11)
+            : tokens.surfaceColor,
+        borderRadius: BorderRadius.circular(radius),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: widget.tapKey ?? Key('now_playing_style_card_${style.name}'),
+          onFocusChange: (focused) {
+            if (mounted && _focused != focused) {
+              setState(() => _focused = focused);
+            }
+          },
+          onTap: widget.onTap,
+          borderRadius: BorderRadius.circular(radius),
+          child: Container(
+            constraints: const BoxConstraints(
+              minHeight: 48,
+              minWidth: 48,
+            ),
+            padding: EdgeInsets.symmetric(
+              horizontal: widget.horizontal ? 12 : (widget.compact ? 6 : 8),
+              vertical: widget.horizontal ? 10 : (widget.compact ? 6 : 8),
+            ),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(radius),
+              border: Border.all(
+                color: selected
+                    ? tokens.accentColor
+                    : tokens.borderColor.withValues(alpha: 0.65),
+                width: selected ? 1.8 : 0.75,
+              ),
+            ),
+            foregroundDecoration: _focused
+                ? BoxDecoration(
+                    borderRadius: BorderRadius.circular(radius),
+                    border: Border.all(color: tokens.textColor, width: 2.0),
+                  )
+                : null,
+            child: innerContent,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _DesktopStyleOptionTile extends StatelessWidget {
   const _DesktopStyleOptionTile({
     required this.style,
@@ -214,101 +870,13 @@ class _DesktopStyleOptionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final radius = tokens.controlRadius;
-    return Semantics(
-      button: true,
+    return NowPlayingStylePreviewCard(
+      style: style,
       selected: selected,
-      label:
-          '${strings.nowPlayingStyleName(style)}, ${strings.nowPlayingStyleDesc(style)}',
-      child: Material(
-        color: selected
-            ? tokens.accentColor.withValues(alpha: 0.11)
-            : tokens.elevatedSurfaceColor,
-        borderRadius: BorderRadius.circular(radius),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          key: Key('now_playing_style_card_${style.name}'),
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(radius),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(radius),
-              border: Border.all(
-                color: selected
-                    ? tokens.accentColor
-                    : tokens.borderColor.withValues(alpha: 0.72),
-                width: selected ? 1.3 : 0.75,
-              ),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 28,
-                  height: 28,
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? tokens.accentColor
-                        : tokens.backgroundColor.withValues(alpha: 0.85),
-                    borderRadius: BorderRadius.circular(
-                      math.max(4.0, tokens.radiusSm),
-                    ),
-                    border: selected
-                        ? null
-                        : Border.all(
-                            color: tokens.borderColor.withValues(alpha: 0.65),
-                            width: 0.75,
-                          ),
-                  ),
-                  child: Icon(
-                    _styleIcon(style),
-                    size: 16,
-                    color: selected
-                        ? tokens.onAccentColor
-                        : tokens.subtextColor,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        strings.nowPlayingStyleName(style),
-                        style: tokens.displayStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: selected
-                              ? tokens.accentColor
-                              : tokens.textColor,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        strings.nowPlayingStyleDesc(style),
-                        style: tokens.bodyStyle(
-                          fontSize: 11.5,
-                          height: 1.25,
-                          color: tokens.subtextColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (selected) ...[
-                  const SizedBox(width: 8),
-                  Icon(
-                    Icons.check_circle_rounded,
-                    size: 17,
-                    color: tokens.accentColor,
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
+      tokens: tokens,
+      strings: strings,
+      onTap: onTap,
+      horizontal: true,
     );
   }
 }
@@ -329,7 +897,7 @@ class _MobilePhoneFrameCarousel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textScale = MediaQuery.textScalerOf(context).scale(12.0) / 12.0;
-    final cardWidth = (158.0 * textScale.clamp(1.0, 1.18)).roundToDouble();
+    final cardWidth = (128.0 * textScale.clamp(1.0, 1.15)).roundToDouble();
 
     return SingleChildScrollView(
       key: const Key('now_playing_style_carousel'),
@@ -376,125 +944,12 @@ class _MobilePhoneStyleCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final radius = tokens.radiusMd;
-    final bezelColor = tokens.isLight
-        ? const Color(0xFFE6E8EC)
-        : const Color(0xFF15181E);
-
-    return Semantics(
-      button: true,
+    return NowPlayingStylePreviewCard(
+      style: style,
       selected: selected,
-      label:
-          '${strings.nowPlayingStyleName(style)}, ${strings.nowPlayingStyleDesc(style)}',
-      child: Material(
-        color: selected
-            ? tokens.accentColor.withValues(alpha: 0.12)
-            : tokens.elevatedSurfaceColor,
-        borderRadius: BorderRadius.circular(radius),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          key: Key('now_playing_style_card_${style.name}'),
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(radius),
-          child: Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(radius),
-              border: Border.all(
-                color: selected
-                    ? tokens.accentColor
-                    : tokens.borderColor.withValues(alpha: 0.72),
-                width: selected ? 1.5 : 0.75,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                AspectRatio(
-                  aspectRatio: 9 / 14.8,
-                  child: Container(
-                    padding: const EdgeInsets.all(4.5),
-                    decoration: BoxDecoration(
-                      color: bezelColor,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(
-                        color: selected
-                            ? tokens.accentColor.withValues(alpha: 0.78)
-                            : tokens.borderColor.withValues(alpha: 0.75),
-                        width: 1.0,
-                      ),
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(13.5),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          CustomPaint(
-                            painter: _MobilePhoneMockupPainter(
-                              style: style,
-                              tokens: tokens,
-                            ),
-                          ),
-                          Positioned(
-                            top: 5,
-                            left: 0,
-                            right: 0,
-                            child: Center(
-                              child: Container(
-                                width: 20,
-                                height: 3,
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.45),
-                                  borderRadius: BorderRadius.circular(2),
-                                ),
-                              ),
-                            ),
-                          ),
-                          if (selected)
-                            Positioned(
-                              top: 6,
-                              right: 6,
-                              child: Container(
-                                decoration: const BoxDecoration(
-                                  color: Color(0xCC0A0D12),
-                                  shape: BoxShape.circle,
-                                ),
-                                padding: const EdgeInsets.all(1.5),
-                                child: Icon(
-                                  Icons.check_circle_rounded,
-                                  size: 16,
-                                  color: tokens.accentColor,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 9),
-                Text(
-                  strings.nowPlayingStyleName(style),
-                  style: tokens.displayStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
-                    color: selected ? tokens.accentColor : tokens.textColor,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  strings.nowPlayingStyleDesc(style),
-                  style: tokens.bodyStyle(
-                    fontSize: 11,
-                    height: 1.26,
-                    color: tokens.subtextColor,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+      tokens: tokens,
+      strings: strings,
+      onTap: onTap,
     );
   }
 }

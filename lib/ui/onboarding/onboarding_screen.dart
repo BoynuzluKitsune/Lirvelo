@@ -3,7 +3,6 @@ import 'package:lirvelo/ui/components/motion_tween.dart';
 
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:lirvelo/l10n/app_strings.dart';
@@ -17,13 +16,10 @@ import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:lirvelo/theme/theme_controller.dart';
 import 'package:lirvelo/ui/components/lirvelo_logo_mark.dart';
 import 'package:lirvelo/ui/components/waveform_seekbar.dart';
+import 'package:lirvelo/ui/settings/appearance_settings_shared.dart'
+    show StaticProgressBarPreview, showProgressBarStyleSheet;
 import 'package:lirvelo/ui/settings/settings_widgets.dart'
-    show
-        SettingsDivider,
-        SettingsGroupCard,
-        SettingsSegmentedTile,
-        kLirveloBuyMeACoffeeUrl,
-        launchLirveloExternalUrlWithFeedback;
+    show SettingsHairlineDivider, SettingsSegmentedBar, SettingsSegmentedTile;
 import 'package:lirvelo/ui/settings/theme_gallery_screen.dart';
 
 class OnboardingScreen extends ConsumerStatefulWidget {
@@ -341,7 +337,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
                                 ),
                                 label: Text(
                                   (libraryState?.tracks.isNotEmpty ?? false)
-                                      ? strings.onboardingStartListening
+                                      ? strings.onboardingStartButton
                                       : strings.onboardingScanAndStart,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
@@ -353,83 +349,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
                             ),
                         ],
                       ),
-                      if (isLastStep) ...[
-                        const SizedBox(height: 10),
-                        Material(
-                          key: const Key('onboarding_support_footnote'),
-                          color: tokens.surfaceColor,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(
-                              tokens.cardRadius,
-                            ),
-                            side: BorderSide(
-                              color: tokens.borderColor.withValues(alpha: 0.7),
-                            ),
-                          ),
-                          clipBehavior: Clip.antiAlias,
-                          child: InkWell(
-                            onTap: () {
-                              HapticFeedback.lightImpact();
-                              unawaited(
-                                launchLirveloExternalUrlWithFeedback(
-                                  context,
-                                  strings,
-                                  kLirveloBuyMeACoffeeUrl,
-                                ),
-                              );
-                            },
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 9,
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.local_cafe_rounded,
-                                    size: 18,
-                                    color: tokens.accentColor,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Text(
-                                      strings.onboardingSupportFootnote,
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        height: 1.3,
-                                        color: tokens.subtextColor,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 5,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: tokens.accentColor.withValues(
-                                        alpha: 0.14,
-                                      ),
-                                      borderRadius: BorderRadius.circular(
-                                        tokens.radiusPill,
-                                      ),
-                                    ),
-                                    child: Text(
-                                      strings.onboardingSupportButton,
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: tokens.accentColor,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
                     ],
                   ),
                 ),
@@ -520,7 +439,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
           ),
           const SizedBox(height: 14),
 
-          // Instant Türkçe | English Pill Toggle
+          // Instant English | Türkçe Pill Toggle
           Container(
             padding: const EdgeInsets.all(4),
             decoration: BoxDecoration(
@@ -533,18 +452,18 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
             child: Row(
               children: [
                 _buildLangPill(
-                  key: const Key('onboarding_lang_tr'),
-                  label: strings.languageTR,
-                  selected: currentLang == AppLanguage.tr,
-                  tokens: tokens,
-                  onTap: () => langNotifier.setLanguage(AppLanguage.tr),
-                ),
-                _buildLangPill(
                   key: const Key('onboarding_lang_en'),
                   label: strings.languageEN,
                   selected: currentLang == AppLanguage.en,
                   tokens: tokens,
                   onTap: () => langNotifier.setLanguage(AppLanguage.en),
+                ),
+                _buildLangPill(
+                  key: const Key('onboarding_lang_tr'),
+                  label: strings.languageTR,
+                  selected: currentLang == AppLanguage.tr,
+                  tokens: tokens,
+                  onTap: () => langNotifier.setLanguage(AppLanguage.tr),
                 ),
               ],
             ),
@@ -555,7 +474,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
           const ThemeBrightnessModeBar(),
           const SizedBox(height: 12),
 
-          // Live Compact Mini Player Preview Card
+          // Live Compact Mini Player Preview Card with static peeking vinyl
           Container(
             key: const Key('onboarding_preview_card'),
             clipBehavior: Clip.antiAlias,
@@ -566,148 +485,168 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
                 color: tokens.accentColor.withValues(alpha: 0.35),
               ),
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+            child: Stack(
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 11, 12, 10),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 48,
-                        height: 48,
-                        decoration: BoxDecoration(
-                          color: tokens.elevatedSurfaceColor,
-                          borderRadius: BorderRadius.circular(tokens.radiusSm),
-                          border: Border.all(
-                            color: tokens.accentColor.withValues(alpha: 0.45),
-                          ),
-                        ),
-                        alignment: Alignment.center,
-                        child: LirveloLogoMark(
-                          tight: true,
-                          size: 28,
-                          upperColor: tokens.textColor,
-                          lowerColor: tokens.accentColor,
+                Positioned(
+                  right: -34,
+                  top: -16,
+                  bottom: -16,
+                  child: ExcludeSemantics(
+                    child: Opacity(
+                      opacity: tokens.isLight ? 0.65 : 0.85,
+                      child: Center(
+                        child: RecordPrint(
+                          size: 112,
+                          label: tokens.accentColor,
                         ),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
+                    ),
+                  ),
+                ),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 11, 12, 10),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: tokens.elevatedSurfaceColor,
+                              borderRadius: BorderRadius.circular(tokens.radiusSm),
+                              border: Border.all(
+                                color: tokens.accentColor.withValues(alpha: 0.45),
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: LirveloLogoMark(
+                              tight: true,
+                              size: 28,
+                              upperColor: tokens.textColor,
+                              lowerColor: tokens.accentColor,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 1.5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: tokens.accentColor.withValues(
-                                      alpha: 0.16,
+                                Row(
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 1.5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: tokens.accentColor.withValues(
+                                          alpha: 0.16,
+                                        ),
+                                        borderRadius: BorderRadius.circular(
+                                          tokens.radiusSm,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        activePalette.wadaNumber,
+                                        style: TextStyle(
+                                          fontSize: 9.5,
+                                          fontWeight: FontWeight.w700,
+                                          fontFeatures: kTabularFigures,
+                                          color: tokens.accentColor,
+                                        ),
+                                      ),
                                     ),
-                                    borderRadius: BorderRadius.circular(
-                                      tokens.radiusSm,
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        strings.themeName(activePalette.id),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          color: tokens.subtextColor,
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                  child: Text(
-                                    activePalette.wadaNumber,
-                                    style: TextStyle(
-                                      fontSize: 9.5,
-                                      fontWeight: FontWeight.w700,
-                                      fontFeatures: kTabularFigures,
-                                      color: tokens.accentColor,
-                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  strings.onboardingPreviewTrack,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: tokens.displayStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: tokens.textColor,
                                   ),
                                 ),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    strings.themeName(activePalette.id),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      color: tokens.subtextColor,
-                                    ),
+                                Text(
+                                  strings.onboardingPreviewArtist,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: tokens.subtextColor,
                                   ),
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 3),
-                            Text(
-                              strings.onboardingPreviewTrack,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: tokens.displayStyle(
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w700,
-                                color: tokens.textColor,
-                              ),
-                            ),
-                            Text(
-                              strings.onboardingPreviewArtist,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                color: tokens.subtextColor,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Container(
-                        width: 38,
-                        height: 38,
-                        decoration: BoxDecoration(
-                          color: tokens.accentColor,
-                          borderRadius: BorderRadius.circular(
-                            tokens.cardRadius,
                           ),
-                        ),
-                        child: Icon(
-                          Icons.play_arrow_rounded,
-                          color: tokens.onAccentColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (tokens.progressBarStyle == ProgressBarStyle.squiggly)
-                  SizedBox(
-                    width: double.infinity,
-                    height: SquigglyProgressPainter.minimumHeight(),
-                    child: CustomPaint(
-                      key: const Key('onboarding_squiggly_preview'),
-                      painter: SquigglyProgressPainter(
-                        progress: 0.62,
-                        amplitudeFactor: 1,
-                        activeColor: tokens.accentColor,
-                        inactiveColor: tokens.borderColor.withValues(
-                          alpha: 0.45,
-                        ),
+                          const SizedBox(width: 8),
+                          Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              color: tokens.accentColor,
+                              borderRadius: BorderRadius.circular(
+                                tokens.cardRadius,
+                              ),
+                            ),
+                            child: Icon(
+                              Icons.play_arrow_rounded,
+                              color: tokens.onAccentColor,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  )
-                else
-                  Row(
-                    children: [
-                      Expanded(
-                        flex: 62,
-                        child: Container(height: 3, color: tokens.accentColor),
-                      ),
-                      Expanded(
-                        flex: 38,
-                        child: Container(
-                          height: 3,
-                          color: tokens.borderColor.withValues(alpha: 0.45),
+                    if (tokens.progressBarStyle == ProgressBarStyle.squiggly)
+                      SizedBox(
+                        width: double.infinity,
+                        height: SquigglyProgressPainter.minimumHeight(),
+                        child: CustomPaint(
+                          key: const Key('onboarding_squiggly_preview'),
+                          painter: SquigglyProgressPainter(
+                            progress: 0.62,
+                            amplitudeFactor: 1,
+                            activeColor: tokens.accentColor,
+                            inactiveColor: tokens.borderColor.withValues(
+                              alpha: 0.45,
+                            ),
+                          ),
                         ),
+                      )
+                    else
+                      Row(
+                        children: [
+                          Expanded(
+                            flex: 62,
+                            child: Container(height: 3, color: tokens.accentColor),
+                          ),
+                          Expanded(
+                            flex: 38,
+                            child: Container(
+                              height: 3,
+                              color: tokens.borderColor.withValues(alpha: 0.45),
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -812,25 +751,25 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
               },
             ),
           ),
-          const SizedBox(height: 14),
-          SettingsGroupCard(
-            children: [
-              SwitchListTile(
-                key: const Key('onboarding_dynamic_cover_switch'),
-                title: Text(strings.onboardingDynamicCoverTheme),
-                subtitle: Text(strings.dynamicCoverThemeSubtitle),
-                value: tokens.dynamicCoverTheme,
-                onChanged: themeCtrl.setDynamicCoverTheme,
-              ),
-              const SettingsDivider(),
-              SwitchListTile(
-                key: const Key('onboarding_pure_black_switch'),
-                title: Text(strings.pureBlackTitle),
-                subtitle: Text(strings.pureBlackSubtitle),
-                value: tokens.isPureBlack,
-                onChanged: themeCtrl.setPureBlack,
-              ),
-            ],
+          const SizedBox(height: 10),
+          SwitchListTile(
+            key: const Key('onboarding_dynamic_cover_switch'),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 2),
+            title: Text(strings.onboardingDynamicCoverTheme),
+            subtitle: Text(strings.dynamicCoverThemeSubtitle),
+            value: tokens.dynamicCoverTheme,
+            activeThumbColor: tokens.accentColor,
+            onChanged: themeCtrl.setDynamicCoverTheme,
+          ),
+          const SettingsHairlineDivider(),
+          SwitchListTile(
+            key: const Key('onboarding_pure_black_switch'),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 2),
+            title: Text(strings.pureBlackTitle),
+            subtitle: Text(strings.pureBlackSubtitle),
+            value: tokens.isPureBlack,
+            activeThumbColor: tokens.accentColor,
+            onChanged: themeCtrl.setPureBlack,
           ),
         ],
       ),
@@ -887,7 +826,8 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
     final processed = libraryState?.processed ?? 0;
     final total = libraryState?.total ?? 0;
     final tracksCount = libraryState?.tracks.length ?? 0;
-    final showLiveScanCard = isScanning || total > 0 || tracksCount > 0;
+    final showLiveScanCard =
+        hasPermission && (isScanning || total > 0 || tracksCount > 0);
 
     return SingleChildScrollView(
       key: const Key('onboarding_step_1'),
@@ -1014,101 +954,93 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
             ),
           ],
 
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
 
-          // Short-Audio Filter Segmented Card (Off | 15s | 30s | 60s)
-          _buildCard(
-            tokens: tokens,
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+          // Short-Audio Filter Segmented Bar (Off | 15s | 30s | 60s)
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
                 children: [
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.filter_alt_outlined,
-                        size: 18,
-                        color: tokens.accentColor,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          strings.onboardingShortAudioTitle,
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: tokens.textColor,
-                          ),
-                        ),
-                      ),
-                    ],
+                  Icon(
+                    Icons.filter_alt_outlined,
+                    size: 18,
+                    color: tokens.accentColor,
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    strings.onboardingShortAudioHint,
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 1.4,
-                      color: tokens.subtextColor,
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      strings.onboardingShortAudioTitle,
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.textColor,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  _buildSegmentedRow<int>(
-                    tokens: tokens,
-                    selected: filterState.minTrackDurationSec,
-                    options: [
-                      (
-                        0,
-                        strings.minDurationOff,
-                        const Key('onboarding_filter_0'),
-                      ),
-                      (
-                        15,
-                        strings.secShort(15),
-                        const Key('onboarding_filter_15'),
-                      ),
-                      (
-                        30,
-                        strings.secShort(30),
-                        const Key('onboarding_filter_30'),
-                      ),
-                      (
-                        60,
-                        strings.secShort(60),
-                        const Key('onboarding_filter_60'),
-                      ),
-                    ],
-                    onSelected: filterCtrl.setMinDurationSec,
                   ),
                 ],
               ),
-            ),
-          ),
-
-          const SizedBox(height: 12),
-
-          // Alphabet Fast-Scroller (# A-Z) Switch
-          _buildCard(
-            tokens: tokens,
-            child: SwitchListTile(
-              key: const Key('onboarding_alphabet_switch'),
-              title: Text(
-                strings.alphabetScrollerTitle,
+              const SizedBox(height: 4),
+              Text(
+                strings.onboardingShortAudioHint,
                 style: TextStyle(
-                  color: tokens.textColor,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
+                  fontSize: 12,
+                  height: 1.4,
+                  color: tokens.subtextColor,
                 ),
               ),
-              subtitle: Text(
-                strings.alphabetScrollerSubtitle,
-                style: TextStyle(color: tokens.subtextColor, fontSize: 12),
+              const SizedBox(height: 10),
+              SettingsSegmentedBar<int>(
+                selected: filterState.minTrackDurationSec,
+                options: [
+                  (
+                    0,
+                    strings.minDurationOff,
+                    const Key('onboarding_filter_0'),
+                  ),
+                  (
+                    15,
+                    strings.secShort(15),
+                    const Key('onboarding_filter_15'),
+                  ),
+                  (
+                    30,
+                    strings.secShort(30),
+                    const Key('onboarding_filter_30'),
+                  ),
+                  (
+                    60,
+                    strings.secShort(60),
+                    const Key('onboarding_filter_60'),
+                  ),
+                ],
+                onSelected: filterCtrl.setMinDurationSec,
               ),
-              value: tokens.showAlphabetScroller,
-              activeThumbColor: tokens.accentColor,
-              onChanged: themeCtrl.setShowAlphabetScroller,
+            ],
+          ),
+
+          const SizedBox(height: 16),
+          const SettingsHairlineDivider(),
+
+          // Alphabet Fast-Scroller (# A-Z) Switch
+          SwitchListTile(
+            key: const Key('onboarding_alphabet_switch'),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 2),
+            title: Text(
+              strings.alphabetScrollerTitle,
+              style: TextStyle(
+                color: tokens.textColor,
+                fontSize: 14.5,
+                fontWeight: FontWeight.w600,
+              ),
             ),
+            subtitle: Text(
+              strings.alphabetScrollerSubtitle,
+              style: TextStyle(color: tokens.subtextColor, fontSize: 12),
+            ),
+            value: tokens.showAlphabetScroller,
+            activeThumbColor: tokens.accentColor,
+            onChanged: themeCtrl.setShowAlphabetScroller,
           ),
         ],
       ),
@@ -1154,219 +1086,192 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
           ),
           const SizedBox(height: 14),
 
-          // Visuals Card: Progress Bar Style + Dynamic Cover Glow
-          _buildCard(
-            tokens: tokens,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+          // Progress bar selector row with live full-width preview -> bottom sheet (09-2)
+          InkWell(
+            key: const Key('onboarding_progress_bar_row'),
+            borderRadius: BorderRadius.circular(tokens.radiusMd),
+            onTap: () => showProgressBarStyleSheet(
+              context: context,
+              ref: ref,
+              strings: strings,
+              tokens: tokens,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
                     children: [
-                      Text(
-                        strings.seekbarTitle,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                          color: tokens.textColor,
+                      Expanded(
+                        child: Text(
+                          strings.seekbarTitle,
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.textColor,
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 8),
-                      _buildSegmentedRow<ProgressBarStyle>(
-                        tokens: tokens,
-                        selected: tokens.progressBarStyle,
-                        options: [
-                          (
-                            ProgressBarStyle.thinLine,
-                            strings.seekbarLineShort,
-                            const Key('onboarding_seekbar_line'),
-                          ),
-                          (
-                            ProgressBarStyle.waveform,
-                            strings.seekbarWaveform,
-                            const Key('onboarding_seekbar_wave'),
-                          ),
-                          (
-                            ProgressBarStyle.squiggly,
-                            strings.seekbarSquiggly,
-                            const Key('onboarding_seekbar_squiggly'),
-                          ),
-                          (
-                            ProgressBarStyle.segmented,
-                            strings.seekbarSegmented,
-                            const Key('onboarding_seekbar_segmented'),
-                          ),
-                        ],
-                        onSelected: themeCtrl.setProgressBarStyle,
+                      const SizedBox(width: 8),
+                      Text(
+                        strings.progressBarStyleLabel(tokens.progressBarStyle),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.accentColor,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: tokens.subtextColor,
                       ),
                     ],
                   ),
-                ),
-                Divider(
-                  height: 1,
-                  indent: 14,
-                  endIndent: 14,
-                  color: tokens.borderColor.withValues(alpha: 0.5),
-                ),
-                SwitchListTile(
-                  key: const Key('onboarding_glow_switch'),
-                  title: Text(
-                    strings.glowTitle,
-                    style: TextStyle(
-                      color: tokens.textColor,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  subtitle: Text(
-                    strings.dynamicGlowSubtitle,
-                    style: TextStyle(color: tokens.subtextColor, fontSize: 12),
-                  ),
-                  value: tokens.useDynamicCoverGlow,
-                  activeThumbColor: tokens.accentColor,
-                  onChanged: (enabled) {
-                    themeCtrl.setUseDynamicCoverGlow(enabled);
-                    settingsCtrl.setNowPlayingBgEffect(
-                      enabled
-                          ? NowPlayingBgEffect.subtle
-                          : NowPlayingBgEffect.off,
-                    );
-                  },
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-
-          // ReplayGain
-          _buildCard(
-            tokens: tokens,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        strings.replayGainTitle,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                          color: tokens.textColor,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      _buildSegmentedRow<ReplayGainMode>(
-                        tokens: tokens,
-                        selected: rgState.mode,
-                        options: [
-                          (
-                            ReplayGainMode.off,
-                            strings.replayGainOff,
-                            const Key('onboarding_rg_off'),
-                          ),
-                          (
-                            ReplayGainMode.track,
-                            strings.replayGainTrack,
-                            const Key('onboarding_rg_track'),
-                          ),
-                          (
-                            ReplayGainMode.album,
-                            strings.replayGainAlbum,
-                            const Key('onboarding_rg_album'),
-                          ),
-                        ],
-                        onSelected: rgCtrl.setMode,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-
-          // Synced Lyrics & Romaji Card
-          _buildCard(
-            tokens: tokens,
-            child: Column(
-              children: [
-                SwitchListTile(
-                  key: const Key('onboarding_autofetch_lyrics_switch'),
-                  title: Text(
-                    strings.autoFetchLyricsTitle,
-                    style: TextStyle(
-                      color: tokens.textColor,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  subtitle: Text(
-                    strings.autoFetchLyricsSubtitle,
-                    style: TextStyle(color: tokens.subtextColor, fontSize: 12),
-                  ),
-                  value: appSettings.autoFetchLyrics,
-                  activeThumbColor: tokens.accentColor,
-                  onChanged: settingsCtrl.setAutoFetchLyrics,
-                ),
-                Divider(
-                  height: 1,
-                  indent: 14,
-                  endIndent: 14,
-                  color: tokens.borderColor.withValues(alpha: 0.5),
-                ),
-                SwitchListTile(
-                  key: const Key('onboarding_romaji_switch'),
-                  title: Text(
-                    strings.romajiTranslitTitle,
-                    style: TextStyle(
-                      color: tokens.textColor,
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  subtitle: Text(
-                    strings.romajiTranslitSubtitle,
-                    style: TextStyle(color: tokens.subtextColor, fontSize: 12),
-                  ),
-                  value: appSettings.japaneseTransliteration,
-                  activeThumbColor: tokens.accentColor,
-                  onChanged: (enabled) {
-                    settingsCtrl.setJapaneseTransliteration(enabled);
-                    lyricsNotifier.setMode(
-                      enabled
-                          ? TransliterationMode.under
-                          : TransliterationMode.off,
-                    );
-                  },
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          SettingsGroupCard(
-            children: [
-              SettingsSegmentedTile<NowPlayingSwipeUpAction>(
-                key: const Key('onboarding_swipe_up_action'),
-                title: strings.onboardingSwipeUpAction,
-                value: appSettings.nowPlayingSwipeUpAction,
-                options: [
-                  (
-                    NowPlayingSwipeUpAction.queue,
-                    strings.onboardingSwipeUpQueue,
-                  ),
-                  (
-                    NowPlayingSwipeUpAction.lyrics,
-                    strings.nowPlayingSwipeUpLyrics,
+                  const SizedBox(height: 10),
+                  StaticProgressBarPreview(
+                    style: tokens.progressBarStyle,
+                    tokens: tokens,
+                    progress: 0.58,
+                    height: 20,
                   ),
                 ],
-                onChanged: settingsCtrl.setNowPlayingSwipeUpAction,
+              ),
+            ),
+          ),
+          const SettingsHairlineDivider(),
+          SwitchListTile(
+            key: const Key('onboarding_glow_switch'),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 2),
+            title: Text(
+              strings.glowTitle,
+              style: TextStyle(
+                color: tokens.textColor,
+                fontSize: 14.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            subtitle: Text(
+              strings.dynamicGlowSubtitle,
+              style: TextStyle(color: tokens.subtextColor, fontSize: 12),
+            ),
+            value: tokens.useDynamicCoverGlow,
+            activeThumbColor: tokens.accentColor,
+            onChanged: (enabled) {
+              themeCtrl.setUseDynamicCoverGlow(enabled);
+              settingsCtrl.setNowPlayingBgEffect(
+                enabled ? NowPlayingBgEffect.subtle : NowPlayingBgEffect.off,
+              );
+            },
+          ),
+          const SettingsHairlineDivider(),
+
+          // ReplayGain
+          Padding(
+            padding: const EdgeInsets.fromLTRB(2, 12, 2, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  strings.replayGainTitle,
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.textColor,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SettingsSegmentedBar<ReplayGainMode>(
+                  selected: rgState.mode,
+                  options: [
+                    (
+                      ReplayGainMode.off,
+                      strings.replayGainOff,
+                      const Key('onboarding_rg_off'),
+                    ),
+                    (
+                      ReplayGainMode.track,
+                      strings.replayGainTrack,
+                      const Key('onboarding_rg_track'),
+                    ),
+                    (
+                      ReplayGainMode.album,
+                      strings.replayGainAlbum,
+                      const Key('onboarding_rg_album'),
+                    ),
+                  ],
+                  onSelected: rgCtrl.setMode,
+                ),
+              ],
+            ),
+          ),
+          const SettingsHairlineDivider(),
+
+          // Synced Lyrics & Romaji
+          SwitchListTile(
+            key: const Key('onboarding_autofetch_lyrics_switch'),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 2),
+            title: Text(
+              strings.autoFetchLyricsTitle,
+              style: TextStyle(
+                color: tokens.textColor,
+                fontSize: 14.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            subtitle: Text(
+              strings.autoFetchLyricsSubtitle,
+              style: TextStyle(color: tokens.subtextColor, fontSize: 12),
+            ),
+            value: appSettings.autoFetchLyrics,
+            activeThumbColor: tokens.accentColor,
+            onChanged: settingsCtrl.setAutoFetchLyrics,
+          ),
+          const SettingsHairlineDivider(),
+          SwitchListTile(
+            key: const Key('onboarding_romaji_switch'),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 2),
+            title: Text(
+              strings.romajiTranslitTitle,
+              style: TextStyle(
+                color: tokens.textColor,
+                fontSize: 14.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            subtitle: Text(
+              strings.romajiTranslitSubtitle,
+              style: TextStyle(color: tokens.subtextColor, fontSize: 12),
+            ),
+            value: appSettings.japaneseTransliteration,
+            activeThumbColor: tokens.accentColor,
+            onChanged: (enabled) {
+              settingsCtrl.setJapaneseTransliteration(enabled);
+              lyricsNotifier.setMode(
+                enabled ? TransliterationMode.under : TransliterationMode.off,
+              );
+            },
+          ),
+          const SettingsHairlineDivider(),
+          SettingsSegmentedTile<NowPlayingSwipeUpAction>(
+            key: const Key('onboarding_swipe_up_action'),
+            title: strings.onboardingSwipeUpAction,
+            value: appSettings.nowPlayingSwipeUpAction,
+            options: [
+              (
+                NowPlayingSwipeUpAction.queue,
+                strings.onboardingSwipeUpQueue,
+              ),
+              (
+                NowPlayingSwipeUpAction.lyrics,
+                strings.nowPlayingSwipeUpLyrics,
               ),
             ],
+            onChanged: settingsCtrl.setNowPlayingSwipeUpAction,
           ),
         ],
       ),
@@ -1385,51 +1290,45 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
     required LibraryState? libraryState,
   }) {
     final activePalette = LirveloThemePalette.findById(tokens.packId);
+    final hasPermission = libraryState?.permission == 'granted';
     final isScanning = libraryState?.scanning == true;
     final processed = libraryState?.processed ?? 0;
     final total = libraryState?.total ?? 0;
     final tracksCount = libraryState?.tracks.length ?? 0;
-    final showLiveScanCard = isScanning || total > 0 || tracksCount > 0;
+    final showLiveScanCard =
+        hasPermission && (isScanning || total > 0 || tracksCount > 0);
 
     final filterLabel = filterState.minTrackDurationSec == 0
         ? strings.minDurationOff
         : strings.secShort(filterState.minTrackDurationSec);
-    final seekbarLabel = switch (tokens.progressBarStyle) {
-      ProgressBarStyle.thinLine => strings.seekbarThinLine,
-      ProgressBarStyle.waveform => strings.seekbarWaveform,
-      ProgressBarStyle.squiggly => strings.seekbarSquiggly,
-      ProgressBarStyle.segmented => strings.seekbarSegmented,
-    };
+    final seekbarLabel = strings.progressBarStyleLabel(tokens.progressBarStyle);
     final rgLabel = switch (rgState.mode) {
       ReplayGainMode.off => strings.replayGainOff,
       ReplayGainMode.track => strings.replayGainTrack,
       ReplayGainMode.album => strings.replayGainAlbum,
     };
-    final audioSummary = '${strings.replayGainTitle} · $rgLabel';
-    final lyricsSummary =
-        '${appSettings.autoFetchLyrics ? strings.statusEnabled : strings.statusDisabled} · Romaji: ${appSettings.japaneseTransliteration ? strings.statusEnabled : strings.statusDisabled}';
+    final romajiLabel = appSettings.japaneseTransliteration
+        ? strings.statusEnabled
+        : strings.statusDisabled;
 
     return SingleChildScrollView(
       key: const Key('onboarding_step_3'),
-      padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Center(
-            child: Container(
-              width: 68,
-              height: 68,
-              decoration: BoxDecoration(
-                color: tokens.accentColor.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(tokens.radiusLg),
-                border: Border.all(
-                  color: tokens.accentColor.withValues(alpha: 0.35),
+            child: ExcludeSemantics(
+              child: RecordPrint(
+                key: const Key('onboarding_step4_vinyl'),
+                size: 112,
+                label: tokens.accentColor,
+                child: LirveloLogoMark(
+                  tight: true,
+                  size: 24,
+                  upperColor: tokens.onAccentColor,
+                  lowerColor: tokens.onAccentColor,
                 ),
-              ),
-              child: Icon(
-                Icons.headphones_rounded,
-                size: 34,
-                color: tokens.accentColor,
               ),
             ),
           ),
@@ -1446,104 +1345,63 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
           ),
           const SizedBox(height: 6),
           Text(
-            strings.onboardingStep4Subtitle,
+            '${strings.themeName(activePalette.id)} · ${strings.themeModeLabel(tokens.themeMode.name)}',
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 13,
-              height: 1.45,
-              color: tokens.subtextColor,
+              fontWeight: FontWeight.w600,
+              color: tokens.accentColor,
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 20),
 
-          // Compact Visual Summary Card
+          // Clean 4-row summary
           Container(
             key: const Key('onboarding_summary_card'),
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
             decoration: BoxDecoration(
               color: tokens.surfaceColor,
               borderRadius: BorderRadius.circular(tokens.cardRadius),
               border: Border.all(
-                color: tokens.borderColor.withValues(alpha: 0.8),
+                color: tokens.borderColor.withValues(alpha: 0.65),
               ),
             ),
             child: Column(
               children: [
-                // Theme row with 4-color swatch strip
-                Row(
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(tokens.radiusSm),
-                      child: SizedBox(
-                        width: 44,
-                        height: 28,
-                        child: Row(
-                          children: [
-                            for (final swatch in activePalette.paletteSwatches)
-                              Expanded(child: Container(color: swatch)),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            strings.onboardingSummaryTheme,
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: tokens.subtextColor,
-                            ),
-                          ),
-                          Text(
-                            '${strings.themeName(activePalette.id)} · ${strings.themeModeLabel(tokens.themeMode.name)}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: tokens.displayStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: tokens.textColor,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  child: Divider(
-                    height: 1,
-                    color: tokens.borderColor.withValues(alpha: 0.5),
-                  ),
-                ),
                 _buildSummaryRow(
                   icon: Icons.filter_alt_outlined,
                   label: strings.onboardingSummaryFilter,
                   value: filterLabel,
                   tokens: tokens,
                 ),
-                const SizedBox(height: 8),
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 10),
+                  child: SettingsHairlineDivider(),
+                ),
                 _buildSummaryRow(
                   icon: Icons.linear_scale_rounded,
                   label: strings.onboardingSummarySeekbar,
                   value: seekbarLabel,
                   tokens: tokens,
                 ),
-                const SizedBox(height: 8),
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 10),
+                  child: SettingsHairlineDivider(),
+                ),
                 _buildSummaryRow(
                   icon: Icons.graphic_eq_rounded,
                   label: strings.onboardingSummaryAudio,
-                  value: audioSummary,
+                  value: rgLabel,
                   tokens: tokens,
                 ),
-                const SizedBox(height: 8),
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 10),
+                  child: SettingsHairlineDivider(),
+                ),
                 _buildSummaryRow(
                   icon: Icons.lyrics_outlined,
-                  label: strings.onboardingSummaryLyrics,
-                  value: lyricsSummary,
+                  label: strings.onboardingSummaryRomaji,
+                  value: romajiLabel,
                   tokens: tokens,
                 ),
               ],
@@ -1686,73 +1544,4 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen>
     );
   }
 
-  Widget _buildCard({
-    required LirveloThemeTokens tokens,
-    required Widget child,
-  }) {
-    return Material(
-      color: tokens.surfaceColor,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(tokens.cardRadius),
-        side: BorderSide(color: tokens.borderColor.withValues(alpha: 0.78)),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: child,
-    );
-  }
-
-  Widget _buildSegmentedRow<T>({
-    required LirveloThemeTokens tokens,
-    required T selected,
-    required List<(T, String, Key)> options,
-    required ValueChanged<T> onSelected,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: tokens.elevatedSurfaceColor,
-        borderRadius: BorderRadius.circular(tokens.controlRadius),
-        border: Border.all(color: tokens.borderColor.withValues(alpha: 0.6)),
-      ),
-      child: Row(
-        children: [
-          for (final (value, label, key) in options)
-            Expanded(
-              child: InkWell(
-                key: key,
-                borderRadius: BorderRadius.circular(tokens.radiusSm),
-                onTap: () => onSelected(value),
-                child: MotionSelectionSurface(
-                  padding: const EdgeInsets.symmetric(
-                    vertical: 8,
-                    horizontal: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: value == selected
-                        ? tokens.accentColor
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(tokens.radiusSm),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: value == selected
-                          ? FontWeight.w700
-                          : FontWeight.w500,
-                      color: value == selected
-                          ? tokens.onAccentColor
-                          : tokens.subtextColor,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
 }

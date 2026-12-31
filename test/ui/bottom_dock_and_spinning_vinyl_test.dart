@@ -128,30 +128,46 @@ void main() {
       final miniCard = find
           .descendant(
             of: find.byType(FloatingMiniPlayer),
-            matching: find.byType(ClipRRect),
+            matching: find.byType(DecoratedBox),
           )
           .first;
       final miniRect = tester.getRect(miniCard);
       final playRect = tester.getRect(
-        find.byKey(const Key('mini_player_play_button')),
+        find.byKey(const Key('mini_player_play_disc')),
       );
 
-      expect(dockInnerRect.height, inInclusiveRange(52.0, 56.0));
-      expect(miniRect.height, inInclusiveRange(58.0, 64.0));
-      final play = find.byKey(const Key('mini_player_play_button'));
+      expect(dockInnerRect.height, 52.0);
+      expect(miniRect.height, inInclusiveRange(54.0, 64.0));
+      expect(miniRect.top, lessThan(dockRect.top));
+      expect(dockInnerRect.left, closeTo(12.0, 0.5));
+      expect(miniRect.left, closeTo(dockInnerRect.left, 0.5));
+      expect(miniRect.right, closeTo(dockInnerRect.right, 0.5));
+      expect(dockInnerRect.top - miniRect.bottom, closeTo(8.0, 0.5));
+      final miniProgress = find.descendant(
+        of: find.byType(FloatingMiniPlayer),
+        matching: find.byType(LinearProgressIndicator),
+      );
+      expect(
+        tester.getBottomLeft(miniProgress).dy,
+        closeTo(miniRect.bottom, 1.0),
+      );
+      final play = find.byKey(const Key('mini_player_play_disc'));
       final decoration =
           tester.widget<Container>(play).decoration as BoxDecoration;
       expect(decoration.shape, BoxShape.circle);
-      final action = tester.widget<IconButton>(
-        find.descendant(of: play, matching: find.byType(IconButton)),
+      final playTarget = find.descendant(
+        of: find.byKey(const Key('mini_player_play_button')),
+        matching: find.byType(IconButton),
       );
+      expect(tester.getSize(playTarget), const Size.square(42));
+      final action = tester.widget<IconButton>(playTarget);
       expect(
         action.style!.shape!.resolve({WidgetState.focused}),
         isA<CircleBorder>(),
       );
       expect(playRect.width, inInclusiveRange(40.0, 44.0));
       expect(playRect.height, inInclusiveRange(40.0, 44.0));
-      expect(dockRect.bottom - miniRect.top, lessThan(132.0));
+      expect(dockRect.bottom - miniRect.top, inInclusiveRange(112.0, 134.0));
       expect(tester.takeException(), isNull);
 
       // Verify 2.0x text scale on LibraryTab + FloatingMiniPlayer with zero overflow.

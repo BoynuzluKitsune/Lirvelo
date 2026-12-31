@@ -565,7 +565,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 350));
 
-      expectRenderedArtworkMatches(find.byType(DesktopPlayerBar), targetCover);
+      expectRenderedArtworkMatches(find.byType(DesktopListeningArea), targetCover);
       expect(
         find.descendant(
           of: find.byType(DesktopRightPanel),
@@ -591,7 +591,7 @@ void main() {
       );
       expect(
         find.descendant(
-          of: find.byType(DesktopPlayerBar),
+          of: find.byType(DesktopListeningArea),
           matching: find.byType(Image),
         ),
         findsNothing,

@@ -320,7 +320,12 @@ class _AddToPlaylistSheetState extends ConsumerState<AddToPlaylistSheet> {
                     ),
                   ),
                   IconButton(
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
                     visualDensity: VisualDensity.compact,
+                    tooltip: strings.close,
                     icon: Icon(Icons.close_rounded, color: tokens.subtextColor),
                     onPressed: () => Navigator.of(context).pop(false),
                   ),

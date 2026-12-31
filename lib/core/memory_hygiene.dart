@@ -1,3 +1,5 @@
+import 'package:lirvelo/ui/components/artwork_thumbnail.dart';
+import 'package:lirvelo/ui/now_playing/now_playing_palette.dart';
 import 'package:flutter/painting.dart';
 import 'package:lirvelo/core/app_logger.dart';
 
@@ -21,6 +23,8 @@ void configureLirveloImageCache(ImageCache cache, {required bool isAndroid}) {
 void handleLirveloMemoryPressure(ImageCache cache) {
   final beforeBytes = cache.currentSizeBytes;
   final beforeCount = cache.currentSize;
+  NowPlayingPaletteService.clearCache();
+  ArtworkThumbnail.clearCoverValidityCache();
   cache.clear();
   cache.clearLiveImages();
   appLog(

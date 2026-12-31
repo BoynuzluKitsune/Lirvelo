@@ -280,20 +280,18 @@ public class AudioService extends MediaBrowserServiceCompat {
     private Bitmap artBitmap;
     private String notificationChannelId;
     private LruCache<String, Bitmap> artBitmapCache;
-    private boolean playing = false;
-    private AudioProcessingState processingState = AudioProcessingState.idle;
+    private final AudioServicePlaybackLifecycle playbackLifecycle = new AudioServicePlaybackLifecycle();
     private int repeatMode;
     private int shuffleMode;
-    private boolean notificationCreated;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private VolumeProviderCompat volumeProvider;
 
     public AudioProcessingState getProcessingState() {
-        return processingState;
+        return playbackLifecycle.getProcessingState();
     }
 
     public boolean isPlaying() {
-        return playing;
+        return playbackLifecycle.isPlaying();
     }
 
     public int getRepeatMode() {
@@ -310,9 +308,7 @@ public class AudioService extends MediaBrowserServiceCompat {
         instance = this;
         repeatMode = 0;
         shuffleMode = 0;
-        notificationCreated = false;
-        playing = false;
-        processingState = AudioProcessingState.idle;
+        playbackLifecycle.reset();
         mediaSession = new MediaSessionCompat(this, "media-session");
 
         configure(new AudioServiceConfig(getApplicationContext()));
@@ -358,7 +354,7 @@ public class AudioService extends MediaBrowserServiceCompat {
     public void stop() {
         deactivateMediaSession();
         ServiceCompat.stopForeground(this, STOP_FOREGROUND_REMOVE);
-        notificationCreated = false;
+        playbackLifecycle.reset();
         releaseWakeLock();
         stopSelf();
     }
@@ -386,7 +382,7 @@ public class AudioService extends MediaBrowserServiceCompat {
         // }
         releaseWakeLock();
         instance = null;
-        notificationCreated = false;
+        playbackLifecycle.reset();
     }
 
     public AudioServiceConfig getConfig() {
@@ -526,10 +522,8 @@ public class AudioService extends MediaBrowserServiceCompat {
             }
         }
         this.compactActionIndices = compactActionIndices;
-        boolean wasPlaying = this.playing;
-        AudioProcessingState oldProcessingState = this.processingState;
-        this.processingState = processingState;
-        this.playing = playing;
+        final AudioServicePlaybackLifecycle.Transition transition =
+            playbackLifecycle.onSetState(processingState, playing, notificationChanged);
         this.repeatMode = repeatMode;
         this.shuffleMode = shuffleMode;
 
@@ -562,16 +556,15 @@ public class AudioService extends MediaBrowserServiceCompat {
         mediaSession.setShuffleMode(shuffleMode);
         mediaSession.setCaptioningEnabled(captioningEnabled);
 
-        if (!wasPlaying && playing) {
+        if (transition.enterPlaying) {
             enterPlayingState();
-        } else if (wasPlaying && !playing) {
+        } else if (transition.exitPlaying) {
             exitPlayingState();
         }
 
-        if (oldProcessingState != AudioProcessingState.idle && processingState == AudioProcessingState.idle) {
-            // TODO: Handle completed state as well?
+        if (transition.stopService) {
             stop();
-        } else if (processingState != AudioProcessingState.idle && notificationChanged) {
+        } else if (transition.updateNotification) {
             updateNotification();
         }
     }
@@ -605,12 +598,12 @@ public class AudioService extends MediaBrowserServiceCompat {
     }
 
     public int getPlaybackState() {
-        switch (processingState) {
+        switch (playbackLifecycle.getProcessingState()) {
         case idle: return PlaybackStateCompat.STATE_NONE;
         case loading: return PlaybackStateCompat.STATE_CONNECTING;
         case buffering: return PlaybackStateCompat.STATE_BUFFERING;
-        case ready: return playing ? PlaybackStateCompat.STATE_PLAYING : PlaybackStateCompat.STATE_PAUSED;
-        case completed: return playing ? PlaybackStateCompat.STATE_PLAYING : PlaybackStateCompat.STATE_PAUSED;
+        case ready: return playbackLifecycle.isPlaying() ? PlaybackStateCompat.STATE_PLAYING : PlaybackStateCompat.STATE_PAUSED;
+        case completed: return playbackLifecycle.isPlaying() ? PlaybackStateCompat.STATE_PLAYING : PlaybackStateCompat.STATE_PAUSED;
         case error: return PlaybackStateCompat.STATE_ERROR;
         default: return PlaybackStateCompat.STATE_NONE;
         }
@@ -703,7 +696,7 @@ public class AudioService extends MediaBrowserServiceCompat {
     }
 
     private void updateNotification() {
-        if (notificationCreated) {
+        if (playbackLifecycle.isNotificationCreated()) {
             getNotificationManager().notify(NOTIFICATION_ID, buildNotification());
         }
     }
@@ -727,26 +720,26 @@ public class AudioService extends MediaBrowserServiceCompat {
 
     private void internalStartForeground() {
         startForeground(NOTIFICATION_ID, buildNotification());
-        notificationCreated = true;
+        playbackLifecycle.markNotificationCreated();
     }
 
     private void acquireWakeLock() {
-        if (!wakeLock.isHeld())
+        if (wakeLock != null && !wakeLock.isHeld())
             wakeLock.acquire();
     }
 
     private void releaseWakeLock() {
-        if (wakeLock.isHeld())
+        if (wakeLock != null && wakeLock.isHeld())
             wakeLock.release();
     }
 
     private void activateMediaSession() {
-        if (!mediaSession.isActive())
+        if (mediaSession != null && !mediaSession.isActive())
             mediaSession.setActive(true);
     }
 
     private void deactivateMediaSession() {
-        if (mediaSession.isActive()) {
+        if (mediaSession != null && mediaSession.isActive()) {
             mediaSession.setActive(false);
         }
         // Force cancellation of the notification

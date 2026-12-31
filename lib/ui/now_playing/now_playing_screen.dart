@@ -10,6 +10,8 @@ import 'package:lirvelo/l10n/app_strings.dart';
 import 'package:lirvelo/library/library_controller.dart'
     show libraryJumpTargetProvider;
 import 'package:lirvelo/library/library_refresh.dart';
+import 'package:lirvelo/library/playlist_sort_mode.dart'
+    show FavoritesCustomOrderPrefs;
 import 'package:lirvelo/playback/playback_controller.dart';
 import 'package:lirvelo/playback/queue_manager.dart';
 import 'package:lirvelo/settings/app_settings_controller.dart';
@@ -59,7 +61,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
   int _favoriteChanges = 0;
   Future<void> _favoriteWrites = Future.value();
   int? _lastCheckedTrackId;
-  NowPlayingCoverKey? _lastCoverRevision;
+  (NowPlayingCoverKey?, Object?)? _lastCoverRevision;
   int _coverGeneration = 0;
   NowPlayingMeshPalette? _palette;
   NowPlayingStyle? _lastNotifiedStyle;
@@ -103,8 +105,15 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
   }
 
   void _endDrag(DragEndDetails details) {
+    final dy = _verticalDelta;
+    _verticalDelta = 0;
     widget.onDragEnd?.call(details);
-    if (_verticalDelta < -52) _triggerSwipeUpAction(ref.read(stringsProvider));
+    if (dy < -52) _triggerSwipeUpAction(ref.read(stringsProvider));
+  }
+
+  void _cancelDrag() {
+    _verticalDelta = 0;
+    widget.onDragCancel?.call();
   }
 
   Future<void> _checkFavorite(int trackId, {bool refresh = false}) async {
@@ -140,6 +149,11 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
         dbPath: dbPath,
         trackId: trackId,
       );
+      if (isFav) {
+        unawaited(FavoritesCustomOrderPrefs.prependIds([trackId]));
+      } else {
+        unawaited(FavoritesCustomOrderPrefs.removeIds([trackId]));
+      }
       if (!mounted) return;
       ref.read(libraryRefreshProvider.notifier).playlistsChanged();
       if (_lastCheckedTrackId == trackId && _isFavorite != isFav) {
@@ -252,23 +266,21 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
         ? (coverPath, track?.fileModified)
         : null;
 
-    if (revision != _lastCoverRevision && (isForeground || revision == null)) {
-      _lastCoverRevision = revision;
+    final request = (revision, track?.id);
+    if (request != _lastCoverRevision && (isForeground || revision == null)) {
+      _lastCoverRevision = request;
       final generation = ++_coverGeneration;
       if (revision == null) {
         _palette = null;
       } else {
-        final cached = NowPlayingPaletteService.peekCached(revision);
-        if (cached != null) {
-          _palette = cached;
-        } else {
-          _palette = null;
-          NowPlayingPaletteService.extract(revision).then((extracted) {
-            if (mounted && generation == _coverGeneration) {
-              setState(() => _palette = extracted);
-            }
-          });
-        }
+        _palette = NowPlayingPaletteService.peekCached(revision);
+        NowPlayingPaletteService.extract(revision).then((extracted) {
+          if (mounted &&
+              generation == _coverGeneration &&
+              extracted != _palette) {
+            setState(() => _palette = extracted);
+          }
+        });
       }
     }
 
@@ -324,7 +336,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
       onDragStart: _startDrag,
       onDragUpdate: _updateDrag,
       onDragEnd: _endDrag,
-      onDragCancel: widget.onDragCancel,
+      onDragCancel: _cancelDrag,
       onArtworkLayoutChanged: widget.onArtworkLayoutChanged,
       artworkAnchor: widget.artworkAnchor,
     );
@@ -479,6 +491,9 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                               volume: volume,
                               isMuted: isMuted,
                               isForeground: isForeground,
+                              showGlow: showGlow,
+                              hasGlow: hasGlow,
+                              glowColor: glowColor,
                               controller: controller,
                               strings: strings,
                               tokens: tokens,
@@ -500,6 +515,9 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                             volume: volume,
                             isMuted: isMuted,
                             isForeground: isForeground,
+                            showGlow: showGlow,
+                            hasGlow: hasGlow,
+                            glowColor: glowColor,
                             controller: controller,
                             strings: strings,
                             tokens: tokens,
@@ -518,6 +536,25 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
     );
   }
 
+  List<BoxShadow> _classicArtworkShadows({
+    required LirveloThemeTokens tokens,
+    required bool showGlow,
+    required bool hasGlow,
+    required Color glowColor,
+  }) => [
+    if (showGlow && hasGlow)
+      BoxShadow(
+        color: glowColor.withValues(alpha: tokens.isLight ? 0.22 : 0.30),
+        blurRadius: 32,
+        offset: const Offset(0, 12),
+      ),
+    BoxShadow(
+      color: Colors.black.withValues(alpha: tokens.isLight ? 0.14 : 0.34),
+      blurRadius: 20,
+      offset: const Offset(0, 8),
+    ),
+  ];
+
   Widget _buildClassicPortrait({
     required BoxConstraints constraints,
     required String? coverPath,
@@ -533,31 +570,162 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
     required double volume,
     required bool isMuted,
     required bool isForeground,
+    required bool showGlow,
+    required bool hasGlow,
+    required Color glowColor,
     required PlaybackController controller,
     required AppStrings strings,
     required LirveloThemeTokens tokens,
     required NowPlayingViewActions actions,
   }) {
-    final artworkSize = math
-        .min(constraints.maxWidth - 48, constraints.maxHeight * .54)
-        .clamp(120.0, 440.0);
+    final safeHeight =
+        MediaQuery.sizeOf(context).height - MediaQuery.paddingOf(context).vertical;
+    final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+    final vinylCoverSide = nowPlayingVinylCoverSide(
+      width: constraints.maxWidth,
+      safeHeight: safeHeight,
+    );
+    final isShort =
+        isShortNowPlayingViewport(safeHeight, textScale) ||
+        constraints.maxHeight < 520;
+    final artworkShadows = _classicArtworkShadows(
+      tokens: tokens,
+      showGlow: showGlow,
+      hasGlow: hasGlow,
+      glowColor: glowColor,
+    );
+
+    if (_topTab == 1) {
+      return Column(
+        children: [
+          const Expanded(
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 24),
+              child: SyncedLyricsView(),
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 20, vertical: 2),
+            child: RepaintBoundary(child: IsolatedSeekBar()),
+          ),
+          NowPlayingTransportRow(
+            isPlaying: isPlaying,
+            isLoading: isLoading,
+            isShuffleEnabled: isShuffleEnabled,
+            repeatMode: repeatMode,
+            controller: controller,
+            strings: strings,
+            tokens: tokens,
+            ringedPlayButton: false,
+          ),
+          if (!isShort)
+            NowPlayingSwipeUpHint(
+              strings: strings,
+              tokens: tokens,
+              onTapQueue: actions.onShowQueueSheet,
+              onTriggerSwipeUp: actions.onTriggerSwipeUpAction,
+            ),
+          const SizedBox(height: 6),
+        ],
+      );
+    }
+
+    if (isShort) {
+      final shortCoverSide = math.min(
+        vinylCoverSide,
+        math.max(108.0, constraints.maxHeight * 0.34),
+      );
+      return Column(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: NowPlayingCoverGestureStage(
+                      artworkSize: shortCoverSide,
+                      coverPath: coverPath,
+                      cacheRevision: track?.fileModified.toInt() ?? 0,
+                      isPlaying: isPlaying,
+                      controller: controller,
+                      tokens: tokens,
+                      actions: actions,
+                      artworkShadows: artworkShadows,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  NowPlayingTrackMetaRow(
+                    title: title,
+                    artist: artist,
+                    album: album,
+                    track: track,
+                    isFavorite: _isFavorite,
+                    isForeground: isForeground,
+                    isPlaying: isPlaying,
+                    strings: strings,
+                    tokens: tokens,
+                    actions: actions,
+                  ),
+                  NowPlayingVolumeRow(
+                    volume: volume,
+                    isMuted: isMuted,
+                    controller: controller,
+                    strings: strings,
+                    tokens: tokens,
+                  ),
+                  if (formatInfo.isNotEmpty && tokens.showFormatBadges)
+                    NowPlayingFormatBadge(
+                      formatInfo: formatInfo,
+                      tokens: tokens,
+                    ),
+                  const SizedBox(height: 2),
+                  NowPlayingSwipeUpHint(
+                    strings: strings,
+                    tokens: tokens,
+                    onTapQueue: actions.onShowQueueSheet,
+                    onTriggerSwipeUp: actions.onTriggerSwipeUpAction,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 20, vertical: 2),
+            child: RepaintBoundary(child: IsolatedSeekBar()),
+          ),
+          NowPlayingTransportRow(
+            isPlaying: isPlaying,
+            isLoading: isLoading,
+            isShuffleEnabled: isShuffleEnabled,
+            repeatMode: repeatMode,
+            controller: controller,
+            strings: strings,
+            tokens: tokens,
+            ringedPlayButton: false,
+          ),
+          const SizedBox(height: 6),
+        ],
+      );
+    }
 
     return Column(
       children: [
         Expanded(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: _topTab == 1
-                ? const SyncedLyricsView()
-                : NowPlayingCoverGestureStage(
-                    artworkSize: artworkSize,
-                    coverPath: coverPath,
-                    cacheRevision: track?.fileModified.toInt() ?? 0,
-                    isPlaying: isPlaying,
-                    controller: controller,
-                    tokens: tokens,
-                    actions: actions,
-                  ),
+            child: NowPlayingCoverGestureStage(
+              artworkSize: vinylCoverSide,
+              coverPath: coverPath,
+              cacheRevision: track?.fileModified.toInt() ?? 0,
+              isPlaying: isPlaying,
+              controller: controller,
+              tokens: tokens,
+              actions: actions,
+              artworkShadows: artworkShadows,
+            ),
           ),
         ),
         ConstrainedBox(
@@ -579,6 +747,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                   track: track,
                   isFavorite: _isFavorite,
                   isForeground: isForeground,
+                  isPlaying: isPlaying,
                   strings: strings,
                   tokens: tokens,
                   actions: actions,
@@ -595,24 +764,19 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                   controller: controller,
                   strings: strings,
                   tokens: tokens,
-                ),
-                NowPlayingVolumeRow(
-                  volume: volume,
-                  isMuted: isMuted,
-                  controller: controller,
-                  strings: strings,
-                  tokens: tokens,
+                  ringedPlayButton: false,
                 ),
                 if (formatInfo.isNotEmpty && tokens.showFormatBadges)
                   NowPlayingFormatBadge(formatInfo: formatInfo, tokens: tokens),
-                const SizedBox(height: 4),
+                const SizedBox(height: 2),
                 NowPlayingSwipeUpHint(
                   strings: strings,
                   tokens: tokens,
+                  plain: true,
                   onTapQueue: actions.onShowQueueSheet,
                   onTriggerSwipeUp: actions.onTriggerSwipeUpAction,
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
               ],
             ),
           ),
@@ -636,14 +800,23 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
     required double volume,
     required bool isMuted,
     required bool isForeground,
+    required bool showGlow,
+    required bool hasGlow,
+    required Color glowColor,
     required PlaybackController controller,
     required AppStrings strings,
     required LirveloThemeTokens tokens,
     required NowPlayingViewActions actions,
   }) {
     final artworkSize = math
-        .min(constraints.maxWidth * 0.36, constraints.maxHeight - 32)
-        .clamp(140.0, 260.0);
+        .min(constraints.maxWidth * 0.34, constraints.maxHeight - 24)
+        .clamp(96.0, 260.0);
+    final artworkShadows = _classicArtworkShadows(
+      tokens: tokens,
+      showGlow: showGlow,
+      hasGlow: hasGlow,
+      glowColor: glowColor,
+    );
 
     return Row(
       children: [
@@ -661,6 +834,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                     controller: controller,
                     tokens: tokens,
                     actions: actions,
+                    artworkShadows: artworkShadows,
                   ),
           ),
         ),
@@ -678,6 +852,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                   track: track,
                   isFavorite: _isFavorite,
                   isForeground: isForeground,
+                  isPlaying: isPlaying,
                   strings: strings,
                   tokens: tokens,
                   actions: actions,
@@ -692,6 +867,7 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                   controller: controller,
                   strings: strings,
                   tokens: tokens,
+                  ringedPlayButton: true,
                 ),
                 NowPlayingVolumeRow(
                   volume: volume,

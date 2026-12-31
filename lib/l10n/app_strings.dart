@@ -1,6 +1,7 @@
 import 'package:lirvelo/core/app_version.dart';
 import 'package:lirvelo/settings/app_settings_controller.dart'
-    show NowPlayingStyle;
+    show NowPlayingBgEffect, NowPlayingStyle;
+import 'package:lirvelo/theme/lirvelo_theme_tokens.dart' show ProgressBarStyle;
 
 import 'dart:ui' as ui;
 
@@ -451,6 +452,8 @@ class AppStrings {
   String get seekbarThinLine => isTurkish ? 'İnce Çizgi' : 'Thin Line';
   String get seekbarSquiggly => isTurkish ? 'Dalgalı' : 'Squiggly';
   String get seekbarSegmented => isTurkish ? 'Parçalı' : 'Segmented';
+  String get seekbarAnalogRuler =>
+      isTurkish ? 'Analog Cetvel' : 'Analog Ruler';
   String get nowPlayingSwipeUpTitle =>
       isTurkish ? 'Yukarı kaydırma hareketi' : 'Swipe-up gesture';
   String get nowPlayingSwipeUpQueue =>
@@ -1163,6 +1166,8 @@ class AppStrings {
   String get alignCenter => isTurkish ? 'Orta' : 'Center';
   String get lyricsAutoScrollTitle =>
       isTurkish ? 'Otomatik Kaydırma' : 'Auto-Scroll';
+  String get lyricsReturnToActive =>
+      isTurkish ? 'Aktif satıra dön' : 'Return to active line';
   String get downloadAllLyricsTitle =>
       isTurkish ? 'Tüm Sözleri İndir' : 'Download All Lyrics';
   String get coverCacheDbTitle =>
@@ -1192,6 +1197,18 @@ class AppStrings {
   String hiddenDuplicatesCount(int count) => isTurkish
       ? '$count yinelenen kopya gizlendi'
       : '$count duplicate ${count == 1 ? 'copy' : 'copies'} hidden';
+  String hiddenDuplicatesShort(int count) => isTurkish
+      ? '$count yinelenen kayıt'
+      : '$count ${count == 1 ? 'duplicate' : 'duplicates'}';
+
+  String get settingsSectionMusic => isTurkish ? 'MÜZİK' : 'MUSIC';
+  String get settingsSectionApp => isTurkish ? 'UYGULAMA' : 'APP';
+  String get settingsOnlineAccessSummary => isTurkish
+      ? 'Şarkı sözleri, kapaklar ve listeler'
+      : 'Lyrics, cover art & playlists';
+  String get settingsBackupShortSummary =>
+      isTurkish ? 'JSON yedekleri ve önbellek' : 'JSON backups & cache';
+  String get settingsAboutTrailing => 'v$lirveloVersion · GPL-3.0';
 
   String get settingsCategoryAppearance =>
       isTurkish ? 'Görünüm ve Tema' : 'Appearance & Themes';
@@ -1265,10 +1282,8 @@ class AppStrings {
       isTurkish ? 'GitHub Deposu' : 'GitHub Repository';
   String get openLinkFailed =>
       isTurkish ? 'Bağlantı açılamadı' : 'Could not open link';
-  String get copyLinkAction =>
-      isTurkish ? 'Bağlantıyı Kopyala' : 'Copy Link';
-  String get linkCopied =>
-      isTurkish ? 'Bağlantı kopyalandı' : 'Link copied';
+  String get copyLinkAction => isTurkish ? 'Bağlantıyı Kopyala' : 'Copy Link';
+  String get linkCopied => isTurkish ? 'Bağlantı kopyalandı' : 'Link copied';
   String lyricsRomajiCycleTooltip(String modeLabel) =>
       isTurkish ? 'Okunuş: $modeLabel' : 'Transliteration: $modeLabel';
   String get onboardingSupportFootnote => isTurkish
@@ -1294,6 +1309,8 @@ class AppStrings {
   String get emptyPlaylistHint => isTurkish
       ? 'Bu çalma listesinde henüz şarkı yok'
       : 'No tracks in this playlist yet';
+  String get addTracksToPlaylistAction =>
+      isTurkish ? 'Şarkı Ekle' : 'Add Tracks';
   String get playShort => isTurkish ? 'Oynat' : 'Play';
 
   String get excludeFolderDialogTitle =>
@@ -1519,6 +1536,7 @@ class AppStrings {
   String get desktopSeeAllQueue => isTurkish ? 'Tümünü gör' : 'See all';
   String get desktopViewLyrics => isTurkish ? 'Sözleri aç' : 'Open lyrics';
   String get desktopCollapsePanel => isTurkish ? 'Daralt' : 'Collapse';
+  String get desktopPlayerLabel => isTurkish ? 'ŞİMDİ ÇALIYOR' : 'NOW PLAYING';
   String get desktopPlayingPanel => isTurkish ? 'Şimdi çalan' : 'Now playing';
   String get desktopOpenPlayingPanel =>
       isTurkish ? 'Şimdi çalan panelini aç' : 'Show now playing panel';
@@ -1552,6 +1570,12 @@ class AppStrings {
   String get desktopProgressWave => isTurkish ? 'Dalga' : 'Wave';
   String get desktopProgressSquiggle => isTurkish ? 'Kıvrımlı' : 'Squiggle';
   String get desktopProgressSegmented => isTurkish ? 'Parçalı' : 'Segmented';
+  String get desktopProgressRuler => isTurkish ? 'Cetvel' : 'Ruler';
+  String get liquidGlassTitle =>
+      isTurkish ? 'Sıvı Cam Yüzeyler' : 'Liquid Glass Surfaces';
+  String get liquidGlassSubtitle => isTurkish
+      ? 'Yüzen çubuk ve kaplama panellerinde isteğe bağlı yarı saydam cam efekti'
+      : 'Optional translucent glass effect on floating chrome and overlay panels';
   String get desktopAnimNormal => isTurkish ? 'Normal' : 'Normal';
   String get desktopAnimOff => isTurkish ? 'Kapalı' : 'Off';
   String get desktopSkipIntervalTitle =>
@@ -1561,6 +1585,7 @@ class AppStrings {
   String get desktopLyricsAlignLeft => isTurkish ? 'Sol' : 'Left';
   String get desktopLyricsAlignCenter => isTurkish ? 'Orta' : 'Center';
   String get desktopTabLyricsShort => isTurkish ? 'Sözler' : 'Lyrics';
+  String get desktopCoverTab => isTurkish ? 'Kapak' : 'Cover';
   String get desktopTabQueueShort => isTurkish ? 'Sıra' : 'Queue';
   String get desktopSettingsCategoryAboutShort =>
       isTurkish ? 'Hakkında' : 'About';
@@ -1591,13 +1616,108 @@ class AppStrings {
       ? 'Mobil ve masaüstü oynatma ekranı için görsel sahne seçin'
       : 'Choose the visual stage for mobile and desktop playback';
 
+  // Appearance & Surface Finish (v1.7.0 Phase 7A)
+  String get surfaceFinishTitle =>
+      isTurkish ? 'Yüzey Dokusu' : 'Surface Finish';
+  String get surfaceFinishMatte => isTurkish ? 'Mat' : 'Matte';
+  String get surfaceFinishGlass => isTurkish ? 'Sıvı Cam' : 'Liquid Glass';
+  String get dynamicCoverPaletteNote => isTurkish
+      ? 'Seçili Sanzo Wada paleti temel ve yedek renk olarak kalır; Dinamik Kapak Teması açıkken vurgu ve yüzey tonları aktif kapağa uyarlanır, kapalıyken renk çıkarımı yapılmaz.'
+      : 'Your selected Sanzo Wada palette stays the base and fallback; when Dynamic Cover Theme is on, accents and surfaces adapt to the active cover, and zero color extraction runs when off.';
+  String get nowPlayingBgSubtitle => isTurkish
+      ? 'Şimdi Çalınıyor arka planındaki atmosferik parlaklık yoğunluğu (Dinamik Kapak Temasından bağımsızdır).'
+      : 'Ambient glow intensity behind Now Playing (independent of Dynamic Cover Theme).';
+
+  // Accessibility & Empty/Error Recovery (v1.7.0 Phase 1B + 7B)
+  String get clearSearchTooltip =>
+      isTurkish ? 'Aramayı temizle' : 'Clear search';
+  String get refreshTooltip => isTurkish ? 'Yenile' : 'Refresh';
+  String get addExcludedFolderTooltip =>
+      isTurkish ? 'Hariç tutulan klasör ekle' : 'Add excluded folder';
+  String get rescanLibraryAction =>
+      isTurkish ? 'Kitaplığı yeniden tara' : 'Rescan library';
+  String get lyricsOfflineConsentHint => isTurkish
+      ? 'Çevrimiçi arama kapalı. Sözleri yerel olarak yapıştırabilir veya çevrimiçi arama izni verebilirsiniz.'
+      : 'Online search is off. You can paste lyrics locally or grant consent to search online.';
+
+  String get playerStyleSheetTitle =>
+      isTurkish ? 'Oynatıcı stili' : 'Player style';
+  String get queueEmptyUpcoming =>
+      isTurkish ? 'Sırada başka şarkı yok' : 'No upcoming tracks';
+  String get queueClearUpcoming =>
+      isTurkish ? 'Sıradakileri temizle' : 'Clear upcoming';
+  String get removeFromFavorites =>
+      isTurkish ? 'Favorilerden çıkar' : 'Remove from favorites';
+  String removedTracksFromFavorites(int count) => isTurkish
+      ? '$count şarkı favorilerden çıkarıldı'
+      : 'Removed $count ${count == 1 ? 'track' : 'tracks'} from favorites';
+  String get selectTracksAction => isTurkish ? 'Parça seç' : 'Select tracks';
+  String get searchInPlaylistHint =>
+      isTurkish ? 'Listede ara...' : 'Search in list...';
+  String get playlistSearchNoMatches =>
+      isTurkish ? 'Eşleşen şarkı bulunamadı' : 'No matching tracks';
+
+  // Wave 3 (Boards 08–14)
+  String get interfaceMotionTitle =>
+      isTurkish ? 'Arayüz ve hareket' : 'Interface & motion';
+  String get interfaceMotionSubtitle =>
+      isTurkish ? 'Yoğunluk, yazı ve animasyon' : 'Density, text & animation';
+  String get settingsGroupLayout => isTurkish ? 'Düzen' : 'Layout';
+  String get settingsGroupMotion => isTurkish ? 'Hareket' : 'Motion';
+  String get surfaceAndGlowTitle =>
+      isTurkish ? 'Yüzey ve ışık' : 'Surface & glow';
+  String get coverGlowIndependentNote => isTurkish
+      ? 'Kapak ışığı, dinamik temadan bağımsızdır.'
+      : 'Cover glow is independent of dynamic theme.';
+  String get settingsGroupEqualizer => isTurkish ? 'Ekolayzer' : 'Equalizer';
+  String get storageCoversLegend => isTurkish ? 'Kapaklar' : 'Covers';
+  String get storageDatabaseLegend => isTurkish ? 'Veritabanı' : 'Database';
+  String get onboardingStartButton => isTurkish ? 'Başla' : 'Start';
+  String get onboardingStep1Header =>
+      isTurkish ? 'Dil ve palet' : 'Language & palette';
+  String get onboardingSummaryRomaji =>
+      isTurkish ? 'Romaji / Latin okunuş' : 'Romaji / Latin reading';
+
+  String progressBarStyleLabel(ProgressBarStyle style) => switch (style) {
+    ProgressBarStyle.thinLine => seekbarThinLine,
+    ProgressBarStyle.waveform => seekbarWaveform,
+    ProgressBarStyle.squiggly => seekbarSquiggly,
+    ProgressBarStyle.segmented => seekbarSegmented,
+    ProgressBarStyle.analogRuler => seekbarAnalogRuler,
+  };
+
+  String nowPlayingBgLabel(NowPlayingBgEffect effect) => switch (effect) {
+    NowPlayingBgEffect.off => modeOff,
+    NowPlayingBgEffect.subtle => nowPlayingBgSubtle,
+    NowPlayingBgEffect.rich => nowPlayingBgRich,
+  };
+
+  String formatPlaybackSpeedBadge(double speed) {
+    final text = (speed * 10 == (speed * 10).roundToDouble())
+        ? speed.toStringAsFixed(1)
+        : speed.toStringAsFixed(2);
+    return isTurkish ? '${text.replaceAll('.', ',')}×' : '${text}x';
+  }
+
+  String nowPlayingStyleShortDesc(NowPlayingStyle style) => switch (style) {
+    NowPlayingStyle.classic => isTurkish ? 'Kapak ve plak' : 'Cover and vinyl',
+    NowPlayingStyle.fullBleed =>
+      isTurkish ? 'Kenardan kenara' : 'Edge-to-edge art',
+    NowPlayingStyle.minimalFocus =>
+      isTurkish ? 'Sade kontroller' : 'Clean controls',
+    NowPlayingStyle.lyricsFirst =>
+      isTurkish ? 'Öncelik sözlerde' : 'Lyrics front and center',
+    NowPlayingStyle.ambientMesh =>
+      isTurkish ? 'Kapaktan gelen renkler' : 'Colors from the cover',
+  };
+
   String nowPlayingStyleName(NowPlayingStyle style) => switch (style) {
     NowPlayingStyle.classic => isTurkish ? 'Klasik Plak' : 'Classic',
     NowPlayingStyle.fullBleed => isTurkish ? 'Tam Ekran Kapak' : 'Full-Bleed',
     NowPlayingStyle.minimalFocus =>
       isTurkish ? 'Minimal Odak' : 'Minimal Focus',
     NowPlayingStyle.lyricsFirst => isTurkish ? 'Söz Odaklı' : 'Lyrics-First',
-    NowPlayingStyle.ambientMesh => isTurkish ? 'Ambiyans Ağ' : 'Ambient Mesh',
+    NowPlayingStyle.ambientMesh => isTurkish ? 'Ambiyans Ağı' : 'Ambient Mesh',
   };
 
   String nowPlayingStyleDesc(NowPlayingStyle style) => switch (style) {

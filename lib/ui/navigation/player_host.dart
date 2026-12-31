@@ -1,7 +1,9 @@
 import 'package:lirvelo/ui/components/artwork_flow.dart';
 
+import 'dart:async' show scheduleMicrotask;
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
@@ -12,6 +14,24 @@ import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:lirvelo/ui/components/artwork_thumbnail.dart';
 import 'package:lirvelo/ui/mini_player/floating_mini_player.dart';
 import 'package:lirvelo/ui/now_playing/now_playing_screen.dart';
+
+class PlayerHostProgress extends InheritedWidget {
+  const PlayerHostProgress({
+    super.key,
+    required this.progress,
+    required super.child,
+  });
+
+  final ValueListenable<double> progress;
+
+  static ValueListenable<double>? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<PlayerHostProgress>()
+      ?.progress;
+
+  @override
+  bool updateShouldNotify(PlayerHostProgress oldWidget) =>
+      oldWidget.progress != progress;
+}
 
 class PlayerHost extends ConsumerStatefulWidget {
   const PlayerHost({
@@ -46,9 +66,16 @@ class _PlayerHostState extends ConsumerState<PlayerHost>
   int _generation = 0;
   bool _dragging = false;
   int? _heldPointer;
+  int _activePointers = 0;
   bool _back = false;
   double _dragStartTarget = 0;
   double _target = 0;
+  double _pointerMaxDx = 0;
+  double _dragTotalDy = 0;
+  Offset? _pointerDownPos;
+  bool _dragAxisLockedVertical = false;
+  bool _dragRejectedHorizontal = false;
+  bool _dragPointerVerified = false;
 
   @override
   void initState() {
@@ -134,13 +161,13 @@ class _PlayerHostState extends ConsumerState<PlayerHost>
             )
             .orCancel;
       } else {
-        final duration = _motion.durationContainer;
+        final duration = target == 1
+            ? _motion.playerExpansion
+            : _motion.playerCollapse;
         await _progress
             .animateTo(
               target,
-              duration: _motion.spatialMotionEnabled
-                  ? duration
-                  : _motion.reducedDissolve(duration),
+              duration: duration * (target - _progress.value).abs(),
               curve: !_motion.spatialMotionEnabled
                   ? Curves.linear
                   : target == 1
@@ -181,13 +208,47 @@ class _PlayerHostState extends ConsumerState<PlayerHost>
     _heldPointer = null;
     _interrupt();
     _offDragProgress = 0;
+    final startDx = _pointerDownPos != null
+        ? (details.globalPosition.dx - _pointerDownPos!.dx).abs()
+        : 0.0;
+    if (startDx > _pointerMaxDx) _pointerMaxDx = startDx;
+    _dragTotalDy = 0;
+    _dragAxisLockedVertical = false;
+    _dragRejectedHorizontal = false;
     _dragStartTarget = _target;
     _dragging = true;
   }
 
   double _offDragProgress = 0;
   void _update(DragUpdateDetails details) {
-    if (!_dragging) return;
+    if (!_dragging || _dragRejectedHorizontal) return;
+    _dragTotalDy += details.delta.dy;
+    if (_pointerDownPos != null && !_dragAxisLockedVertical) {
+      final dx = (details.globalPosition.dx - _pointerDownPos!.dx).abs();
+      if (dx > _pointerMaxDx) _pointerMaxDx = dx;
+    }
+    if (!_dragAxisLockedVertical) {
+      final absDx = _pointerMaxDx;
+      final absDy = _dragTotalDy.abs();
+      if (absDx >= 6.0 && absDy <= absDx * 1.35) {
+        _dragRejectedHorizontal = true;
+        if (_progress.value != _dragStartTarget) {
+          _settle(_dragStartTarget, velocity: 0);
+        }
+        return;
+      }
+      if (absDy > absDx * 1.35 && absDy > 14.0) {
+        _dragAxisLockedVertical = true;
+        final delta = -_dragTotalDy / _travel;
+        if (_motion.speed == AnimationSpeed.off) {
+          _offDragProgress = (_offDragProgress + delta).clamp(-1, 1);
+        } else {
+          _progress.value = (_progress.value + delta).clamp(0, 1);
+        }
+        return;
+      }
+      return;
+    }
     final delta = -details.delta.dy / _travel;
     if (_motion.speed == AnimationSpeed.off) {
       _offDragProgress = (_offDragProgress + delta).clamp(-1, 1);
@@ -198,6 +259,15 @@ class _PlayerHostState extends ConsumerState<PlayerHost>
 
   void _end(DragEndDetails details) {
     if (!_dragging) return;
+    final rejected = _dragRejectedHorizontal;
+    _dragTotalDy = 0;
+    _dragAxisLockedVertical = false;
+    _dragRejectedHorizontal = false;
+    if (rejected) {
+      _offDragProgress = 0;
+      _settle(_dragStartTarget, velocity: 0);
+      return;
+    }
     final velocity = -details.velocity.pixelsPerSecond.dy / _travel;
     final p = (_progress.value + _offDragProgress).clamp(0.0, 1.0);
     _offDragProgress = 0;
@@ -208,9 +278,17 @@ class _PlayerHostState extends ConsumerState<PlayerHost>
   }
 
   void _cancel() {
-    if (!_dragging) return;
-    _offDragProgress = 0;
-    _settle(_dragStartTarget, velocity: 0);
+    if (_dragging) {
+      _dragTotalDy = 0;
+      _dragAxisLockedVertical = false;
+      _dragRejectedHorizontal = false;
+      _offDragProgress = 0;
+      _settle(_dragStartTarget, velocity: 0);
+    } else if (!_back &&
+        !_progress.isAnimating &&
+        (_progress.value - _target).abs() > 0.0001) {
+      _settle(_target, velocity: 0);
+    }
   }
 
   @override
@@ -245,27 +323,86 @@ class _PlayerHostState extends ConsumerState<PlayerHost>
   }
 
   void _releaseHold(PointerEvent event) {
-    if (_heldPointer == event.pointer) _settle(_target, velocity: 0);
+    _activePointers = math.max(0, _activePointers - 1);
+    if (_activePointers == 0) {
+      _pointerDownPos = null;
+      _pointerMaxDx = 0;
+      _dragPointerVerified = false;
+    }
+    if (_heldPointer == event.pointer) {
+      _settle(_target, velocity: 0);
+    } else if (_activePointers == 0) {
+      scheduleMicrotask(() {
+        if (!mounted || _activePointers != 0 || _back) return;
+        if (_dragging) {
+          final useStart = !_dragAxisLockedVertical || _dragRejectedHorizontal;
+          _dragging = false;
+          _dragTotalDy = 0;
+          _dragAxisLockedVertical = false;
+          _dragRejectedHorizontal = false;
+          _offDragProgress = 0;
+          _settle(
+            useStart ? _dragStartTarget : (_progress.value >= 0.5 ? 1.0 : 0.0),
+            velocity: 0,
+          );
+        } else if (!_progress.isAnimating &&
+            _progress.value > 0.0 &&
+            _progress.value < 1.0) {
+          _settle(_progress.value >= 0.5 ? 1.0 : 0.0, velocity: 0);
+        }
+      });
+    }
   }
 
-  Widget _gesture(Widget child) => Listener(
+  Widget _holdListener(Widget child) => Listener(
     onPointerDown: (event) {
+      _activePointers++;
+      if (_activePointers == 1) {
+        _pointerDownPos = event.position;
+        _pointerMaxDx = 0;
+        _dragPointerVerified = false;
+      }
       if (_progress.isAnimating && _heldPointer == null) {
         _interrupt();
         _heldPointer = event.pointer;
       }
     },
+    onPointerMove: (event) {
+      final start = _pointerDownPos;
+      if (start != null && _activePointers == 1) {
+        final absDx = (event.position.dx - start.dx).abs();
+        final absDy = (event.position.dy - start.dy).abs();
+        if (absDx > _pointerMaxDx) _pointerMaxDx = absDx;
+        if (!_dragPointerVerified) {
+          if (absDx >= 6.0 && absDy <= absDx * 1.35) {
+            _dragRejectedHorizontal = true;
+            _dragAxisLockedVertical = false;
+            _offDragProgress = 0;
+            if (_dragging && _progress.value != _dragStartTarget) {
+              _progress.value = _dragStartTarget;
+            }
+          } else if (absDy > absDx * 1.35 && absDy > 14.0) {
+            _dragPointerVerified = true;
+          }
+        }
+      }
+    },
     onPointerUp: _releaseHold,
     onPointerCancel: _releaseHold,
-    child: GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      dragStartBehavior: DragStartBehavior.down,
-      onVerticalDragStart: _start,
-      onVerticalDragUpdate: _update,
-      onVerticalDragEnd: _end,
-      onVerticalDragCancel: _cancel,
-      child: child,
-    ),
+    child: child,
+  );
+
+  Widget _verticalDragGesture(
+    Widget child, {
+    required HitTestBehavior behavior,
+  }) => GestureDetector(
+    behavior: behavior,
+    dragStartBehavior: DragStartBehavior.start,
+    onVerticalDragStart: _start,
+    onVerticalDragUpdate: _update,
+    onVerticalDragEnd: _end,
+    onVerticalDragCancel: _cancel,
+    child: child,
   );
 
   @override
@@ -276,12 +413,13 @@ class _PlayerHostState extends ConsumerState<PlayerHost>
     final tokens = LirveloThemeTokens.of(context);
     final mini = AnimatedBuilder(
       animation: _progress,
-      child: _gesture(
+      child: _verticalDragGesture(
         FloatingMiniPlayer(
           dockAnchor: _dock,
           artworkAnchor: _miniArt,
           onOpen: () => _settle(1),
         ),
+        behavior: HitTestBehavior.opaque,
       ),
       builder: (_, child) => Opacity(
         opacity:
@@ -325,6 +463,7 @@ class _PlayerHostState extends ConsumerState<PlayerHost>
             final p = _progress.value;
             final active =
                 p > 0 || _back || (_dragging && _dragStartTarget == 1);
+            final shellCovered = p >= 1.0 && !_dragging && !_back;
             final spatial = _motion.spatialMotionEnabled;
             final dock =
                 _bounds(_dock) ?? Rect.fromLTWH(0, full.bottom, full.width, 0);
@@ -341,13 +480,23 @@ class _PlayerHostState extends ConsumerState<PlayerHost>
                   widget.onShellBack();
                 }
               },
-              child: Stack(
-                key: _stack,
-                fit: StackFit.expand,
-                children: [
-                  ExcludeSemantics(
-                    excluding: active,
-                    child: IgnorePointer(ignoring: active, child: shell),
+              child: _holdListener(
+                Stack(
+                  key: _stack,
+                  fit: StackFit.expand,
+                  children: [
+                  TickerMode(
+                    enabled: !shellCovered,
+                    child: ExcludeSemantics(
+                      excluding: active,
+                      child: IgnorePointer(
+                        ignoring: active,
+                        child: PlayerHostProgress(
+                          progress: _progress,
+                          child: shell,
+                        ),
+                      ),
+                    ),
                   ),
                   if (active) ...[
                     ColoredBox(
@@ -369,26 +518,35 @@ class _PlayerHostState extends ConsumerState<PlayerHost>
                     ),
                   ],
                   if (active)
-                    _gesture(
+                    _verticalDragGesture(
                       ExcludeSemantics(
                         excluding: opacity < 1,
                         child: IgnorePointer(
                           ignoring: opacity < 1,
-                          child: ClipRRect(
-                            clipper: _PlayerClip(container, surfaceRadius),
-                            child: Opacity(
-                              opacity: opacity,
-                              child: Transform.translate(
-                                offset: Offset(
-                                  0,
-                                  spatial ? 14 * (1 - opacity) : 0,
+                          child:
+                              p >= 1.0 &&
+                                  surfaceRadius == 0.0 &&
+                                  container == full
+                              ? child
+                              : ClipRRect(
+                                  clipper: _PlayerClip(
+                                    container,
+                                    surfaceRadius,
+                                  ),
+                                  child: Opacity(
+                                    opacity: opacity,
+                                    child: Transform.translate(
+                                      offset: Offset(
+                                        0,
+                                        spatial ? 14 * (1 - opacity) : 0,
+                                      ),
+                                      child: child,
+                                    ),
+                                  ),
                                 ),
-                                child: child,
-                              ),
-                            ),
-                          ),
                         ),
                       ),
+                      behavior: HitTestBehavior.translucent,
                     ),
                   Positioned.fill(
                     child: IgnorePointer(
@@ -404,7 +562,7 @@ class _PlayerHostState extends ConsumerState<PlayerHost>
                           children: [
                             ClipRRect(
                               key: const Key('persistent_player_artwork'),
-                              clipper: _ArtworkClip(
+                              clipper: PlayerArtworkClip(
                                 reclip: _artworkLayout,
                                 mini: () => _bounds(_miniArt),
                                 full: () => _bounds(_fullArt),
@@ -419,7 +577,7 @@ class _PlayerHostState extends ConsumerState<PlayerHost>
                             // one thumbnail configuration and the same cached image stream.
                             if (!spatial && p > 0 && p < 1)
                               ClipRRect(
-                                clipper: _ArtworkClip(
+                                clipper: PlayerArtworkClip(
                                   reclip: _artworkLayout,
                                   mini: () => _bounds(_miniArt),
                                   full: () => null,
@@ -436,6 +594,7 @@ class _PlayerHostState extends ConsumerState<PlayerHost>
                     ),
                   ),
                 ],
+                ),
               ),
             );
           },
@@ -458,8 +617,9 @@ class _PlayerClip extends CustomClipper<RRect> {
       oldClipper.rect != rect || oldClipper.radius != radius;
 }
 
-class _ArtworkClip extends CustomClipper<RRect> {
-  const _ArtworkClip({
+@visibleForTesting
+class PlayerArtworkClip extends CustomClipper<RRect> {
+  const PlayerArtworkClip({
     required super.reclip,
     required this.mini,
     required this.full,
@@ -489,5 +649,9 @@ class _ArtworkClip extends CustomClipper<RRect> {
   }
 
   @override
-  bool shouldReclip(_ArtworkClip oldClipper) => true;
+  bool shouldReclip(PlayerArtworkClip oldClipper) =>
+      oldClipper.progress != progress ||
+      oldClipper.spatial != spatial ||
+      oldClipper.smallRadius != smallRadius ||
+      oldClipper.largeRadius != largeRadius;
 }

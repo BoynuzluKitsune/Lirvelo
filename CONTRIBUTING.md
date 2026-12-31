@@ -29,10 +29,10 @@ flutter_rust_bridge_codegen generate
 ## Checks Before Opening a PR
 
 ```bash
-cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
-cargo test --manifest-path rust/Cargo.toml
-flutter analyze lib test
-flutter test --reporter compact
+cargo clippy --locked --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+cargo test --locked --manifest-path rust/Cargo.toml
+flutter analyze --no-pub lib test integration_test test_driver
+flutter test --no-pub --reporter compact
 ```
 
 Keep PRs small and focused, add tests for bug fixes or new behavior, and include screenshots for UI changes.

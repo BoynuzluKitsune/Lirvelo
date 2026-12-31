@@ -115,24 +115,37 @@ void main() {
           find.byKey(const Key('settings_hub_appearance')),
           findsOneWidget,
         );
+        expect(
+          find.byKey(const Key('settings_appearance_swatch_strip')),
+          findsOneWidget,
+        );
+        for (var i = 0; i < 4; i++) {
+          expect(
+            find.byKey(Key('settings_appearance_swatch_$i')),
+            findsOneWidget,
+          );
+        }
+        expect(
+          find.byKey(const Key('settings_appearance_hero_vinyl')),
+          findsOneWidget,
+        );
+        expect(tester.hasRunningAnimations, isFalse);
+        expect(find.byType(SettingsGroupCard), findsNothing);
         expect(find.byKey(const Key('settings_hub_audio')), findsOneWidget);
         expect(find.byKey(const Key('settings_hub_lyrics')), findsOneWidget);
         expect(find.byKey(const Key('settings_hub_library')), findsOneWidget);
-        expect(find.byKey(const Key('settings_hub_backup')), findsOneWidget);
-        expect(find.byKey(const Key('settings_hub_about')), findsOneWidget);
-        final online = find.byKey(const Key('settings_hub_online_access'));
-        final dataCard = find.ancestor(
-          of: find.byKey(const Key('settings_hub_backup')),
-          matching: find.byType(SettingsGroupCard),
-        );
-        expect(find.descendant(of: dataCard, matching: online), findsOneWidget);
         expect(
-          find.descendant(
-            of: dataCard,
-            matching: find.byKey(const Key('settings_hub_about')),
-          ),
-          findsNothing,
+          find.byKey(const Key('settings_hub_online_access')),
+          findsOneWidget,
         );
+        expect(find.byKey(const Key('settings_hub_backup')), findsOneWidget);
+        expect(find.byKey(const Key('settings_hub_language')), findsOneWidget);
+        expect(find.byKey(const Key('settings_hub_about')), findsOneWidget);
+        expect(find.text('MÜZİK'), findsOneWidget);
+        expect(find.text('UYGULAMA'), findsOneWidget);
+        expect(find.text('Türkçe'), findsOneWidget);
+        expect(find.text('v1.7.0 · GPL-3.0'), findsOneWidget);
+        final heroCard = find.byKey(const Key('settings_hub_appearance'));
         for (final style in LirveloCornerStyle.values) {
           await container
               .read(themeControllerProvider.notifier)
@@ -141,7 +154,7 @@ void main() {
           final tokens = container.read(themeControllerProvider);
           final material = tester.widget<Material>(
             find
-                .descendant(of: dataCard, matching: find.byType(Material))
+                .descendant(of: heroCard, matching: find.byType(Material))
                 .first,
           );
           expect(
@@ -169,6 +182,9 @@ void main() {
             .setLanguage(AppLanguage.en);
         await tester.pumpAndSettle();
         expect(find.text('Appearance & Themes'), findsOneWidget);
+        expect(find.text('MUSIC'), findsOneWidget);
+        expect(find.text('APP'), findsOneWidget);
+        expect(find.text('English'), findsOneWidget);
 
         final searchField = find.byKey(const Key('settings_search_field'));
         await tester.ensureVisible(searchField);
@@ -230,23 +246,32 @@ void main() {
           await tester.pumpAndSettle();
 
           if (screen is AudioSettingsScreen) {
-            expect(
-              find.byKey(const Key('settings_replaygain_preamp_slider')),
-              findsOneWidget,
+            final listScroll = find.byWidgetPredicate(
+              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
             );
-            expect(
-              find.byKey(const Key('settings_replaygain_clipping_switch')),
-              findsOneWidget,
+            final preamp = find.byKey(
+              const Key('settings_replaygain_preamp_slider'),
+            );
+            final clipping = find.byKey(
+              const Key('settings_replaygain_clipping_switch'),
             );
             await tester.scrollUntilVisible(
-              find.byKey(const Key('settings_replaygain_clipping_switch')),
+              preamp,
               200,
-              scrollable: find.byType(Scrollable).first,
+              scrollable: listScroll,
             );
+            expect(preamp, findsOneWidget);
+            if (clipping.evaluate().isEmpty) {
+              await tester.scrollUntilVisible(
+                clipping,
+                100,
+                scrollable: listScroll,
+              );
+            }
+            await tester.ensureVisible(clipping);
             await tester.pumpAndSettle();
-            await tester.tap(
-              find.byKey(const Key('settings_replaygain_clipping_switch')),
-            );
+            expect(clipping, findsOneWidget);
+            await tester.tap(clipping);
             await tester.pumpAndSettle();
             expect(
               container.read(replayGainControllerProvider).preventClipping,

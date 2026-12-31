@@ -2,6 +2,13 @@ import 'package:material_ui/material_ui.dart';
 
 /// Shuffle and repeat-all indicate selection with color, keeping their glyph.
 abstract final class ActionIcons {
+  static const standard = 24.0;
+  static const primaryPlayback = 32.0;
+  static const target = 48.0;
+  static const desktopStandard = 20.0;
+  static const desktopPrimaryPlayback = 28.0;
+  static const desktopTarget = 32.0;
+
   static const style = Icons.view_carousel_outlined;
   static const lyricsOff = Icons.subtitles_outlined;
   static const lyricsOn = Icons.subtitles_rounded;

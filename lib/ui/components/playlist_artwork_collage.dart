@@ -1,5 +1,4 @@
 import 'package:lirvelo/ui/components/action_icons.dart';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
@@ -37,6 +36,7 @@ class PlaylistArtworkCollage extends StatelessWidget {
     this.radius,
     this.fallbackIcon = ActionIcons.queue,
     this.fallbackIconColor,
+    this.showBorder = true,
   });
 
   final List<String> coverPaths;
@@ -47,6 +47,7 @@ class PlaylistArtworkCollage extends StatelessWidget {
   final double? radius;
   final IconData fallbackIcon;
   final Color? fallbackIconColor;
+  final bool showBorder;
 
   @override
   Widget build(BuildContext context) {
@@ -76,26 +77,52 @@ class PlaylistArtworkCollage extends StatelessWidget {
       case 2:
         content = Row(
           children: [
-            Expanded(child: _buildImageTile(unique[0], cacheDim: cellCacheDim)),
+            Expanded(
+              child: _buildImageTile(
+                unique[0],
+                cacheDim: cellCacheDim,
+                revision: cacheRevision,
+              ),
+            ),
             Container(width: 1, color: gapColor),
-            Expanded(child: _buildImageTile(unique[1], cacheDim: cellCacheDim)),
+            Expanded(
+              child: _buildImageTile(
+                unique[1],
+                cacheDim: cellCacheDim,
+                revision: cacheRevision,
+              ),
+            ),
           ],
         );
         break;
       case 3:
         content = Row(
           children: [
-            Expanded(child: _buildImageTile(unique[0], cacheDim: cellCacheDim)),
+            Expanded(
+              child: _buildImageTile(
+                unique[0],
+                cacheDim: cellCacheDim,
+                revision: cacheRevision,
+              ),
+            ),
             Container(width: 1, color: gapColor),
             Expanded(
               child: Column(
                 children: [
                   Expanded(
-                    child: _buildImageTile(unique[1], cacheDim: cellCacheDim),
+                    child: _buildImageTile(
+                      unique[1],
+                      cacheDim: cellCacheDim,
+                      revision: cacheRevision,
+                    ),
                   ),
                   Container(height: 1, color: gapColor),
                   Expanded(
-                    child: _buildImageTile(unique[2], cacheDim: cellCacheDim),
+                    child: _buildImageTile(
+                      unique[2],
+                      cacheDim: cellCacheDim,
+                      revision: cacheRevision,
+                    ),
                   ),
                 ],
               ),
@@ -110,11 +137,19 @@ class PlaylistArtworkCollage extends StatelessWidget {
               child: Row(
                 children: [
                   Expanded(
-                    child: _buildImageTile(unique[0], cacheDim: cellCacheDim),
+                    child: _buildImageTile(
+                      unique[0],
+                      cacheDim: cellCacheDim,
+                      revision: cacheRevision,
+                    ),
                   ),
                   Container(width: 1, color: gapColor),
                   Expanded(
-                    child: _buildImageTile(unique[1], cacheDim: cellCacheDim),
+                    child: _buildImageTile(
+                      unique[1],
+                      cacheDim: cellCacheDim,
+                      revision: cacheRevision,
+                    ),
                   ),
                 ],
               ),
@@ -124,11 +159,19 @@ class PlaylistArtworkCollage extends StatelessWidget {
               child: Row(
                 children: [
                   Expanded(
-                    child: _buildImageTile(unique[2], cacheDim: cellCacheDim),
+                    child: _buildImageTile(
+                      unique[2],
+                      cacheDim: cellCacheDim,
+                      revision: cacheRevision,
+                    ),
                   ),
                   Container(width: 1, color: gapColor),
                   Expanded(
-                    child: _buildImageTile(unique[3], cacheDim: cellCacheDim),
+                    child: _buildImageTile(
+                      unique[3],
+                      cacheDim: cellCacheDim,
+                      revision: cacheRevision,
+                    ),
                   ),
                 ],
               ),
@@ -144,14 +187,16 @@ class PlaylistArtworkCollage extends StatelessWidget {
         decoration: BoxDecoration(
           color: tokens.elevatedSurfaceColor,
           borderRadius: BorderRadius.circular(effectiveRadius),
-          border: Border.all(
-            color: tokens.borderColor.withValues(alpha: 0.65),
-            width: 1,
-          ),
+          border: showBorder
+              ? Border.all(
+                  color: tokens.borderColor.withValues(alpha: 0.65),
+                  width: 1,
+                )
+              : null,
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(
-            (effectiveRadius - 1).clamp(0.0, 32.0),
+            showBorder ? (effectiveRadius - 1).clamp(0.0, 32.0) : effectiveRadius,
           ),
           child: content,
         ),
@@ -165,11 +210,9 @@ class PlaylistArtworkCollage extends StatelessWidget {
     int revision = 0,
   }) {
     return SizedBox.expand(
-      child: Image.file(
-        File(path),
+      child: Image(
+        image: artworkImage(path, cacheDim, revision),
         key: ValueKey('collage_${path}_$revision'),
-        cacheWidth: cacheDim,
-        cacheHeight: cacheDim,
         filterQuality: FilterQuality.low,
         fit: BoxFit.cover,
         gaplessPlayback: true,

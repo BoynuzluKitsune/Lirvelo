@@ -6,7 +6,37 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:lirvelo/theme/dynamic_cover_theme_service.dart';
 
-enum ProgressBarStyle { thinLine, waveform, squiggly, segmented }
+enum LirveloType {
+  pageTitle,
+  currentTrack,
+  rowTitle,
+  metadata,
+  playerLabel,
+  timestamp,
+  activeLyrics,
+  inactiveLyrics,
+}
+
+enum ProgressBarStyle {
+  thinLine,
+  waveform,
+  squiggly,
+  segmented,
+  analogRuler;
+
+  static ProgressBarStyle decode(Object? raw) {
+    if (raw is ProgressBarStyle) return raw;
+    if (raw is int && raw >= 0 && raw < values.length) return values[raw];
+    if (raw is String) {
+      final normalized = raw.trim();
+      for (final value in values) {
+        if (value.name == normalized) return value;
+      }
+      if (normalized == 'ruler') return ProgressBarStyle.analogRuler;
+    }
+    return ProgressBarStyle.thinLine;
+  }
+}
 
 enum LirveloCornerStyle { sharp, soft, rounded }
 
@@ -18,7 +48,9 @@ class LirveloMotionSpec {
 
   factory LirveloMotionSpec.of(BuildContext context) {
     final tokens = LirveloThemeTokens.of(context);
-    final platformReduced = MediaQuery.disableAnimationsOf(context);
+    final platformReduced =
+        MediaQuery.disableAnimationsOf(context) ||
+        MediaQuery.reduceMotionOf(context);
     return LirveloMotionSpec(
       speed: tokens.animationSpeed,
       reduceMotion: tokens.reduceMotion || platformReduced,
@@ -53,6 +85,19 @@ class LirveloMotionSpec {
   Duration get durationContent => const Duration(milliseconds: 280) * _scale;
   Duration get durationContainer => const Duration(milliseconds: 360) * _scale;
   Duration get durationAmbient => const Duration(milliseconds: 650) * _scale;
+  // Semantic timelines share the user speed and reduced-motion policy.
+  Duration _timeline(int ms) => fadeDuration(Duration(milliseconds: ms) * _scale);
+  Duration get press => _timeline(90);
+  Duration get hover => _timeline(120);
+  Duration get playPause => fastFade;
+  Duration get tabSelection => _timeline(220);
+  Duration get trackTransition => _timeline(240);
+  Duration get panel => fadeDuration(durationContent);
+  Duration get playerCollapse => _timeline(300);
+  Duration get playerExpansion => fadeDuration(durationContainer);
+  Duration get artworkAtmosphere => _timeline(420);
+  Duration get albumDetail => _timeline(380);
+
   Duration get staggerMicro => spatialMotionEnabled
       ? const Duration(milliseconds: 16) * _scale
       : Duration.zero;
@@ -151,8 +196,33 @@ void configureLirveloOfflineFonts() {
 /// Resolves a curated font family into a [TextStyle] with bundled & multi-script fallbacks.
 /// Never throws when offline or inside Flutter widget/unit tests.
 TextStyle resolveLirveloFont(String family, {TextStyle? base}) {
+  var weight = base?.fontWeight ?? FontWeight.w400;
+  if (family == kHeadingFontFamily && weight.value < 600) {
+    family = kBodyFontFamily;
+  }
+  final (low, high) = switch (family) {
+    'Space Grotesk' => (300, 700),
+    'IBM Plex Sans' => (100, 700),
+    'Newsreader' || 'Manrope' => (200, 800),
+    'Outfit' || 'Fraunces' => (100, 900),
+    'DM Sans' => (100, 1000),
+    'Playfair Display' => (400, 900),
+    'Lora' => (400, 700),
+    kBodyFontFamily => (400, 600),
+    kHeadingFontFamily => (600, 700),
+    _ => (0, 0),
+  };
+  final variable =
+      high != 0 && family != kBodyFontFamily && family != kHeadingFontFamily;
+  if (high != 0) {
+    weight = FontWeight(weight.value.clamp(low, high));
+  }
   final seed = (base ?? const TextStyle()).copyWith(
     fontFamilyFallback: kLirveloFontFallback,
+    fontWeight: weight,
+    fontVariations: variable
+        ? [ui.FontVariation.weight(weight.value.toDouble())]
+        : null,
   );
   if (family == kHeadingFontFamily || family == kBodyFontFamily) {
     return seed.copyWith(fontFamily: family);
@@ -883,6 +953,7 @@ class LirveloThemeTokens extends ThemeExtension<LirveloThemeTokens> {
     this.dynamicCoverTheme = false,
     this.dynamicSeedArgb,
     this.isPureBlack = false,
+    this.useLiquidGlass = false,
   });
 
   final String packId;
@@ -916,6 +987,7 @@ class LirveloThemeTokens extends ThemeExtension<LirveloThemeTokens> {
   final bool dynamicCoverTheme;
   final int? dynamicSeedArgb;
   final bool isPureBlack;
+  final bool useLiquidGlass;
 
   double get listDensityHeight => compactListMode ? 52.0 : 64.0;
   bool get isDark => !isLight;
@@ -962,6 +1034,99 @@ class LirveloThemeTokens extends ThemeExtension<LirveloThemeTokens> {
   String get fontPairingLabel => displayFontFamily == bodyFontFamily
       ? displayFontFamily
       : '$displayFontFamily + $bodyFontFamily';
+
+  static const double space4 = 4;
+  static const double space8 = 8;
+  static const double space12 = 12;
+  static const double space16 = 16;
+  static const double space24 = 24;
+  static const double space32 = 32;
+
+  // backgroundColor, surfaceColor and elevatedSurfaceColor are the canvas,
+  // embedded navigation and floating planes. borderColor is decorative only.
+  Color _tint(Color tint, double opacity) =>
+      Color.alphaBlend(tint.withValues(alpha: opacity), surfaceColor);
+
+  /// A localized pool of light. Never recolor the underlying matte canvas.
+  RadialGradient? artworkLight(
+    BuildContext context, {
+    required Color base,
+    required double strength,
+    required Alignment center,
+    Color? source,
+    double radius = 1.05,
+  }) {
+    if (!dynamicCoverTheme ||
+        MediaQuery.highContrastOf(context) ||
+        (source == null && dynamicSeedArgb == null)) {
+      return null;
+    }
+    final seed = HSVColor.fromColor(source ?? Color(dynamicSeedArgb!));
+    final neutral = seed.saturation < .10 || seed.value < .08;
+    final hue = neutral ? HSVColor.fromColor(accentColor).hue : seed.hue;
+    final light = HSVColor.fromAHSV(
+      1,
+      hue,
+      neutral ? .22 : seed.saturation.clamp(.38, .68),
+      isLight ? .54 : .86,
+    ).toColor();
+    Color stop(Color color, double amount) {
+      final bg = Color.alphaBlend(color.withValues(alpha: amount), base);
+      return wcagContrastRatio(textColor, bg) >= 4.5 &&
+              wcagContrastRatio(subtextColor, bg) >= 4.5
+          ? bg
+          : base;
+    }
+
+    final peak = stop(light, strength);
+    return RadialGradient(
+      center: center,
+      radius: radius,
+      colors: [
+        peak,
+        stop(Color.lerp(light, secondaryAccentColor, .28)!, strength * .52),
+        base,
+      ],
+      stops: const [0, .42, 1],
+    );
+  }
+
+  Duration atmosphereDuration(BuildContext context) {
+    final motion = LirveloMotionSpec.of(context);
+    return dynamicCoverTheme &&
+            motion.spatialMotionEnabled &&
+            !MediaQuery.highContrastOf(context)
+        ? motion.artworkAtmosphere
+        : Duration.zero;
+  }
+
+  Color get interactiveSurface => _tint(accentColor, 0.16);
+  Color get selectedSurface => _tint(accentColor, 0.22);
+
+  /// Pass the final opaque surface, including any selection or hover tint.
+  Color foregroundOn(
+    Color background, {
+    Color? preferred,
+    double minimum = 4.5,
+  }) {
+    final candidate = preferred ?? accentColor;
+    final bg = background.computeLuminance() + 0.05;
+    final fg =
+        Color.alphaBlend(candidate, background).computeLuminance() + 0.05;
+    if (fg >= bg * minimum || bg >= fg * minimum) return candidate;
+    // Mixing toward a neutral endpoint keeps the RGB hue. Only failed
+    // candidates pay for the three bounded checks.
+    final endpoint = bg * bg >= 0.05 * 1.05 ? Colors.black : Colors.white;
+    final opaque = candidate.withValues(alpha: 1);
+    for (final amount in const [0.12, 0.28, 0.52]) {
+      final tone = Color.lerp(opaque, endpoint, amount)!;
+      final value = tone.computeLuminance() + 0.05;
+      if (value >= bg * minimum || bg >= value * minimum) return tone;
+    }
+    return endpoint;
+  }
+
+  Color focusOn(Color background) => foregroundOn(background, minimum: 3);
 
   /// Active corner style derived from [cornerRadius]:
   /// Sharp (<= 6), Soft (6..18), Rounded (>= 18).
@@ -1042,6 +1207,7 @@ class LirveloThemeTokens extends ThemeExtension<LirveloThemeTokens> {
       dynamicCoverTheme: dynamicCoverTheme,
       dynamicSeedArgb: dynamicSeedArgb,
       isPureBlack: isPureBlack,
+      useLiquidGlass: useLiquidGlass,
     );
     final withSeed = (dynamicCoverTheme && dynamicSeedArgb != null)
         ? applyDynamicSeedToTokens(base: resolved, seedArgb: dynamicSeedArgb!)
@@ -1057,6 +1223,45 @@ class LirveloThemeTokens extends ThemeExtension<LirveloThemeTokens> {
       surfaceColor: const Color(0xFF0A0A0A),
       elevatedSurfaceColor: const Color(0xFF121212),
       borderColor: const Color(0xFF1F1F1F),
+    );
+  }
+
+  TextStyle textStyleFor(LirveloType role, {bool desktop = false}) {
+    final (size, line, weight) = switch (role) {
+      LirveloType.pageTitle =>
+        desktop ? (32, 40, FontWeight.w700) : (28, 34, FontWeight.w700),
+      LirveloType.currentTrack =>
+        desktop ? (24, 30, FontWeight.w600) : (22, 28, FontWeight.w600),
+      LirveloType.rowTitle => (15, 20, FontWeight.w600),
+      LirveloType.metadata || LirveloType.timestamp => (
+        desktop ? 14 : 13,
+        desktop ? 20 : 18,
+        FontWeight.w400,
+      ),
+      LirveloType.playerLabel => (desktop ? 12 : 11, 16, FontWeight.w600),
+      LirveloType.activeLyrics || LirveloType.inactiveLyrics => (
+        desktop ? 30 : 22,
+        desktop ? 44 : 32,
+        role == LirveloType.activeLyrics ? FontWeight.w700 : FontWeight.w400,
+      ),
+    };
+    final title =
+        role == LirveloType.pageTitle || role == LirveloType.currentTrack;
+    return resolveLirveloFont(
+      title ? displayFontFamily : bodyFontFamily,
+      base: TextStyle(
+        fontSize: size.toDouble(),
+        height: line / size,
+        fontWeight: weight,
+        letterSpacing: role == LirveloType.playerLabel ? 2 : 0,
+        fontFeatures: role == LirveloType.timestamp
+            ? const [ui.FontFeature.tabularFigures()]
+            : null,
+        color:
+            role == LirveloType.metadata || role == LirveloType.inactiveLyrics
+            ? subtextColor
+            : textColor,
+      ),
     );
   }
 
@@ -1146,6 +1351,7 @@ class LirveloThemeTokens extends ThemeExtension<LirveloThemeTokens> {
     bool? dynamicCoverTheme,
     int? dynamicSeedArgb,
     bool? isPureBlack,
+    bool? useLiquidGlass,
     bool clearDynamicSeed = false,
   }) {
     return LirveloThemeTokens(
@@ -1182,6 +1388,7 @@ class LirveloThemeTokens extends ThemeExtension<LirveloThemeTokens> {
           ? null
           : (dynamicSeedArgb ?? this.dynamicSeedArgb),
       isPureBlack: isPureBlack ?? this.isPureBlack,
+      useLiquidGlass: useLiquidGlass ?? this.useLiquidGlass,
     );
   }
 
@@ -1245,6 +1452,7 @@ class LirveloThemeTokens extends ThemeExtension<LirveloThemeTokens> {
       isPureBlack: t < 0.5 ? isPureBlack : other.isPureBlack,
       dynamicCoverTheme: t < 0.5 ? dynamicCoverTheme : other.dynamicCoverTheme,
       dynamicSeedArgb: t < 0.5 ? dynamicSeedArgb : other.dynamicSeedArgb,
+      useLiquidGlass: t < 0.5 ? useLiquidGlass : other.useLiquidGlass,
     );
   }
 
@@ -1361,9 +1569,11 @@ class LirveloThemeTokens extends ThemeExtension<LirveloThemeTokens> {
   }
 
   ThemeData toThemeDataFor(Brightness brightness) =>
-      withBrightness(brightness).toThemeData();
+      withBrightness(brightness)._buildThemeData();
 
-  ThemeData toThemeData() {
+  ThemeData toThemeData() => applyPureBlackIfNeeded()._buildThemeData();
+
+  ThemeData _buildThemeData() {
     final motion = LirveloMotionSpec(
       speed: animationSpeed,
       reduceMotion: reduceMotion,
@@ -1373,6 +1583,10 @@ class LirveloThemeTokens extends ThemeExtension<LirveloThemeTokens> {
         ? const ColorScheme.light()
         : const ColorScheme.dark();
     final textTheme = _buildTextTheme();
+    final secondaryContainer = _tint(secondaryAccentColor, 0.16);
+    final tertiaryContainer = _tint(tertiaryAccentColor, 0.16);
+    final error = foregroundOn(surfaceColor, preferred: baseScheme.error);
+    final errorContainer = _tint(error, 0.16);
     final primaryFontFamily =
         textTheme.bodyMedium?.fontFamily ?? bodyFontFamily;
 
@@ -1382,17 +1596,48 @@ class LirveloThemeTokens extends ThemeExtension<LirveloThemeTokens> {
       fontFamily: primaryFontFamily,
       fontFamilyFallback: kLirveloFontFallback,
       scaffoldBackgroundColor: backgroundColor,
+      canvasColor: backgroundColor,
+      dividerColor: borderColor,
       textTheme: textTheme,
       colorScheme: baseScheme.copyWith(
         primary: accentColor,
-        onPrimary: onAccentColor,
+        onPrimary: foregroundOn(accentColor, preferred: onAccentColor),
+        primaryContainer: selectedSurface,
+        onPrimaryContainer: foregroundOn(selectedSurface),
         secondary: secondaryAccentColor,
+        onSecondary: foregroundOn(secondaryAccentColor, preferred: textColor),
+        secondaryContainer: secondaryContainer,
+        onSecondaryContainer: foregroundOn(
+          secondaryContainer,
+          preferred: secondaryAccentColor,
+        ),
         tertiary: tertiaryAccentColor,
+        onTertiary: foregroundOn(tertiaryAccentColor, preferred: textColor),
+        tertiaryContainer: tertiaryContainer,
+        onTertiaryContainer: foregroundOn(
+          tertiaryContainer,
+          preferred: tertiaryAccentColor,
+        ),
+        error: error,
+        onError: foregroundOn(error, preferred: baseScheme.onError),
+        errorContainer: errorContainer,
+        onErrorContainer: foregroundOn(errorContainer, preferred: error),
         surface: surfaceColor,
+        surfaceDim: isLight ? elevatedSurfaceColor : backgroundColor,
+        surfaceBright: isLight ? backgroundColor : elevatedSurfaceColor,
+        surfaceContainerLowest: backgroundColor,
+        surfaceContainerLow: Color.lerp(backgroundColor, surfaceColor, 0.5),
+        surfaceContainer: surfaceColor,
         surfaceContainerHigh: elevatedSurfaceColor,
+        surfaceContainerHighest: elevatedSurfaceColor,
+        surfaceTint: Colors.transparent,
+        inverseSurface: textColor,
+        onInverseSurface: foregroundOn(textColor, preferred: surfaceColor),
+        inversePrimary: foregroundOn(textColor),
         onSurface: textColor,
         onSurfaceVariant: subtextColor,
-        outline: borderColor,
+        outline: foregroundOn(surfaceColor, preferred: borderColor, minimum: 3),
+        outlineVariant: borderColor,
       ),
       cardTheme: CardThemeData(
         color: surfaceColor,

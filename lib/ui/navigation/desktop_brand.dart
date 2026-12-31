@@ -1,4 +1,5 @@
 import 'package:lirvelo/ui/components/action_icons.dart';
+
 import 'desktop_sleeve.dart';
 import 'desktop_motion.dart';
 
@@ -30,6 +31,25 @@ import 'package:lirvelo/ui/components/online_consent_dialog.dart';
 const MethodChannel desktopNativeChannel = MethodChannel(
   'com.lirvelo.app/desktop',
 );
+
+/// Unified guard preventing playback/panel shortcuts while typing or dragging sliders.
+bool isDesktopTextInputFocused(
+  BuildContext context, {
+  FocusNode? searchFocus,
+  bool includeSlider = true,
+}) {
+  if (ModalRoute.of(context)?.isCurrent == false) return true;
+  if (searchFocus?.hasFocus == true) return true;
+  final focusCtx = FocusManager.instance.primaryFocus?.context;
+  if (focusCtx == null) return false;
+  if (focusCtx.widget is EditableText ||
+      (includeSlider && focusCtx.widget is Slider)) {
+    return true;
+  }
+  return focusCtx.findAncestorWidgetOfExactType<EditableText>() != null ||
+      (includeSlider &&
+          focusCtx.findAncestorWidgetOfExactType<Slider>() != null);
+}
 
 (bool, int, int)? _lastSyncedWindowTheme;
 
@@ -103,7 +123,7 @@ class DesktopPillTabs<T> extends StatelessWidget {
                 borderRadius: BorderRadius.circular(tokens.controlRadius),
                 onTap: () => onSelected(value),
                 child: AnimatedContainer(
-                  duration: LirveloMotionSpec.of(context).fastFade,
+                  duration: LirveloMotionSpec.of(context).tabSelection,
                   curve: LirveloMotionSpec.curveStandard,
                   padding: EdgeInsets.symmetric(
                     horizontal: compact ? 10 : 14,
@@ -130,7 +150,7 @@ class DesktopPillTabs<T> extends StatelessWidget {
                     textAlign: TextAlign.center,
                     style: tokens.bodyStyle(
                       color: value == selected
-                          ? tokens.textColor
+                          ? tokens.foregroundOn(tokens.elevatedSurfaceColor)
                           : tokens.subtextColor,
                       fontSize: compact ? 12 : 13,
                       fontWeight: value == selected
@@ -466,8 +486,8 @@ class _DesktopWelcomeState extends ConsumerState<DesktopWelcome> {
                       DesktopPillTabs<AppLanguage>(
                         compact: true,
                         items: const [
-                          (AppLanguage.tr, 'TR'),
                           (AppLanguage.en, 'EN'),
+                          (AppLanguage.tr, 'TR'),
                         ],
                         selected: ref.watch(appLanguageProvider),
                         onSelected: (lang) => ref
@@ -953,6 +973,7 @@ class _DesktopWelcomeState extends ConsumerState<DesktopWelcome> {
                     (ProgressBarStyle.thinLine, strings.seekbarThinLine),
                     (ProgressBarStyle.waveform, strings.seekbarWaveform),
                     (ProgressBarStyle.segmented, strings.seekbarSegmented),
+                    (ProgressBarStyle.analogRuler, strings.desktopProgressRuler),
                   ],
                   selected: tokens.progressBarStyle,
                   onSelected: themeCtrl.setProgressBarStyle,
@@ -1019,7 +1040,10 @@ class _DesktopWelcomeState extends ConsumerState<DesktopWelcome> {
           ),
           Divider(height: 1, color: tokens.borderColor),
           ListTile(
-            leading: Icon(ActionIcons.folderInactive, color: tokens.accentColor),
+            leading: Icon(
+              ActionIcons.folderInactive,
+              color: tokens.accentColor,
+            ),
             title: Text(strings.desktopAddedFolders),
             subtitle: Text(
               roots.isEmpty

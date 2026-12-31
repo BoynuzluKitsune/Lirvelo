@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:lirvelo/l10n/app_strings.dart';
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:lirvelo/theme/theme_controller.dart';
+import 'package:lirvelo/ui/settings/appearance_settings_shared.dart';
 
 /// Shared 3-segment independent brightness selector (`System | Light | Dark`).
 class ThemeBrightnessModeBar extends ConsumerWidget {
@@ -66,40 +67,46 @@ class ThemeBrightnessModeBar extends ConsumerWidget {
     required VoidCallback onTap,
   }) {
     return Expanded(
-      child: GestureDetector(
-        key: key,
-        onTap: onTap,
-        behavior: HitTestBehavior.opaque,
-        child: MotionSelectionSurface(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-          decoration: BoxDecoration(
-            color: selected
-                ? tokens.accentColor.withValues(alpha: 0.16)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(tokens.controlRadius),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                icon,
-                size: 15,
-                color: selected ? tokens.accentColor : tokens.subtextColor,
+      child: Semantics(
+        button: true,
+        selected: selected,
+        child: GestureDetector(
+          key: key,
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: MotionSelectionSurface(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+            decoration: BoxDecoration(
+              color: selected
+                  ? tokens.accentColor.withValues(alpha: 0.16)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(
+                (tokens.controlRadius - 4.0).clamp(2.0, 26.0),
               ),
-              const SizedBox(width: 5),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: selected ? tokens.accentColor : tokens.subtextColor,
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  icon,
+                  size: 15,
+                  color: selected ? tokens.accentColor : tokens.subtextColor,
+                ),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: selected ? tokens.accentColor : tokens.subtextColor,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -126,6 +133,7 @@ class ThemeGalleryScreen extends ConsumerWidget {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         leading: IconButton(
+          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
           icon: Icon(Icons.arrow_back_rounded, color: tokens.textColor),
           onPressed: () => Navigator.of(context).pop(),
         ),
@@ -146,36 +154,17 @@ class ThemeGalleryScreen extends ConsumerWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 6, 16, 6),
+              child: ThemeBrightnessModeBar(),
+            ),
+            Expanded(
+              child: ListView(
+                key: const Key('wada_theme_gallery_grid'),
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
                 children: [
-                  const ThemeBrightnessModeBar(),
-                  Card(
-                    child: SwitchListTile(
-                      key: const Key('settings_dynamic_cover_theme_switch'),
-                      title: Text(
-                        strings.dynamicCoverThemeTitle,
-                        style: TextStyle(
-                          color: tokens.textColor,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      subtitle: Text(
-                        strings.dynamicCoverThemeSubtitle,
-                        style: TextStyle(
-                          color: tokens.subtextColor,
-                          fontSize: 12,
-                        ),
-                      ),
-                      value: tokens.dynamicCoverTheme,
-                      activeThumbColor: tokens.accentColor,
-                      onChanged: themeController.setDynamicCoverTheme,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
+                  AppearanceLivePreviewStrip(tokens: tokens, strings: strings),
+                  const SizedBox(height: 12),
                   Text(
                     strings.themeCollectionSubtitle,
                     style: tokens.bodyStyle(
@@ -183,159 +172,92 @@ class ThemeGalleryScreen extends ConsumerWidget {
                       color: tokens.subtextColor,
                     ),
                   ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: GridView.builder(
-                key: const Key('wada_theme_gallery_grid'),
-                padding: const EdgeInsets.fromLTRB(16, 2, 16, 32),
-                itemCount: LirveloThemePalette.all.length,
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
-                  crossAxisSpacing: 10,
-                  mainAxisSpacing: 10,
-                  mainAxisExtent: 162,
-                ),
-                itemBuilder: (_, index) {
-                  final palette = LirveloThemePalette.all[index];
-                  final preview = palette.forBrightness(activeBrightness);
-                  final isSelected = palette.id == tokens.packId;
-
-                  return RepaintBoundary(
-                    child: InkWell(
-                      key: Key('wada_theme_card_${palette.id}'),
-                      borderRadius: BorderRadius.circular(tokens.cardRadius),
-                      onTap: () => themeController.selectPack(palette.id),
-                      child: Container(
-                        padding: const EdgeInsets.all(11),
-                        decoration: BoxDecoration(
-                          color: preview.backgroundColor,
-                          borderRadius: BorderRadius.circular(
-                            tokens.cardRadius,
-                          ),
-                          border: Border.all(
-                            color: isSelected
-                                ? preview.accentColor
-                                : preview.borderColor,
-                            width: isSelected ? 2.2 : 1.0,
-                          ),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                  const SizedBox(height: 12),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final textScale =
+                          MediaQuery.textScalerOf(context).scale(12.0) / 12.0;
+                      final singleColumn =
+                          constraints.maxWidth < 300 || textScale >= 1.8;
+                      final palettes = LirveloThemePalette.all;
+                      if (singleColumn) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            // 4-Color Sanzo Wada Swatch Bar
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(
-                                tokens.radiusSm.clamp(2.0, 8.0),
-                              ),
-                              child: Container(
-                                height: 22,
-                                decoration: BoxDecoration(
-                                  border: Border.all(
-                                    color: preview.borderColor.withValues(
-                                      alpha: 0.8,
-                                    ),
-                                    width: 0.75,
-                                  ),
+                            for (var i = 0; i < palettes.length; i++) ...[
+                              if (i > 0) const SizedBox(height: 10),
+                              WadaPaletteCard(
+                                key: Key('wada_theme_card_${palettes[i].id}'),
+                                palette: palettes[i],
+                                tokens: tokens.copyWith(
+                                  themeMode:
+                                      activeBrightness == Brightness.light
+                                      ? ThemeMode.light
+                                      : ThemeMode.dark,
                                 ),
-                                child: Row(
-                                  children: [
-                                    for (final swatch
-                                        in palette.paletteSwatches)
-                                      Expanded(child: Container(color: swatch)),
-                                  ],
-                                ),
+                                strings: strings,
+                                selected: palettes[i].id == tokens.packId,
+                                onSelect: () =>
+                                    themeController.selectPack(palettes[i].id),
                               ),
-                            ),
-                            const SizedBox(height: 8),
-
-                            // Plate Number + Active Checkmark
-                            Row(
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: preview.surfaceColor,
-                                    borderRadius: BorderRadius.circular(
-                                      tokens.radiusSm,
-                                    ),
-                                    border: Border.all(
-                                      color: preview.borderColor.withValues(
-                                        alpha: 0.7,
+                            ],
+                          ],
+                        );
+                      }
+                      final rowCount = (palettes.length + 1) ~/ 2;
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (var row = 0; row < rowCount; row++) ...[
+                            if (row > 0) const SizedBox(height: 10),
+                            IntrinsicHeight(
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Expanded(
+                                    child: WadaPaletteCard(
+                                      key: Key(
+                                        'wada_theme_card_${palettes[row * 2].id}',
                                       ),
+                                      palette: palettes[row * 2],
+                                      tokens: tokens,
+                                      strings: strings,
+                                      selected:
+                                          palettes[row * 2].id == tokens.packId,
+                                      onSelect: () => themeController
+                                          .selectPack(palettes[row * 2].id),
                                     ),
                                   ),
-                                  child: Text(
-                                    palette.wadaNumber,
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700,
-                                      fontFeatures: kTabularFigures,
-                                      color: preview.accentColor,
-                                    ),
-                                  ),
-                                ),
-                                const Spacer(),
-                                if (isSelected)
-                                  Icon(
-                                    Icons.check_circle_rounded,
-                                    size: 17,
-                                    color: preview.accentColor,
-                                  ),
-                              ],
-                            ),
-                            const Spacer(),
-
-                            // Theme Title in its own Display Font
-                            Text(
-                              strings.themeName(palette.id),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: preview.displayStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: -0.2,
-                                color: preview.textColor,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-
-                            // Localized Poetic / Editorial Mood Subtitle
-                            Text(
-                              strings.themeMood(palette.id),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: preview.bodyStyle(
-                                fontSize: 10.5,
-                                height: 1.22,
-                                color: preview.subtextColor,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-
-                            // Bespoke Typography Pairing Caption
-                            Text(
-                              palette.fontPairingLabel,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.w600,
-                                color: preview.accentColor.withValues(
-                                  alpha: 0.9,
-                                ),
+                                  const SizedBox(width: 10),
+                                  if (row * 2 + 1 < palettes.length)
+                                    Expanded(
+                                      child: WadaPaletteCard(
+                                        key: Key(
+                                          'wada_theme_card_${palettes[row * 2 + 1].id}',
+                                        ),
+                                        palette: palettes[row * 2 + 1],
+                                        tokens: tokens,
+                                        strings: strings,
+                                        selected:
+                                            palettes[row * 2 + 1].id ==
+                                            tokens.packId,
+                                        onSelect: () =>
+                                            themeController.selectPack(
+                                              palettes[row * 2 + 1].id,
+                                            ),
+                                      ),
+                                    )
+                                  else
+                                    const Spacer(),
+                                ],
                               ),
                             ),
                           ],
-                        ),
-                      ),
-                    ),
-                  );
-                },
+                        ],
+                      );
+                    },
+                  ),
+                ],
               ),
             ),
           ],

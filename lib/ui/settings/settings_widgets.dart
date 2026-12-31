@@ -1,7 +1,8 @@
 import 'package:lirvelo/ui/components/action_icons.dart';
 import 'dart:async';
 
-import 'package:lirvelo/ui/components/motion_routes.dart';
+import 'package:lirvelo/ui/components/motion_bottom_sheet.dart';
+import 'package:lirvelo/ui/components/motion_tween.dart';
 import 'package:lirvelo/ui/components/lirvelo_toast.dart';
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform;
@@ -12,6 +13,7 @@ import 'package:lirvelo/core/app_version.dart';
 import 'package:lirvelo/l10n/app_strings.dart';
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:lirvelo/ui/components/lirvelo_logo_mark.dart';
+import 'package:lirvelo/ui/components/record_print.dart';
 
 export 'package:lirvelo/core/app_version.dart' show kLirveloVersionFull;
 
@@ -203,6 +205,7 @@ class SettingsSubScreenScaffold extends StatelessWidget {
               surfaceTintColor: Colors.transparent,
               elevation: 0,
               leading: IconButton(
+                tooltip: MaterialLocalizations.of(context).backButtonTooltip,
                 icon: Icon(Icons.arrow_back_rounded, color: tokens.textColor),
                 onPressed: () => Navigator.of(context).pop(),
               ),
@@ -223,6 +226,310 @@ class SettingsSubScreenScaffold extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 64),
           children: children,
+        ),
+      ),
+    );
+  }
+}
+
+/// Uppercase tracked accent section header for the frameless Analog Modernism
+/// Settings hub (`MÜZİK` / `MUSIC`, `UYGULAMA` / `APP`).
+class SettingsSectionHeader extends StatelessWidget {
+  const SettingsSectionHeader({super.key, required this.title});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = LirveloThemeTokens.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 22, 4, 8),
+      child: Text(
+        title,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: tokens.bodyStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 1.8,
+          color: tokens.accentColor,
+        ),
+      ),
+    );
+  }
+}
+
+/// Signature Analog Modernism Appearance hero card featuring the active Sanzo
+/// Wada 4-swatch strip and a cropped static [RecordPrint] vinyl peeking from
+/// the bottom-right corner (zero idle tickers).
+class SettingsAppearanceHeroCard extends StatelessWidget {
+  const SettingsAppearanceHeroCard({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.tokens,
+    required this.onTap,
+  });
+
+  final String title;
+  final String subtitle;
+  final LirveloThemeTokens tokens;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final heroLeftBg = Color.alphaBlend(
+      tokens.accentColor.withValues(alpha: tokens.isLight ? 0.14 : 0.18),
+      tokens.surfaceColor,
+    );
+    final heroMidBg = Color.alphaBlend(
+      tokens.accentColor.withValues(alpha: tokens.isLight ? 0.04 : 0.06),
+      tokens.surfaceColor,
+    );
+    final titleColor = tokens.foregroundOn(
+      heroLeftBg,
+      preferred: tokens.textColor,
+    );
+    final subtitleColor = tokens.foregroundOn(
+      heroLeftBg,
+      preferred: tokens.subtextColor,
+    );
+    final swatches = <Color>[
+      tokens.backgroundColor,
+      tokens.surfaceColor,
+      tokens.accentColor,
+      tokens.secondaryAccentColor,
+    ];
+
+    return Material(
+      color: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(tokens.cardRadius),
+        side: BorderSide(
+          color: tokens.borderColor.withValues(alpha: 0.45),
+          width: 0.75,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Ink(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              stops: const [0.0, 0.55, 1.0],
+              colors: [heroLeftBg, heroMidBg, tokens.surfaceColor],
+            ),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 118),
+            child: Stack(
+              children: [
+                Positioned(
+                  right: -32,
+                  bottom: -78,
+                  child: ExcludeSemantics(
+                    child: Opacity(
+                      opacity: tokens.isLight ? 0.88 : 1.0,
+                      child: RepaintBoundary(
+                        key: const Key('settings_appearance_hero_vinyl'),
+                        child: RecordPrint(
+                          size: 176,
+                          label: tokens.accentColor,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 18, 14, 18),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: tokens.displayStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.3,
+                                color: titleColor,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: tokens.bodyStyle(
+                                fontSize: 13,
+                                color: subtitleColor,
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            ClipRRect(
+                              key: const Key('settings_appearance_swatch_strip'),
+                              borderRadius: BorderRadius.circular(3),
+                              child: Container(
+                                width: 112,
+                                height: 18,
+                                decoration: BoxDecoration(
+                                  border: Border.all(
+                                    color: tokens.borderColor.withValues(
+                                      alpha: 0.45,
+                                    ),
+                                    width: 0.75,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    for (var i = 0; i < swatches.length; i++)
+                                      Expanded(
+                                        child: Container(
+                                          key: Key(
+                                            'settings_appearance_swatch_$i',
+                                          ),
+                                          color: swatches[i],
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 20,
+                        color: subtitleColor,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Frameless canvas row used on the main Settings root screen.
+class SettingsFramelessRow extends StatelessWidget {
+  const SettingsFramelessRow({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    this.iconColor,
+    this.trailingValue,
+    this.trailingWidget,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final Color? iconColor;
+  final String? trailingValue;
+  final Widget? trailingWidget;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = LirveloThemeTokens.of(context);
+    return InkWell(
+      borderRadius: BorderRadius.circular(tokens.radiusMd),
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 52),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 28,
+                child: Center(
+                  child: Icon(
+                    icon,
+                    size: 22,
+                    color: iconColor ?? tokens.textColor.withValues(alpha: 0.88),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: tokens.textColor,
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (subtitle != null && subtitle!.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: tokens.subtextColor,
+                          fontSize: 13,
+                          fontFeatures: kTabularFigures,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (trailingWidget != null) ...[
+                const SizedBox(width: 8),
+                trailingWidget!,
+              ] else ...[
+                if (trailingValue != null && trailingValue!.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Flexible(
+                    flex: 0,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 150),
+                      child: Text(
+                        trailingValue!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          color: tokens.subtextColor,
+                          fontFeatures: kTabularFigures,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(width: 6),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 20,
+                  color: tokens.subtextColor.withValues(alpha: 0.75),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );
@@ -294,6 +601,104 @@ class SettingsDivider extends StatelessWidget {
       indent: 16,
       endIndent: 16,
       color: tokens.borderColor.withValues(alpha: 0.45),
+    );
+  }
+}
+
+/// Full-width frameless hairline divider used on borderless Settings sub-screens.
+class SettingsHairlineDivider extends StatelessWidget {
+  const SettingsHairlineDivider({super.key, this.indent = 0, this.endIndent = 0});
+
+  final double indent;
+  final double endIndent;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = LirveloThemeTokens.of(context);
+    return Divider(
+      height: 1,
+      thickness: 0.6,
+      indent: indent,
+      endIndent: endIndent,
+      color: tokens.borderColor.withValues(alpha: 0.4),
+    );
+  }
+}
+
+/// Compact single-row pill segmented bar (4-way short-audio filter, etc.).
+class SettingsSegmentedBar<T> extends StatelessWidget {
+  const SettingsSegmentedBar({
+    super.key,
+    required this.selected,
+    required this.options,
+    required this.onSelected,
+  });
+
+  final T selected;
+  final List<(T, String, Key?)> options;
+  final ValueChanged<T> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = LirveloThemeTokens.of(context);
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: tokens.surfaceColor,
+        borderRadius: BorderRadius.circular(tokens.controlRadius),
+        border: Border.all(
+          color: tokens.borderColor.withValues(alpha: 0.55),
+          width: 0.75,
+        ),
+      ),
+      child: Row(
+        children: [
+          for (final (value, label, key) in options)
+            Expanded(
+              child: Semantics(
+                button: true,
+                selected: value == selected,
+                child: InkWell(
+                  key: key,
+                  borderRadius: BorderRadius.circular(
+                    (tokens.controlRadius - 3.0).clamp(2.0, 26.0),
+                  ),
+                  onTap: () => onSelected(value),
+                  child: MotionSelectionSurface(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 9,
+                      horizontal: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: value == selected
+                          ? tokens.accentColor
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(
+                        (tokens.controlRadius - 3.0).clamp(2.0, 26.0),
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: value == selected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        fontFeatures: kTabularFigures,
+                        color: value == selected
+                            ? tokens.onAccentColor
+                            : tokens.subtextColor,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -441,6 +846,7 @@ class SettingsSegmentedTile<T> extends StatelessWidget {
             children: options.map((opt) {
               final selected = opt.$1 == value;
               return ChoiceChip(
+                materialTapTargetSize: MaterialTapTargetSize.padded,
                 chipAnimationStyle: LirveloMotionSpec.of(context).chipStyle,
                 label: Text(opt.$2),
                 shape: RoundedRectangleBorder(
@@ -468,7 +874,8 @@ class SettingsSegmentedTile<T> extends StatelessWidget {
   }
 }
 
-/// Displays Lirvelo version, GPL-3.0 license badge, and open-source info dialog.
+/// Displays Lirvelo version, GPL-3.0 license badge, and open-source info
+/// as a compact modal bottom sheet (Board 12-2).
 Future<void> showAboutLirveloDialog(
   BuildContext context,
   AppStrings strings,
@@ -477,19 +884,22 @@ Future<void> showAboutLirveloDialog(
   Future<void> openLink(String url) =>
       launchLirveloExternalUrlWithFeedback(context, strings, url);
 
-  return showMotionDialog<void>(
+  return showMotionBottomSheet<void>(
     context: context,
-    builder: (dialogContext) => AlertDialog(
-      key: const Key('about_lirvelo_dialog'),
-      backgroundColor: tokens.surfaceColor,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(tokens.radiusLg),
-        side: BorderSide(
-          color: tokens.borderColor.withValues(alpha: 0.75),
-          width: 0.75,
-        ),
+    isScrollControlled: true,
+    useSafeArea: true,
+    showDragHandle: true,
+    backgroundColor: tokens.surfaceColor,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(
+        top: Radius.circular(tokens.radiusLg),
       ),
-      content: SingleChildScrollView(
+    ),
+    builder: (sheetContext) => SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        key: const Key('about_lirvelo_dialog'),
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -505,6 +915,7 @@ Future<void> showAboutLirveloDialog(
               style: tokens.displayStyle(
                 fontSize: 22,
                 fontWeight: FontWeight.w700,
+                letterSpacing: -0.3,
                 color: tokens.textColor,
               ),
             ),
@@ -518,95 +929,98 @@ Future<void> showAboutLirveloDialog(
                 color: tokens.accentColor,
               ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 6),
             Text(
               strings.aboutLicenseLabel,
               textAlign: TextAlign.center,
               style: tokens.bodyStyle(
-                fontSize: 13.5,
+                fontSize: 13,
                 color: tokens.subtextColor,
               ),
             ),
             const SizedBox(height: 16),
-            Material(
-              color: tokens.elevatedSurfaceColor.withValues(alpha: 0.55),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(tokens.cardRadius),
-                side: BorderSide(
-                  color: tokens.borderColor.withValues(alpha: 0.6),
-                  width: 0.75,
+            const SettingsHairlineDivider(),
+            _AboutLinkRow(
+              key: const Key('about_github_repo_tile'),
+              icon: Icons.code_rounded,
+              label: strings.aboutGithubRepo,
+              tokens: tokens,
+              onTap: () => openLink(kLirveloGithubRepoUrl),
+            ),
+            const SettingsHairlineDivider(),
+            _AboutLinkRow(
+              key: const Key('about_report_issue_tile'),
+              icon: Icons.bug_report_outlined,
+              label: strings.aboutReportIssue,
+              tokens: tokens,
+              onTap: () async {
+                final diagnostics = await fetchDeviceDiagnostics();
+                await openLink(
+                  buildPreFilledBugReportUrl(
+                    tokens: tokens,
+                    androidVersion: diagnostics['androidVersion'],
+                    deviceModel: diagnostics['deviceModel'],
+                  ),
+                );
+              },
+            ),
+            const SettingsHairlineDivider(),
+            _AboutLinkRow(
+              key: const Key('about_github_sponsors_tile'),
+              icon: ActionIcons.favoriteOff,
+              label: strings.aboutGithubSponsors,
+              tokens: tokens,
+              onTap: () => openLink(kLirveloGithubSponsorsUrl),
+            ),
+            const SettingsHairlineDivider(),
+            _AboutLinkRow(
+              key: const Key('about_buy_me_a_coffee_tile'),
+              icon: Icons.local_cafe_outlined,
+              label: strings.aboutBuyMeACoffee,
+              tokens: tokens,
+              onTap: () => openLink(kLirveloBuyMeACoffeeUrl),
+            ),
+            const SettingsHairlineDivider(),
+            _AboutLinkRow(
+              key: const Key('about_licenses_tile'),
+              icon: Icons.description_outlined,
+              label: MaterialLocalizations.of(context).licensesPageTitle,
+              tokens: tokens,
+              onTap: () {
+                showLicensePage(
+                  context: context,
+                  applicationName: 'Lirvelo',
+                  applicationVersion: strings.aboutVersion,
+                );
+              },
+            ),
+            const SettingsHairlineDivider(),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  side: BorderSide(
+                    color: tokens.borderColor.withValues(alpha: 0.8),
+                  ),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(tokens.buttonRadius),
+                  ),
                 ),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _AboutLinkRow(
-                    key: const Key('about_github_repo_tile'),
-                    icon: Icons.code_rounded,
-                    label: strings.aboutGithubRepo,
-                    tokens: tokens,
-                    onTap: () => openLink(kLirveloGithubRepoUrl),
+                onPressed: () => Navigator.of(sheetContext).pop(),
+                child: Text(
+                  strings.close,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: tokens.textColor,
                   ),
-                  const SettingsDivider(),
-                  _AboutLinkRow(
-                    key: const Key('about_report_issue_tile'),
-                    icon: Icons.bug_report_outlined,
-                    label: strings.aboutReportIssue,
-                    tokens: tokens,
-                    onTap: () async {
-                      final diagnostics = await fetchDeviceDiagnostics();
-                      await openLink(
-                        buildPreFilledBugReportUrl(
-                          tokens: tokens,
-                          androidVersion: diagnostics['androidVersion'],
-                          deviceModel: diagnostics['deviceModel'],
-                        ),
-                      );
-                    },
-                  ),
-                  const SettingsDivider(),
-                  _AboutLinkRow(
-                    key: const Key('about_github_sponsors_tile'),
-                    icon: ActionIcons.favoriteOff,
-                    label: strings.aboutGithubSponsors,
-                    tokens: tokens,
-                    onTap: () => openLink(kLirveloGithubSponsorsUrl),
-                  ),
-                  const SettingsDivider(),
-                  _AboutLinkRow(
-                    key: const Key('about_buy_me_a_coffee_tile'),
-                    icon: Icons.local_cafe_outlined,
-                    label: strings.aboutBuyMeACoffee,
-                    tokens: tokens,
-                    onTap: () => openLink(kLirveloBuyMeACoffeeUrl),
-                  ),
-                  const SettingsDivider(),
-                  _AboutLinkRow(
-                    key: const Key('about_licenses_tile'),
-                    icon: Icons.description_outlined,
-                    label: MaterialLocalizations.of(context).licensesPageTitle,
-                    tokens: tokens,
-                    onTap: () {
-                      showLicensePage(
-                        context: context,
-                        applicationName: 'Lirvelo',
-                        applicationVersion: strings.aboutVersion,
-                      );
-                    },
-                  ),
-                ],
+                ),
               ),
             ),
           ],
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(dialogContext).pop(),
-          child: Text(strings.close),
-        ),
-      ],
     ),
   );
 }

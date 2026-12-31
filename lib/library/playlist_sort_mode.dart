@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:lirvelo/l10n/app_strings.dart';
 import 'package:lirvelo/src/rust/api/library.dart' as rust;
@@ -22,6 +25,84 @@ enum PlaylistSortMode {
     PlaylistSortMode.durationShortest => strings.sortDurationShortest,
     PlaylistSortMode.durationLongest => strings.sortDurationLongest,
   };
+}
+
+class FavoritesCustomOrderPrefs {
+  FavoritesCustomOrderPrefs._();
+
+  static const String prefsKey = 'favorites_custom_order_v1';
+
+  /// Merges [tracks] against [savedOrderIds], prepending newly favorited
+  /// track IDs (not yet present in [savedOrderIds]) to index 0 while
+  /// preserving the exact relative order of previously ordered tracks below.
+  static List<rust.Track> merge(
+    List<rust.Track> tracks,
+    List<String>? savedOrderIds,
+  ) {
+    if (savedOrderIds == null || savedOrderIds.isEmpty) {
+      return List<rust.Track>.from(tracks);
+    }
+    final byId = <int, rust.Track>{
+      for (final track in tracks) track.id.toInt(): track,
+    };
+    final savedOrdered = <rust.Track>[];
+    final savedIds = <int>{};
+    for (final rawId in savedOrderIds) {
+      final id = int.tryParse(rawId);
+      if (id == null || !savedIds.add(id)) continue;
+      final track = byId[id];
+      if (track != null) savedOrdered.add(track);
+    }
+    final newlyAdded = <rust.Track>[];
+    final seenNew = <int>{};
+    for (final track in tracks) {
+      final id = track.id.toInt();
+      if (!savedIds.contains(id) && seenNew.add(id)) {
+        newlyAdded.add(track);
+      }
+    }
+    return [...newlyAdded, ...savedOrdered];
+  }
+
+  static List<rust.Track> applyAndSync(
+    List<rust.Track> tracks,
+    SharedPreferences prefs,
+  ) {
+    final saved = prefs.getStringList(prefsKey);
+    if (saved == null || saved.isEmpty) return tracks;
+    final merged = merge(tracks, saved);
+    final mergedIds = [for (final t in merged) t.id.toString()];
+    if (!listEquals(mergedIds, saved)) {
+      unawaited(prefs.setStringList(prefsKey, mergedIds));
+    }
+    return merged;
+  }
+
+  static Future<void> prependIds(Iterable<int> trackIds) async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getStringList(prefsKey);
+    if (saved == null || saved.isEmpty) return;
+    final existing = saved.toSet();
+    final toPrepend = <String>[];
+    for (final id in trackIds) {
+      final key = id.toString();
+      if (existing.add(key)) toPrepend.add(key);
+    }
+    if (toPrepend.isNotEmpty) {
+      await prefs.setStringList(prefsKey, [...toPrepend, ...saved]);
+    }
+  }
+
+  static Future<void> removeIds(Iterable<int> trackIds) async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getStringList(prefsKey);
+    if (saved == null || saved.isEmpty) return;
+    final toRemove = {for (final id in trackIds) id.toString()};
+    final updated = saved.where((id) => !toRemove.contains(id)).toList();
+    if (updated.length != saved.length) {
+      await prefs.setStringList(prefsKey, updated);
+    }
+  }
 }
 
 class PlaylistSortPrefs {

@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.7.0] - Unreleased
+
+### Visual identity, surfaces, and desktop
+
+- Established Analog Modernism design tokens, semantic typography scales, unified `ActionIcons`, and matte-first surfaces across all 10 Sanzo Wada palettes (Light, Dark, and AMOLED).
+- Added opt-in Liquid Glass (`useLiquidGlass`, matte default off) for the Android floating dock, floating mini-player, and Windows overlay right panel, with automatic opaque fallback when high contrast is enabled.
+- Added the Analog Ruler progress bar style (`ProgressBarStyle.analogRuler`) with shared time/scrub math, tactile major-tick haptics on Android, and track-change scrub cancellation.
+- Refined the Windows desktop layout with a resizable right panel, column reflow preserving scroll position, and shared settings parity with mobile.
+
+### Android Library, Now Playing, Lyrics, and Settings
+
+- Redesigned the Android Library tab with a responsive square borderless album grid, preserved per-tab scroll positions, monotonic search revision guards, and polished Artist, Folder, and Playlist views.
+- Replaced the static Album Detail header with a single collapsing hero-to-capsule header and numbered track list.
+- Refined all 5 mobile Now Playing styles (`classic`, `fullBleed`, `minimalFocus`, `lyricsFirst`, `ambientMesh`), preserving `ambientMesh` as the default for new installs and resets.
+- Virtualized `SyncedLyricsView` with bold-weight height reservation to eliminate active-line jumps, lightweight edge fades, and manual-scroll pause/resume.
+- Unified Settings and `DesktopSettings` write paths, introduced lightweight static preview cards for all 5 Now Playing styles and all 10 Sanzo Wada palettes, and added a compact live preview strip.
+
+### Performance, lifecycle, accessibility, and recovery
+
+- Eliminated idle steady-state redraws (`s7_idle_foreground` and `s7b_idle_foreground_settled` measured at 0 frames on Windows `--profile`), shared cover-atmosphere revisions with zero extraction when dynamic theming is off, and added bucketed `ResizeImage` artwork decoding.
+- Extracted `AudioServicePlaybackLifecycle` in vendored `audio_service` with dedicated unit and transition tests.
+- Completed accessibility tooltip labeling across remaining `IconButton` controls, added stateful Favorite/Play/Mute labels, selected tab semantics, slider value formatters, and working recovery actions for empty search, failed loads, playback errors, and declined offline lyrics consent.
+
+### Playback, session, and backup fixes
+
+- Fixed partial session restores (including repeated track IDs) so temporarily unavailable tracks keep their on-disk slots and playback position is preserved without dropping missing IDs; later queue edits clear the slot mapping. Failed full session saves now retry at the next checkpoint, including pauses queued while a failing write is still in flight.
+- Applied the library duplicate-hiding filter consistently to widget shuffle and auto-continue playback.
+- Read library backup exports from a single SQLite snapshot before encoding/writing, and included `theme_progress_style` and `theme_liquid_glass` in pre-restore safety backups.
+
 ## [1.6.1] - 2026-12-23
 
 ### Security, reliability, and performance

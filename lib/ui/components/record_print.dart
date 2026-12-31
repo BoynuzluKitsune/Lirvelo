@@ -154,7 +154,8 @@ class _SpinningRecordState extends State<SpinningRecord>
   }
 }
 
-/// Shared vinyl-in-sleeve stage that slides the disc out and spins it while playing.
+/// Shared vinyl-in-sleeve stage that peeks the disc out when playing and gently
+/// retracts when paused. Uses GPU translation with optional continuous [spin].
 class VinylRecordSleeve extends StatelessWidget {
   const VinylRecordSleeve({
     super.key,
@@ -164,6 +165,8 @@ class VinylRecordSleeve extends StatelessWidget {
     required this.labelColor,
     required this.cover,
     this.showRecord = true,
+    this.spin = false,
+    this.pausedPeek = 0.5,
     this.onSlideTick,
   });
 
@@ -173,39 +176,54 @@ class VinylRecordSleeve extends StatelessWidget {
   final Color labelColor;
   final Widget cover;
   final bool showRecord;
+  final bool spin;
+  final double pausedPeek;
   final VoidCallback? onSlideTick;
 
   @override
   Widget build(BuildContext context) {
     final motion = LirveloMotionSpec.of(context);
     final duration = motion.spatialMotionEnabled
-        ? motion.durationControl
+        ? motion.durationContent
         : Duration.zero;
-    final active = isPlaying && showRecord;
+    final discSize = coverSize * 0.94;
+    final maxPeek = math.max(0.0, width - coverSize);
+    final targetPeek = !showRecord ? 0.0 : (isPlaying ? 1.0 : pausedPeek);
+    final disc = ExcludeSemantics(
+      child: RepaintBoundary(
+        child: spin
+            ? SpinningRecord(
+                size: discSize,
+                label: labelColor,
+                isPlaying: isPlaying && showRecord,
+              )
+            : RecordPrint(size: discSize, label: labelColor),
+      ),
+    );
     return SizedBox(
       width: width,
       height: coverSize,
       child: MotionTween<double>(
-        tween: Tween(end: active ? 1.0 : 0.0),
+        tween: Tween(end: targetPeek),
         duration: duration,
         curve: LirveloMotionSpec.curveStandard,
         child: cover,
         builder: (_, progress, child) {
           onSlideTick?.call();
           return Stack(
+            clipBehavior: Clip.none,
             children: [
-              Align(
-                alignment: Alignment(progress, 0),
-                child: Opacity(
-                  opacity: showRecord ? 1 : 0,
-                  child: SpinningRecord(
-                    size: coverSize * 0.94,
-                    label: labelColor,
-                    isPlaying: active,
+              if (showRecord)
+                Positioned(
+                  left: coverSize - discSize,
+                  top: (coverSize - discSize) / 2,
+                  child: Transform.translate(
+                    key: const Key('vinyl_sleeve_disc_translate'),
+                    offset: Offset(progress * maxPeek, 0),
+                    child: disc,
                   ),
                 ),
-              ),
-              Align(alignment: Alignment(-progress, 0), child: child),
+              Positioned(left: 0, top: 0, child: child!),
             ],
           );
         },

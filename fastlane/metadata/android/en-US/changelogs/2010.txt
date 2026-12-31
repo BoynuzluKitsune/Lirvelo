@@ -1,0 +1,6 @@
+Album covers shrink as you scroll through tracks. Preview five player layouts and ten color palettes in Settings.
+
+• Scrub through songs with the Analog Ruler.
+• Keep the matte look or turn on Liquid Glass.
+• Widget shuffle and automatic continuation now respect your duplicate filter.
+• Fixed issues with playback position and backups.

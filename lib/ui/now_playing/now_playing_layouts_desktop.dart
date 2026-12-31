@@ -10,14 +10,18 @@ import 'package:lirvelo/playback/queue_manager.dart';
 import 'package:lirvelo/src/rust/api/library.dart' as rust_lib;
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 import 'package:lirvelo/ui/components/artwork_thumbnail.dart';
+import 'package:lirvelo/ui/components/lirvelo_logo_mark.dart';
 import 'package:lirvelo/ui/components/playback_motion.dart';
+import 'package:lirvelo/ui/components/record_print.dart';
 import 'package:lirvelo/ui/navigation/desktop_brand.dart';
+import 'package:lirvelo/ui/navigation/desktop_geometry.dart';
 import 'package:lirvelo/ui/navigation/desktop_motion.dart';
 import 'package:lirvelo/ui/navigation/desktop_player.dart'
     show
         DesktopFlightScope,
         DesktopNowPlayingVolumeControl,
         DesktopPlaybackTimeline,
+        DesktopQuietChromeFade,
         DesktopTransportIcon;
 import 'package:lirvelo/ui/navigation/desktop_sleeve.dart';
 import 'package:lirvelo/ui/now_playing/ambient_mesh_backdrop.dart';
@@ -854,10 +858,16 @@ class DesktopLyricsFirstNowPlaying extends StatelessWidget {
         children: [
           if (showGlow && track != null)
             Positioned.fill(
-              child: AlbumAmbientBackground(
-                rich: richGlow,
-                color: glowColor,
-                hasGlow: hasGlow,
+              child: DesktopArtworkLight(
+                artworkKey: artworkKey,
+                revision: track!.id,
+                lyrics: showLyrics,
+                builder: (center) => AlbumAmbientBackground(
+                  center: center,
+                  rich: richGlow,
+                  color: glowColor,
+                  hasGlow: hasGlow,
+                ),
               ),
             ),
           SafeArea(
@@ -1099,16 +1109,19 @@ class DesktopLyricsFirstNowPlaying extends StatelessWidget {
   }
 }
 
-/// Desktop `Ambient Mesh` layout (3D): performance-gated organic luminous
-/// aura canvas with floating artwork and a borderless synced lyrics pane.
-class DesktopAmbientMeshNowPlaying extends StatelessWidget {
+/// Desktop `Ambient Mesh` layout (Ref 4): performance-gated organic luminous
+/// aura canvas with left cover+vinyl stage, left-aligned lyrics, and bottom transport.
+class DesktopAmbientMeshNowPlaying extends StatefulWidget {
   final bool showLyrics;
+  final bool fullscreen;
   const DesktopAmbientMeshNowPlaying({
     required this.showLyrics,
+    this.fullscreen = false,
     super.key,
     required this.tokens,
     required this.strings,
     required this.track,
+    this.isFavorite = false,
     required this.isPlaying,
     required this.isShuffleEnabled,
     required this.repeatMode,
@@ -1117,12 +1130,14 @@ class DesktopAmbientMeshNowPlaying extends StatelessWidget {
     required this.ctrl,
     required this.artworkKey,
     required this.onClose,
+    this.onToggleFavorite,
     required this.buildUtilityBar,
   });
 
   final LirveloThemeTokens tokens;
   final AppStrings strings;
   final rust_lib.Track? track;
+  final bool isFavorite;
   final bool isPlaying;
   final bool isShuffleEnabled;
   final RepeatMode repeatMode;
@@ -1131,18 +1146,43 @@ class DesktopAmbientMeshNowPlaying extends StatelessWidget {
   final PlaybackController ctrl;
   final GlobalKey artworkKey;
   final VoidCallback onClose;
+  final VoidCallback? onToggleFavorite;
   final DesktopUtilityBarBuilder buildUtilityBar;
 
   @override
+  State<DesktopAmbientMeshNowPlaying> createState() =>
+      _DesktopAmbientMeshNowPlayingState();
+}
+
+class _DesktopAmbientMeshNowPlayingState
+    extends State<DesktopAmbientMeshNowPlaying> {
+  late int _compactTab = widget.showLyrics ? 1 : 0; // 0 = cover, 1 = lyrics
+
+  @override
+  void didUpdateWidget(DesktopAmbientMeshNowPlaying oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.showLyrics != oldWidget.showLyrics) {
+      _compactTab = widget.showLyrics ? 1 : 0;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final tokens = widget.tokens;
+    final strings = widget.strings;
+    final track = widget.track;
+    final showLyrics = widget.showLyrics;
+    final fullscreen = widget.fullscreen;
+    final isPlaying = widget.isPlaying;
+    final ctrl = widget.ctrl;
     final fallbackSpot = tokens.dynamicCoverTheme && track != null
         ? DesktopSleeve.spotColor(
-            ArtworkThumbnail.sleeveFor(track!.album, track!.title),
+            ArtworkThumbnail.sleeveFor(track.album, track.title),
           )
         : null;
     final meshSpec = AmbientMeshColorSpec.fromPalette(
       tokens: tokens,
-      palette: palette,
+      palette: widget.palette,
       fallbackSpotColor: fallbackSpot,
       desktop: true,
     );
@@ -1159,6 +1199,8 @@ class DesktopAmbientMeshNowPlaying extends StatelessWidget {
     final overlayTokens = meshSpec.toOverlayTokens(tokens);
     final flying = DesktopFlightScope.active(context);
     final formatInfo = formatTrackAudioSpecs(track);
+    final viewport = MediaQuery.sizeOf(context);
+    final lyricsFontSize = 30.0;
 
     return Theme(
       data: overlayTokens.toThemeData(),
@@ -1168,20 +1210,27 @@ class DesktopAmbientMeshNowPlaying extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             Positioned.fill(
-              child: AmbientMeshBackdrop(
-                key: ValueKey(tokens.dynamicCoverTheme),
-                spec: meshSpec,
-                isForeground: isForeground,
-                auraImage: auraImage,
+              child: DesktopArtworkLight(
+                artworkKey: widget.artworkKey,
+                revision: track?.id,
+                slidingPanel: true,
+                lyrics: showLyrics,
+                builder: (center) => AmbientMeshBackdrop(
+                  center: center,
+                  key: ValueKey(tokens.dynamicCoverTheme),
+                  spec: meshSpec,
+                  isForeground: widget.isForeground,
+                  auraImage: auraImage,
+                ),
               ),
             ),
             SafeArea(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(28, 18, 28, 22),
+                padding: const EdgeInsets.fromLTRB(28, 16, 28, 18),
                 child: Column(
                   children: [
-                    buildUtilityBar(overlayTokens),
-                    const SizedBox(height: 14),
+                    widget.buildUtilityBar(overlayTokens),
+                    const SizedBox(height: 12),
                     Expanded(
                       child: track == null
                           ? Center(
@@ -1195,83 +1244,156 @@ class DesktopAmbientMeshNowPlaying extends StatelessWidget {
                             )
                           : DesktopLyricsStage(
                               visible: showLyrics,
+                              retainStage: true,
                               builder: (context, constraints) {
-                                final wide = constraints.maxWidth >= 720;
-                                final compact = constraints.maxHeight < 520;
-                                final artSize =
-                                    (constraints.maxHeight *
-                                            (compact ? .33 : .44))
-                                        .clamp(136.0, 300.0);
+                                final geo = DesktopExpandedGeometry.resolve(
+                                  viewport: viewport,
+                                  bodyHeight: constraints.maxHeight,
+                                  fullscreen: fullscreen,
+                                  lyricsFontSize: lyricsFontSize,
+                                );
+                                final artSize = geo.split
+                                    ? geo.coverSquare
+                                    : math
+                                          .min(
+                                            constraints.maxHeight * 0.56,
+                                            (constraints.maxWidth - 48) / 1.14,
+                                          )
+                                          .clamp(120.0, 320.0);
 
                                 final artBox = Opacity(
-                                  key: artworkKey,
+                                  key: widget.artworkKey,
                                   opacity: flying ? 0 : 1,
-                                  child: Container(
-                                    decoration: BoxDecoration(
-                                      borderRadius: BorderRadius.circular(
-                                        overlayTokens.radiusLg,
-                                      ),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: meshSpec.ambientGlowColor
-                                              .withValues(alpha: 0.42),
-                                          blurRadius: 44,
-                                          spreadRadius: 1,
-                                          offset: const Offset(0, 14),
+                                  child: VinylRecordSleeve(
+                                    width: artSize * 1.14,
+                                    coverSize: artSize,
+                                    isPlaying: isPlaying,
+                                    labelColor: overlayTokens.accentColor,
+                                    spin: false,
+                                    pausedPeek: 0.5,
+                                    cover: Container(
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(
+                                          overlayTokens.radiusLg,
                                         ),
-                                        BoxShadow(
-                                          color: Colors.black.withValues(
-                                            alpha: 0.38,
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: meshSpec.ambientGlowColor
+                                                .withValues(alpha: 0.40),
+                                            blurRadius: 42,
+                                            spreadRadius: 1,
+                                            offset: const Offset(0, 14),
                                           ),
-                                          blurRadius: 28,
-                                          offset: const Offset(0, 10),
+                                          BoxShadow(
+                                            color: Colors.black.withValues(
+                                              alpha: 0.38,
+                                            ),
+                                            blurRadius: 26,
+                                            offset: const Offset(0, 10),
+                                          ),
+                                        ],
+                                      ),
+                                      child: DesktopEntrance(
+                                        key: ValueKey((
+                                          track.id,
+                                          track.coverPath,
+                                        )),
+                                        offset: 12,
+                                        child: ArtworkThumbnail(
+                                          coverPath: track.coverPath,
+                                          cacheRevision: track.fileModified
+                                              .toInt(),
+                                          size: artSize,
+                                          tokens: overlayTokens,
+                                          radius: overlayTokens.radiusLg,
+                                          cacheWidth: 1080,
+                                          filterQuality: FilterQuality.high,
+                                          preserveAspectDecode: true,
+                                          borderWidth: 0,
+                                          borderColor: Colors.transparent,
+                                          sleeveName:
+                                              track.album ??
+                                              track.artist ??
+                                              track.title,
                                         ),
-                                      ],
-                                    ),
-                                    child: DesktopEntrance(
-                                      key: ValueKey((
-                                        track!.id,
-                                        track!.coverPath,
-                                      )),
-                                      offset: 14,
-                                      child: ArtworkThumbnail(
-                                        coverPath: track!.coverPath,
-                                        cacheRevision: track!.fileModified
-                                            .toInt(),
-                                        size: artSize,
-                                        tokens: overlayTokens,
-                                        radius: overlayTokens.radiusLg,
-                                        cacheWidth: 1080,
-                                        filterQuality: FilterQuality.high,
-                                        preserveAspectDecode: true,
-                                        borderWidth: 0,
-                                        borderColor: Colors.transparent,
-                                        sleeveName:
-                                            track!.album ??
-                                            track!.artist ??
-                                            track!.title,
                                       ),
                                     ),
                                   ),
                                 );
 
-                                final console = Padding(
-                                  padding: compact
-                                      ? EdgeInsets.zero
-                                      : const EdgeInsets.symmetric(
-                                          horizontal: 20,
-                                          vertical: 16,
-                                        ),
+                                final metaBlock = ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: artSize * 1.14,
+                                  ),
                                   child: Column(
                                     mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      _buildDesktopTrackTitleAndLinks(
-                                        track: track!,
-                                        tokens: overlayTokens,
-                                        strings: strings,
-                                        onClose: onClose,
-                                        textAlign: TextAlign.center,
-                                        titleSize: compact ? 19 : 24,
+                                      Row(
+                                        children: [
+                                          LirveloLogoMark(
+                                            size: 15,
+                                            upperColor:
+                                                overlayTokens.accentColor,
+                                            lowerColor:
+                                                overlayTokens.accentColor,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Flexible(
+                                            child: Text(
+                                              strings.desktopPlayerLabel,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: overlayTokens
+                                                  .textStyleFor(
+                                                    LirveloType.playerLabel,
+                                                    desktop: true,
+                                                  )
+                                                  .copyWith(
+                                                    color: overlayTokens
+                                                        .accentColor,
+                                                  ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.center,
+                                        children: [
+                                          Expanded(
+                                            child:
+                                                _buildDesktopTrackTitleAndLinks(
+                                                  track: track,
+                                                  tokens: overlayTokens,
+                                                  strings: strings,
+                                                  onClose: widget.onClose,
+                                                  textAlign: TextAlign.start,
+                                                  titleSize: geo.split
+                                                      ? 24
+                                                      : 20,
+                                                ),
+                                          ),
+                                          if (widget.onToggleFavorite != null)
+                                            IconButton(
+                                              tooltip: widget.isFavorite
+                                                  ? strings
+                                                        .desktopFavoriteRemove
+                                                  : strings.desktopFavoriteAdd,
+                                              onPressed:
+                                                  widget.onToggleFavorite,
+                                              icon: Icon(
+                                                widget.isFavorite
+                                                    ? ActionIcons.favoriteOn
+                                                    : ActionIcons.favoriteOff,
+                                                color: widget.isFavorite
+                                                    ? overlayTokens.accentColor
+                                                    : overlayTokens.textColor,
+                                              ),
+                                            ),
+                                        ],
                                       ),
                                       if (formatInfo.isNotEmpty &&
                                           overlayTokens.showFormatBadges) ...[
@@ -1284,96 +1406,208 @@ class DesktopAmbientMeshNowPlaying extends StatelessWidget {
                                           textColor: meshSpec.secondaryFg,
                                         ),
                                       ],
-                                      const SizedBox(height: 12),
-                                      AmbientTimelineGlow(
-                                        color: meshSpec.accentFg,
-                                        child: const DesktopPlaybackTimeline(),
-                                      ),
-                                      const SizedBox(height: 8),
-                                      _buildDesktopTransportRow(
-                                        isPlaying: isPlaying,
-                                        isShuffleEnabled: isShuffleEnabled,
-                                        repeatMode: repeatMode,
-                                        ctrl: ctrl,
-                                        tokens: overlayTokens,
-                                        strings: strings,
-                                        playButtonBg: meshSpec.primaryFg,
-                                        playButtonFg: const Color(0xFF0A0D12),
-                                      ),
-                                      const SizedBox(height: 8),
-                                      DesktopNowPlayingVolumeControl(
-                                        tokens: overlayTokens,
-                                        strings: strings,
-                                      ),
                                     ],
                                   ),
                                 );
 
-                                if (!wide || !showLyrics) {
-                                  return Center(
-                                    child: SingleChildScrollView(
-                                      primary: false,
-                                      child: Column(
-                                        children: [
-                                          artBox,
-                                          const SizedBox(height: 16),
-                                          ConstrainedBox(
-                                            constraints: const BoxConstraints(
-                                              maxWidth: 480,
-                                            ),
-                                            child: console,
-                                          ),
-                                          if (showLyrics) ...[
-                                            const SizedBox(height: 18),
-                                            Container(
-                                              height:
-                                                  constraints.maxHeight * 0.72,
-                                              padding: const EdgeInsets.all(16),
-                                              child: const SyncedLyricsView(),
-                                            ),
-                                          ],
-                                        ],
-                                      ),
+                                final leftColumn = Center(
+                                  child: SingleChildScrollView(
+                                    primary: false,
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        artBox,
+                                        const SizedBox(height: 18),
+                                        metaBlock,
+                                      ],
                                     ),
+                                  ),
+                                );
+
+                                if (!geo.split) {
+                                  return Column(
+                                    children: [
+                                      DesktopPillTabs<int>(
+                                        compact: true,
+                                        items: [
+                                          (0, strings.desktopCoverTab),
+                                          (1, strings.desktopTabLyricsShort),
+                                        ],
+                                        selected: _compactTab,
+                                        onSelected: (v) =>
+                                            setState(() => _compactTab = v),
+                                      ),
+                                      const SizedBox(height: 10),
+                                      Expanded(
+                                        child: _compactTab == 1
+                                            ? Column(
+                                                children: [
+                                                  Padding(
+                                                    padding:
+                                                        const EdgeInsets.only(
+                                                          bottom: 8,
+                                                        ),
+                                                    child: Row(
+                                                      children: [
+                                                        ArtworkThumbnail(
+                                                          coverPath:
+                                                              track.coverPath,
+                                                          cacheRevision: track
+                                                              .fileModified
+                                                              .toInt(),
+                                                          size: 36,
+                                                          tokens: overlayTokens,
+                                                          radius: overlayTokens
+                                                              .radiusSm,
+                                                          sleeveName:
+                                                              track.album ??
+                                                              track.artist ??
+                                                              track.title,
+                                                        ),
+                                                        const SizedBox(
+                                                          width: 10,
+                                                        ),
+                                                        Expanded(
+                                                          child: Column(
+                                                            crossAxisAlignment:
+                                                                CrossAxisAlignment
+                                                                    .start,
+                                                            mainAxisSize:
+                                                                MainAxisSize
+                                                                    .min,
+                                                            children: [
+                                                              Text(
+                                                                track.title,
+                                                                maxLines: 1,
+                                                                overflow:
+                                                                    TextOverflow
+                                                                        .ellipsis,
+                                                                style: overlayTokens.bodyStyle(
+                                                                  color: overlayTokens
+                                                                      .textColor,
+                                                                  fontSize:
+                                                                      13.5,
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .w600,
+                                                                ),
+                                                              ),
+                                                              Text(
+                                                                track.artist ??
+                                                                    strings
+                                                                        .unknownArtist,
+                                                                maxLines: 1,
+                                                                overflow:
+                                                                    TextOverflow
+                                                                        .ellipsis,
+                                                                style: overlayTokens
+                                                                    .bodyStyle(
+                                                                      color: overlayTokens
+                                                                          .subtextColor,
+                                                                      fontSize:
+                                                                          12,
+                                                                    ),
+                                                              ),
+                                                            ],
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                  const Expanded(
+                                                    child: SyncedLyricsView(
+                                                      desktopExpanded: true,
+                                                    ),
+                                                  ),
+                                                ],
+                                              )
+                                            : leftColumn,
+                                      ),
+                                    ],
                                   );
                                 }
 
-                                return Row(
-                                  children: [
-                                    Expanded(
-                                      flex: 5,
-                                      child: SingleChildScrollView(
-                                        primary: false,
-                                        child: Column(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          children: [
-                                            artBox,
-                                            const SizedBox(height: 18),
-                                            ConstrainedBox(
-                                              constraints: const BoxConstraints(
-                                                maxWidth: 460,
+                                return Center(
+                                  child: ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      maxWidth: geo.stageMaxWidth,
+                                    ),
+                                    child: Row(
+                                      key: const Key(
+                                        'desktop_expanded_split_row',
+                                      ),
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        Expanded(
+                                          flex: fullscreen ? 38 : 40,
+                                          child: leftColumn,
+                                        ),
+                                        if (showLyrics) ...[
+                                          if (fullscreen)
+                                            const Expanded(
+                                              flex: 6,
+                                              child: SizedBox.shrink(),
+                                            )
+                                          else
+                                            const SizedBox(width: 24),
+                                          Expanded(
+                                            flex: fullscreen ? 56 : 60,
+                                            child: Align(
+                                              alignment: Alignment.centerLeft,
+                                              child: ConstrainedBox(
+                                                constraints: BoxConstraints(
+                                                  maxWidth:
+                                                      geo.lyricsMaxLineWidth,
+                                                ),
+                                                child: const SyncedLyricsView(
+                                                  desktopExpanded: true,
+                                                  forceLeftAlign: true,
+                                                ),
                                               ),
-                                              child: console,
                                             ),
-                                          ],
-                                        ),
-                                      ),
+                                          ),
+                                        ],
+                                      ],
                                     ),
-                                    const SizedBox(width: 24),
-                                    Expanded(
-                                      flex: 5,
-                                      child: const Padding(
-                                        padding: EdgeInsets.all(18),
-                                        child: SyncedLyricsView(
-                                          desktopExpanded: true,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
+                                  ),
                                 );
                               },
                             ),
+                    ),
+                    const SizedBox(height: 12),
+                    DesktopQuietChromeFade(
+                      key: const Key('desktop_np_bottom_chrome_fade'),
+                      child: AmbientTimelineGlow(
+                        color: meshSpec.accentFg,
+                        child: Row(
+                          children: [
+                            if (track != null)
+                              _buildDesktopTransportRow(
+                                isPlaying: isPlaying,
+                                isShuffleEnabled: widget.isShuffleEnabled,
+                                repeatMode: widget.repeatMode,
+                                ctrl: ctrl,
+                                tokens: overlayTokens,
+                                strings: strings,
+                                playButtonBg: Colors.transparent,
+                                playButtonFg: meshSpec.accentFg,
+                              ),
+                            if (track != null) const SizedBox(width: 16),
+                            const Expanded(
+                              child: DesktopPlaybackTimeline(ruler: true),
+                            ),
+                            const SizedBox(width: 16),
+                            DesktopNowPlayingVolumeControl(
+                              tokens: overlayTokens,
+                              strings: strings,
+                              compact: viewport.width < 980,
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -1391,15 +1625,17 @@ class DesktopLyricsStage extends StatelessWidget {
   const DesktopLyricsStage({
     super.key,
     required this.visible,
+    this.retainStage = false,
     required this.builder,
   });
 
   final bool visible;
+  final bool retainStage;
   final LayoutWidgetBuilder builder;
 
   @override
   Widget build(BuildContext context) => DesktopEntrance(
-    key: ValueKey(visible),
+    key: retainStage ? null : ValueKey(visible),
     offset: 6,
     child: LayoutBuilder(builder: builder),
   );

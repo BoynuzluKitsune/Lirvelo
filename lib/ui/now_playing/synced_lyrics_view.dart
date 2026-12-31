@@ -6,7 +6,10 @@ import 'package:lirvelo/ui/components/online_consent_dialog.dart';
 import 'package:lirvelo/ui/components/lirvelo_toast.dart';
 
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -76,12 +79,83 @@ int findActiveLyricIndex(
   return result;
 }
 
-typedef _PreparedLyricLine = ({String text, String? transliterated});
+typedef LyricWordSpan = ({int timeMs, String text});
+
+int? _parseInlineTimestampMs(String tag) {
+  final inner = tag.substring(1, tag.length - 1);
+  final parts = inner.split(':');
+  if (parts.length != 2) return null;
+  final mins = int.tryParse(parts[0]);
+  final secParts = parts[1].split(RegExp(r'[.,]'));
+  final secs = int.tryParse(secParts[0]);
+  if (mins == null || secs == null) return null;
+  var fracMs = 0;
+  if (secParts.length == 2) {
+    final raw = secParts[1];
+    final padded = raw.length >= 3
+        ? raw.substring(0, 3)
+        : raw.padRight(3, '0');
+    fracMs = int.tryParse(padded) ?? 0;
+  }
+  return mins * 60000 + secs * 1000 + fracMs;
+}
+
+/// Extracts real inline word timestamps (`<mm:ss.xx>`) from enhanced LRC text.
+/// Returns `null` when no real inline word timestamps are present (never invents
+/// timings).
+List<LyricWordSpan>? parseEnhancedWordSpans(String rawText) {
+  if (!rawText.contains('<')) return null;
+  final matches = _kInlineWordTimestampRe.allMatches(rawText).toList();
+  if (matches.isEmpty) return null;
+
+  final spans = <LyricWordSpan>[];
+  String cleanChunk(String s) => s.replaceAll(_kMultiWhitespaceRe, ' ');
+
+  if (matches.first.start > 0) {
+    final leading = cleanChunk(rawText.substring(0, matches.first.start))
+        .trimLeft();
+    if (leading.isNotEmpty) {
+      spans.add((timeMs: 0, text: leading));
+    }
+  }
+
+  for (var i = 0; i < matches.length; i++) {
+    final match = matches[i];
+    final timeMs = _parseInlineTimestampMs(match.group(0)!);
+    if (timeMs == null) continue;
+    final nextStart = i + 1 < matches.length
+        ? matches[i + 1].start
+        : rawText.length;
+    var chunk = cleanChunk(rawText.substring(match.end, nextStart));
+    if (i == matches.length - 1) chunk = chunk.trimRight();
+    if (spans.isEmpty) chunk = chunk.trimLeft();
+    if (chunk.isEmpty) continue;
+    // Normalize single space boundary when adjacent tags had no space.
+    if (spans.isNotEmpty &&
+        !spans.last.text.endsWith(' ') &&
+        !chunk.startsWith(' ')) {
+      chunk = ' $chunk';
+    }
+    spans.add((timeMs: timeMs, text: chunk));
+  }
+  return spans.isEmpty ? null : List<LyricWordSpan>.unmodifiable(spans);
+}
+
+typedef _PreparedLyricLine = ({
+  String text,
+  String? transliterated,
+  List<LyricWordSpan>? wordSpans,
+});
 
 class SyncedLyricsView extends ConsumerStatefulWidget {
-  const SyncedLyricsView({super.key, this.desktopExpanded = false});
+  const SyncedLyricsView({
+    super.key,
+    this.desktopExpanded = false,
+    this.forceLeftAlign = false,
+  });
 
   final bool desktopExpanded;
+  final bool forceLeftAlign;
 
   @override
   ConsumerState<SyncedLyricsView> createState() => _SyncedLyricsViewState();
@@ -93,17 +167,17 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
   int? _lastTrackId;
   int _lastScrolledIndex = -1;
   bool _userScrolling = false;
-  Timer? _userScrollResumeTimer;
-  List<GlobalKey> _lineKeys = const [];
-  int? _lineKeysTrackId;
-  int _lineKeysCount = 0;
+  final Map<int, BuildContext> _mountedLineContexts = {};
+  final Map<int, double> _measuredHeights = {};
   rust_lyrics.LyricsResult? _cachedLyricsRef;
   List<_PreparedLyricLine> _preparedLines = const [];
   bool _cachedHasNonLatin = false;
+  int _scrollGeneration = 0;
 
   @override
   void dispose() {
-    _userScrollResumeTimer?.cancel();
+    _mountedLineContexts.clear();
+    _measuredHeights.clear();
     _scrollController.dispose();
     super.dispose();
   }
@@ -113,13 +187,19 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
     _lastTrackId = trackId;
     _lastScrolledIndex = -1;
     _userScrolling = false;
-    _userScrollResumeTimer?.cancel();
-    _lineKeys = const [];
-    _lineKeysTrackId = trackId;
-    _lineKeysCount = 0;
+    _scrollGeneration++;
+    _mountedLineContexts.clear();
+    _measuredHeights.clear();
     _cachedLyricsRef = null;
     _preparedLines = const [];
     _cachedHasNonLatin = false;
+    if (_scrollController.hasClients) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scrollController.hasClients && _lastScrolledIndex < 0) {
+          _scrollController.jumpTo(0.0);
+        }
+      });
+    }
   }
 
   void _ensurePreparedLyrics(rust_lyrics.LyricsResult lyrics) {
@@ -136,38 +216,60 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
         transliterated: line.transliterated != null
             ? stripEnhancedLrcTags(line.transliterated!)
             : null,
+        wordSpans: parseEnhancedWordSpans(line.text),
       ));
     }
     _preparedLines = List<_PreparedLyricLine>.unmodifiable(prepared);
     _cachedHasNonLatin = hasNonLatin;
   }
 
-  void _ensureLineKeys(int? trackId, int count) {
-    if (_lineKeysTrackId == trackId && _lineKeysCount == count) return;
-    _lineKeysTrackId = trackId;
-    _lineKeysCount = count;
-    _lineKeys = List<GlobalKey>.generate(
-      count,
-      (index) => GlobalKey(debugLabel: 'lyric_${trackId ?? 0}_$index'),
-      growable: false,
-    );
-  }
-
   void _onUserScrollStart() {
-    _userScrolling = true;
-    _userScrollResumeTimer?.cancel();
-    _userScrollResumeTimer = Timer(const Duration(seconds: 4), () {
-      if (mounted) {
-        _userScrolling = false;
-      }
-    });
+    if (!_userScrolling) {
+      setState(() => _userScrolling = true);
+    }
   }
 
-  /// Centers the active lyric line via `Scrollable.ensureVisible` using stable
-  /// per-line [GlobalKey]s so multi-line wrapped lyrics never drift too high.
+  double _estimateOffsetBefore(
+    int targetIndex, {
+    required double contentWidth,
+    required double activeFontSize,
+    required TransliterationMode mode,
+  }) {
+    final charsPerLine = math.max(12, (contentWidth / (activeFontSize * 0.56)).floor());
+    final lineHeight = activeFontSize * 1.35;
+    var offset = 0.0;
+    for (var i = 0; i < targetIndex && i < _preparedLines.length; i++) {
+      final measured = _measuredHeights[i];
+      if (measured != null) {
+        offset += measured;
+        continue;
+      }
+      final prepared = _preparedLines[i];
+      final mainText = (mode == TransliterationMode.latin &&
+              prepared.transliterated != null)
+          ? prepared.transliterated!
+          : prepared.text;
+      final wrappedLines = math.max(1, (mainText.length / charsPerLine).ceil());
+      var est = wrappedLines * lineHeight + 18.0; // vertical padding 9*2
+      if (mode == TransliterationMode.under && prepared.transliterated != null) {
+        est += 22.0;
+      }
+      offset += est;
+    }
+    return offset;
+  }
+
+  /// Virtualized two-phase centering: reveals the mounted line directly via
+  /// [RenderAbstractViewport.getOffsetToReveal] or jumps to an estimated offset
+  /// first and refines once the target item is mounted.
   void _scheduleScrollToActive(
     int index,
     int totalLines, {
+    required double viewportHeight,
+    required double verticalPad,
+    required double contentWidth,
+    required double activeFontSize,
+    required TransliterationMode mode,
     bool force = false,
   }) {
     if (index < 0 || totalLines <= 0) return;
@@ -175,29 +277,73 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
 
     final animate = _lastScrolledIndex != -1;
     _lastScrolledIndex = index;
+    final generation = ++_scrollGeneration;
+
+    void revealMounted(bool useAnimation, {int refineLeft = 0}) {
+      if (!mounted || generation != _scrollGeneration) return;
+      if (!_scrollController.hasClients) return;
+      if (!force && _userScrolling) return;
+
+      final position = _scrollController.position;
+      final ctx = _mountedLineContexts[index];
+      final motion = LirveloMotionSpec.of(context);
+      final duration = motion.spatialMotionEnabled
+          ? (useAnimation ? motion.durationContent : Duration.zero)
+          : Duration.zero;
+
+      if (ctx != null && ctx.mounted) {
+        final renderObj = ctx.findRenderObject();
+        if (renderObj is RenderBox && renderObj.hasSize) {
+          final viewport = RenderAbstractViewport.maybeOf(renderObj);
+          if (viewport != null) {
+            final target = viewport
+                .getOffsetToReveal(renderObj, 0.42)
+                .offset
+                .clamp(position.minScrollExtent, position.maxScrollExtent);
+            if ((target - position.pixels).abs() < 1.0) return;
+            if (duration == Duration.zero) {
+              _scrollController.jumpTo(target);
+            } else {
+              unawaited(
+                _scrollController
+                    .animateTo(
+                      target,
+                      duration: duration,
+                      curve: LirveloMotionSpec.curveStandard,
+                    )
+                    .catchError((Object _) {}),
+              );
+            }
+            return;
+          }
+        }
+      }
+
+      // Target item is outside the current virtualized window: jump to an
+      // estimated offset first, then refine after it mounts.
+      final estimated =
+          verticalPad +
+          _estimateOffsetBefore(
+            index,
+            contentWidth: contentWidth,
+            activeFontSize: activeFontSize,
+            mode: mode,
+          ) -
+          viewportHeight * 0.42;
+      final clamped = estimated.clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      );
+      _scrollController.jumpTo(clamped);
+      if (refineLeft > 0) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          revealMounted(false, refineLeft: refineLeft - 1);
+        });
+      }
+    }
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollController.hasClients) return;
-      if (!force && _userScrolling) return;
-      if (index < 0 || index >= _lineKeys.length) return;
-
-      final ctx = _lineKeys[index].currentContext;
-      if (ctx == null || !ctx.mounted) return;
-
-      try {
-        final motion = LirveloMotionSpec.of(context);
-        unawaited(
-          Scrollable.ensureVisible(
-            ctx,
-            alignment: 0.42,
-            alignmentPolicy: ScrollPositionAlignmentPolicy.explicit,
-            duration: motion.spatialMotionEnabled
-                ? (animate ? motion.durationControl : motion.durationFast)
-                : Duration.zero,
-            curve: LirveloMotionSpec.curveStandard,
-          ).catchError((Object _) {}),
-        );
-      } catch (_) {}
+      revealMounted(animate, refineLeft: 2);
     });
   }
 
@@ -238,13 +384,21 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
       _resetForNewTrack(currentTrackId);
     }
 
-    final lyrics = lyricsState.lyrics;
+    final lyricsMatchesTrack =
+        currentTrackId != null &&
+        (lyricsState.trackId == null || lyricsState.trackId == currentTrackId) &&
+        (lyricsState.lyrics == null ||
+            lyricsState.lyrics!.trackId.toInt() == currentTrackId);
+    final lyrics = lyricsMatchesTrack ? lyricsState.lyrics : null;
+    final effectiveError = lyricsMatchesTrack ? lyricsState.error : null;
+    final effectiveLoading = lyricsState.isLoading;
+
     final hasLyricsContent =
         lyrics != null &&
         (lyrics.isInstrumental ||
             lyrics.lines.isNotEmpty ||
             (lyrics.plainText?.isNotEmpty ?? false));
-    if (lyricsState.isLoading || !hasLyricsContent || lyrics.isInstrumental) {
+    if (effectiveLoading || !hasLyricsContent || lyrics.isInstrumental) {
       return ValueListenableBuilder<bool>(
         valueListenable: onlineConsent,
         builder: (context, consentGranted, _) => _buildLyricsState(
@@ -252,6 +406,9 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
           tokens: tokens,
           strings: strings,
           lyricsState: lyricsState,
+          lyricsOverride: lyrics,
+          isLoadingOverride: effectiveLoading,
+          errorOverride: effectiveError,
           lyricsController: lyricsController,
           currentTrack: currentTrack,
           consentGranted: consentGranted,
@@ -263,6 +420,10 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
     final lines = lyrics.lines;
 
     if (!lyrics.isSynced || lines.isEmpty) {
+      final appSettings = ref.watch(appSettingsProvider);
+      final maxMeasure = (widget.desktopExpanded || widget.forceLeftAlign)
+          ? 15.5 * 36.0
+          : double.infinity;
       return Column(
         children: [
           _buildCompactLyricsHeader(
@@ -275,15 +436,29 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
             lyricsController: lyricsController,
             currentTrack: currentTrack,
           ),
+          const SizedBox(height: 2),
           Expanded(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-              child: Text(
-                lyrics.plainText ?? '',
-                style: tokens.bodyStyle(
-                  fontSize: 15.5,
-                  height: 1.65,
-                  color: tokens.textColor,
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+              child: Align(
+                alignment: (widget.forceLeftAlign ||
+                        appSettings.lyricsAlignment == LyricsAlignment.left)
+                    ? Alignment.topLeft
+                    : Alignment.topCenter,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: maxMeasure),
+                  child: Text(
+                    lyrics.plainText ?? '',
+                    textAlign: (widget.forceLeftAlign ||
+                            appSettings.lyricsAlignment == LyricsAlignment.left)
+                        ? TextAlign.left
+                        : TextAlign.center,
+                    style: tokens.bodyStyle(
+                      fontSize: 15.5,
+                      height: 1.65,
+                      color: tokens.textColor,
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -294,16 +469,26 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
 
     // Only rebuild this view when the active lyric line index actually changes.
     if (!ref.watch(appForegroundProvider)) return const SizedBox.shrink();
-    final activeIdx = ref.watch(
-      playbackControllerProvider.select((s) {
-        final posMs = s.value?.position.inMilliseconds ?? 0;
-        return findActiveLyricIndex(lines, posMs);
-      }),
-    );
+    final live = TickerMode.valuesOf(context).enabled;
+    final activeIdx = live
+        ? ref.watch(
+            playbackControllerProvider.select((s) {
+              final posMs = s.value?.position.inMilliseconds ?? 0;
+              return findActiveLyricIndex(lines, posMs);
+            }),
+          )
+        : findActiveLyricIndex(
+            lines,
+            ref
+                    .read(playbackControllerProvider)
+                    .value
+                    ?.position
+                    .inMilliseconds ??
+                0,
+          );
 
     _ensurePreparedLyrics(lyrics);
     final showRomajiToggle = _cachedHasNonLatin;
-    _ensureLineKeys(currentTrackId, lines.length);
 
     return Column(
       children: [
@@ -317,168 +502,217 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
           currentTrack: currentTrack,
         ),
 
-        // Synced Lines View — per-line GlobalKey centering with viewport fade.
+        const SizedBox(height: 2),
+        // Virtualized Synced Lines View — bold-reserved heights prevent neighbor jump.
         Expanded(
           child: LayoutBuilder(
             builder: (context, constraints) {
               final appSettings = ref.watch(appSettingsProvider);
-              final textAlign =
-                  appSettings.lyricsAlignment == LyricsAlignment.left
-                  ? TextAlign.left
-                  : TextAlign.center;
-              final crossAlign =
-                  appSettings.lyricsAlignment == LyricsAlignment.left
-                  ? CrossAxisAlignment.start
-                  : CrossAxisAlignment.center;
+              final isLeftAligned =
+                  widget.forceLeftAlign ||
+                  appSettings.lyricsAlignment == LyricsAlignment.left;
+              final activeFontSize = appSettings.lyricsActiveFontSize;
+              final inactiveFontSize = appSettings.lyricsInactiveFontSize;
+              final horizontalPad = 20.0;
+              final innerWidth = math.max(
+                48.0,
+                constraints.maxWidth - horizontalPad * 2 - 12.0,
+              );
+              final maxMeasure =
+                  (widget.desktopExpanded || widget.forceLeftAlign)
+                  ? math.min(innerWidth, activeFontSize * 36.0)
+                  : innerWidth;
               final verticalPad = (constraints.maxHeight * 0.35).clamp(
                 48.0,
                 260.0,
               );
 
-              if (activeIdx >= 0 && appSettings.lyricsAutoScroll) {
-                _scheduleScrollToActive(activeIdx, lines.length);
+              if (live && activeIdx >= 0 && appSettings.lyricsAutoScroll) {
+                _scheduleScrollToActive(
+                  activeIdx,
+                  lines.length,
+                  viewportHeight: constraints.maxHeight,
+                  verticalPad: verticalPad,
+                  contentWidth: maxMeasure,
+                  activeFontSize: activeFontSize,
+                  mode: mode,
+                );
               }
 
-              return RepaintBoundary(
-                child: ShaderMask(
-                  shaderCallback: (bounds) {
-                    return const LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Colors.transparent,
-                        Colors.white,
-                        Colors.white,
-                        Colors.transparent,
-                      ],
-                      stops: [0.0, 0.12, 0.88, 1.0],
-                    ).createShader(bounds);
-                  },
-                  blendMode: BlendMode.dstIn,
-                  child: NotificationListener<UserScrollNotification>(
-                    onNotification: (notification) {
-                      if (notification.direction != ScrollDirection.idle) {
-                        _onUserScrollStart();
-                      }
-                      return false;
-                    },
-                    child: SingleChildScrollView(
-                      controller: _scrollController,
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: verticalPad,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: List.generate(lines.length, (index) {
-                          final line = lines[index];
-                          final prepared = _preparedLines[index];
-                          final isActive = index == activeIdx;
-                          final isPast = activeIdx >= 0 && index < activeIdx;
-                          final translit = prepared.transliterated;
-
-                          String mainText = prepared.text;
-                          String? subText;
-
-                          if (mode == TransliterationMode.under &&
-                              translit != null) {
-                            subText = translit;
-                          } else if (mode == TransliterationMode.latin &&
-                              translit != null) {
-                            mainText = translit;
+              return Stack(
+                children: [
+                  RepaintBoundary(
+                    child: ShaderMask(
+                      key: const Key('lyrics_edge_fade_mask'),
+                      blendMode: BlendMode.dstIn,
+                      shaderCallback: (bounds) => const LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        stops: [0.0, 0.06, 0.94, 1.0],
+                        colors: [
+                          Colors.transparent,
+                          Colors.white,
+                          Colors.white,
+                          Colors.transparent,
+                        ],
+                      ).createShader(bounds),
+                      child: NotificationListener<UserScrollNotification>(
+                        onNotification: (notification) {
+                          if (notification.direction != ScrollDirection.idle) {
+                            _onUserScrollStart();
                           }
+                          return false;
+                        },
+                        child: ListView.builder(
+                      key: const Key('synced_lyrics_list'),
+                      controller: _scrollController,
+                      scrollCacheExtent: const ScrollCacheExtent.pixels(140.0),
+                      padding: EdgeInsets.fromLTRB(
+                        horizontalPad,
+                        verticalPad,
+                        horizontalPad,
+                        math.max(verticalPad, 64.0),
+                      ),
+                      itemCount: lines.length,
+                      itemBuilder: (context, index) {
+                        final line = lines[index];
+                        final prepared = _preparedLines[index];
+                        final isActive = index == activeIdx;
+                        final isPast = activeIdx >= 0 && index < activeIdx;
+                        final translit = prepared.transliterated;
 
-                          final inactiveAlpha = isPast ? 0.48 : 0.72;
+                        String mainText = prepared.text;
+                        String? subText;
+                        if (mode == TransliterationMode.under &&
+                            translit != null) {
+                          subText = translit;
+                        } else if (mode == TransliterationMode.latin &&
+                            translit != null) {
+                          mainText = translit;
+                        }
 
-                          return RepaintBoundary(
-                            key: _lineKeys[index],
-                            child: GestureDetector(
-                              onTap: () {
-                                _userScrolling = false;
-                                _userScrollResumeTimer?.cancel();
-                                controller.seek(
-                                  Duration(milliseconds: line.timeMs.toInt()),
-                                );
-                                _scheduleScrollToActive(
-                                  index,
-                                  lines.length,
-                                  force: true,
-                                );
-                              },
-                              behavior: HitTestBehavior.opaque,
+                        final wordSpans =
+                            (isActive &&
+                                mode != TransliterationMode.latin &&
+                                prepared.wordSpans != null)
+                            ? prepared.wordSpans
+                            : null;
+
+                        return _LyricsLineTile(
+                          key: ValueKey('lyric_line_$index'),
+                          index: index,
+                          mainText: mainText,
+                          subText: subText,
+                          wordSpans: wordSpans,
+                          isActive: isActive,
+                          isPast: isPast,
+                          isLeftAligned: isLeftAligned,
+                          maxMeasure: maxMeasure,
+                          activeFontSize: activeFontSize,
+                          inactiveFontSize: inactiveFontSize,
+                          tokens: tokens,
+                          motion: motion,
+                          onMount: (ctx) => _mountedLineContexts[index] = ctx,
+                          onUnmount: () => _mountedLineContexts.remove(index),
+                          onMeasured: (h) => _measuredHeights[index] = h,
+                          onTap: () {
+                            if (_userScrolling) {
+                              setState(() => _userScrolling = false);
+                            }
+                            controller.seek(
+                              Duration(milliseconds: line.timeMs.toInt()),
+                            );
+                            _scheduleScrollToActive(
+                              index,
+                              lines.length,
+                              viewportHeight: constraints.maxHeight,
+                              verticalPad: verticalPad,
+                              contentWidth: maxMeasure,
+                              activeFontSize: activeFontSize,
+                              mode: mode,
+                              force: true,
+                            );
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                  ),
+                  ),
+                  if (_userScrolling && activeIdx >= 0)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 8,
+                      child: Align(
+                        alignment: Alignment.bottomCenter,
+                        child: Material(
+                          color: tokens.elevatedSurfaceColor,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(
+                              tokens.radiusPill,
+                            ),
+                            side: BorderSide(
+                              color: tokens.borderColor.withValues(alpha: 0.8),
+                              width: 0.75,
+                            ),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            key: const Key('lyrics_return_to_active_btn'),
+                            onTap: () {
+                              setState(() => _userScrolling = false);
+                              _scheduleScrollToActive(
+                                activeIdx,
+                                lines.length,
+                                viewportHeight: constraints.maxHeight,
+                                verticalPad: verticalPad,
+                                contentWidth: maxMeasure,
+                                activeFontSize: activeFontSize,
+                                mode: mode,
+                                force: true,
+                              );
+                            },
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(
+                                minHeight:
+                                    defaultTargetPlatform ==
+                                        TargetPlatform.android
+                                    ? 48
+                                    : 36,
+                                minWidth: 48,
+                              ),
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(
-                                  vertical: 9,
-                                  horizontal: 6,
+                                  horizontal: 12,
+                                  vertical: 6,
                                 ),
-                                child: AnimatedOpacity(
-                                  opacity: isActive ? 1.0 : inactiveAlpha,
-                                  duration: motion.controlFade,
-                                  curve: LirveloMotionSpec.curveStandard,
-                                  child: AnimatedScale(
-                                    scale: isActive ? 1.03 : 1.0,
-                                    alignment:
-                                        appSettings.lyricsAlignment ==
-                                            LyricsAlignment.left
-                                        ? Alignment.centerLeft
-                                        : Alignment.center,
-                                    duration: motion.spatialMotionEnabled
-                                        ? motion.durationControl
-                                        : Duration.zero,
-                                    curve: LirveloMotionSpec.curveStandard,
-                                    child: Column(
-                                      crossAxisAlignment: crossAlign,
-                                      children: [
-                                        Text(
-                                          mainText,
-                                          textAlign: textAlign,
-                                          style: isActive
-                                              ? tokens.displayStyle(
-                                                  fontSize: appSettings
-                                                      .lyricsActiveFontSize,
-                                                  height: 1.35,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: tokens.accentColor,
-                                                  fontFeatures: kTabularFigures,
-                                                )
-                                              : tokens.bodyStyle(
-                                                  fontSize: appSettings
-                                                      .lyricsInactiveFontSize,
-                                                  height: 1.35,
-                                                  fontWeight: FontWeight.w400,
-                                                  color: tokens.textColor,
-                                                  fontFeatures: kTabularFigures,
-                                                ),
-                                        ),
-                                        if (subText != null) ...[
-                                          const SizedBox(height: 3),
-                                          Text(
-                                            subText,
-                                            textAlign: textAlign,
-                                            style: TextStyle(
-                                              fontSize: isActive ? 14 : 12,
-                                              fontWeight: isActive
-                                                  ? FontWeight.w600
-                                                  : FontWeight.w400,
-                                              color: isActive
-                                                  ? tokens.accentColor
-                                                        .withValues(alpha: 0.85)
-                                                  : tokens.subtextColor,
-                                            ),
-                                          ),
-                                        ],
-                                      ],
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.my_location_rounded,
+                                      size: 15,
+                                      color: tokens.accentColor,
                                     ),
-                                  ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      strings.lyricsReturnToActive,
+                                      style: tokens.bodyStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: tokens.textColor,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),
-                          );
-                        }),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
+                ],
               );
             },
           ),
@@ -592,7 +826,7 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                   icon: Icon(
                     ActionIcons.search,
                     size: 19,
-                    color: tokens.accentColor,
+                    color: tokens.subtextColor,
                   ),
                   tooltip: strings.searchLyrics,
                   onPressed: () =>
@@ -610,13 +844,15 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
     required LirveloThemeTokens tokens,
     required AppStrings strings,
     required LyricsState lyricsState,
+    required rust_lyrics.LyricsResult? lyricsOverride,
+    required bool isLoadingOverride,
+    required String? errorOverride,
     required LyricsController lyricsController,
     required rust_lib.Track? currentTrack,
     required bool consentGranted,
   }) {
-    final lyrics = lyricsState.lyrics;
-    final hasError =
-        lyricsState.error != null && lyricsState.error!.trim().isNotEmpty;
+    final lyrics = lyricsOverride;
+    final hasError = errorOverride != null && errorOverride.trim().isNotEmpty;
     final isInstrumental = lyrics != null && lyrics.isInstrumental;
 
     Future<void> handleRetry() async {
@@ -626,7 +862,7 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
     }
 
     Widget stateBody;
-    if (lyricsState.isLoading) {
+    if (isLoadingOverride) {
       stateBody = Column(
         key: const Key('lyrics_loading_view'),
         mainAxisSize: MainAxisSize.min,
@@ -809,7 +1045,7 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
             mainAxisSize: MainAxisSize.min,
             children: [
               stateBody,
-              if (!lyricsState.isLoading &&
+              if (!isLoadingOverride &&
                   isInstrumental &&
                   currentTrack != null) ...[
                 const SizedBox(height: 20),
@@ -836,7 +1072,7 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
                   ],
                 ),
               ],
-              if (!lyricsState.isLoading && !isInstrumental && !hasError) ...[
+              if (!isLoadingOverride && !isInstrumental && !hasError) ...[
                 const SizedBox(height: 16),
                 Wrap(
                   spacing: 8,
@@ -1008,6 +1244,268 @@ class _SyncedLyricsViewState extends ConsumerState<SyncedLyricsView> {
           color: tokens.subtextColor,
         ),
       ),
+    );
+  }
+}
+
+class _LyricsLineTile extends StatefulWidget {
+  const _LyricsLineTile({
+    super.key,
+    required this.index,
+    required this.mainText,
+    required this.subText,
+    required this.wordSpans,
+    required this.isActive,
+    required this.isPast,
+    required this.isLeftAligned,
+    required this.maxMeasure,
+    required this.activeFontSize,
+    required this.inactiveFontSize,
+    required this.tokens,
+    required this.motion,
+    required this.onMount,
+    required this.onUnmount,
+    required this.onMeasured,
+    required this.onTap,
+  });
+
+  final int index;
+  final String mainText;
+  final String? subText;
+  final List<LyricWordSpan>? wordSpans;
+  final bool isActive;
+  final bool isPast;
+  final bool isLeftAligned;
+  final double maxMeasure;
+  final double activeFontSize;
+  final double inactiveFontSize;
+  final LirveloThemeTokens tokens;
+  final LirveloMotionSpec motion;
+  final ValueChanged<BuildContext> onMount;
+  final VoidCallback onUnmount;
+  final ValueChanged<double> onMeasured;
+  final VoidCallback onTap;
+
+  @override
+  State<_LyricsLineTile> createState() => _LyricsLineTileState();
+}
+
+class _LyricsLineTileState extends State<_LyricsLineTile> {
+  String? _cachedMainText;
+  double? _cachedWidth;
+  double? _cachedFontSize;
+  TextScaler? _cachedScaler;
+  double _reservedMainHeight = 0.0;
+  String? _cachedSubText;
+  double _reservedSubHeight = 0.0;
+  bool? _cachedLeftAligned;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.onMount(context);
+  }
+
+  @override
+  void dispose() {
+    widget.onUnmount();
+    super.dispose();
+  }
+
+  double _measureBoldHeight({
+    required String text,
+    required TextStyle style,
+    required double maxWidth,
+    required TextDirection direction,
+    required TextScaler scaler,
+  }) {
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: direction,
+      textScaler: scaler,
+      textAlign: widget.isLeftAligned ? TextAlign.left : TextAlign.center,
+    )..layout(maxWidth: maxWidth);
+    final h = painter.height.ceilToDouble();
+    painter.dispose();
+    return h;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final direction = Directionality.of(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    final tokens = widget.tokens;
+    final activeStyle = tokens.displayStyle(
+      fontSize: widget.activeFontSize,
+      height: 1.35,
+      fontWeight: FontWeight.w700,
+      color: tokens.accentColor,
+      fontFeatures: kTabularFigures,
+    );
+    final inactiveStyle = tokens.bodyStyle(
+      fontSize: widget.inactiveFontSize,
+      height: 1.35,
+      fontWeight: FontWeight.w400,
+      color: tokens.textColor,
+      fontFeatures: kTabularFigures,
+    );
+
+    if (_cachedMainText != widget.mainText ||
+        _cachedWidth != widget.maxMeasure ||
+        _cachedFontSize != widget.activeFontSize ||
+        _cachedScaler != scaler ||
+        _cachedSubText != widget.subText ||
+        _cachedLeftAligned != widget.isLeftAligned) {
+      _cachedMainText = widget.mainText;
+      _cachedWidth = widget.maxMeasure;
+      _cachedFontSize = widget.activeFontSize;
+      _cachedScaler = scaler;
+      _cachedSubText = widget.subText;
+      _cachedLeftAligned = widget.isLeftAligned;
+      _reservedMainHeight = _measureBoldHeight(
+        text: widget.mainText,
+        style: activeStyle,
+        maxWidth: widget.maxMeasure,
+        direction: direction,
+        scaler: scaler,
+      );
+      if (widget.subText != null) {
+        _reservedSubHeight = _measureBoldHeight(
+          text: widget.subText!,
+          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          maxWidth: widget.maxMeasure,
+          direction: direction,
+          scaler: scaler,
+        );
+      } else {
+        _reservedSubHeight = 0.0;
+      }
+      widget.onMeasured(
+        _reservedMainHeight +
+            (widget.subText != null ? _reservedSubHeight + 3.0 : 0.0) +
+            18.0,
+      );
+    }
+
+    final textAlign = widget.isLeftAligned ? TextAlign.left : TextAlign.center;
+    final crossAlign = widget.isLeftAligned
+        ? CrossAxisAlignment.start
+        : CrossAxisAlignment.center;
+    final alignment = widget.isLeftAligned
+        ? Alignment.centerLeft
+        : Alignment.center;
+    final inactiveAlpha = widget.isPast ? 0.48 : 0.72;
+
+    return GestureDetector(
+      onTap: widget.onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
+        child: Align(
+          alignment: widget.isLeftAligned
+              ? Alignment.centerLeft
+              : Alignment.center,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: widget.maxMeasure),
+            child: AnimatedOpacity(
+              opacity: widget.isActive ? 1.0 : inactiveAlpha,
+              duration: widget.motion.controlFade,
+              curve: LirveloMotionSpec.curveStandard,
+              child: Column(
+                crossAxisAlignment: crossAlign,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    height: _reservedMainHeight,
+                    width: double.infinity,
+                    child: Align(
+                      alignment: alignment,
+                      child: widget.wordSpans != null
+                          ? _WordTimedActiveLine(
+                              spans: widget.wordSpans!,
+                              style: activeStyle,
+                              textAlign: textAlign,
+                              accentColor: tokens.accentColor,
+                            )
+                          : Text(
+                              widget.mainText,
+                              textAlign: textAlign,
+                              style: widget.isActive
+                                  ? activeStyle
+                                  : inactiveStyle,
+                            ),
+                    ),
+                  ),
+                  if (widget.subText != null) ...[
+                    const SizedBox(height: 3),
+                    SizedBox(
+                      height: _reservedSubHeight,
+                      width: double.infinity,
+                      child: Align(
+                        alignment: alignment,
+                        child: Text(
+                          widget.subText!,
+                          textAlign: textAlign,
+                          style: TextStyle(
+                            fontSize: widget.isActive ? 14 : 12,
+                            fontWeight: widget.isActive
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                            color: widget.isActive
+                                ? tokens.accentColor.withValues(alpha: 0.85)
+                                : tokens.subtextColor,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WordTimedActiveLine extends ConsumerWidget {
+  const _WordTimedActiveLine({
+    required this.spans,
+    required this.style,
+    required this.textAlign,
+    required this.accentColor,
+  });
+
+  final List<LyricWordSpan> spans;
+  final TextStyle style;
+  final TextAlign textAlign;
+  final Color accentColor;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final posMs = ref.watch(
+      playbackControllerProvider.select(
+        (s) => s.value?.position.inMilliseconds ?? 0,
+      ),
+    );
+    final effectiveMs = posMs + 120;
+    return Text.rich(
+      TextSpan(
+        style: style,
+        children: [
+          for (final span in spans)
+            TextSpan(
+              text: span.text,
+              style: TextStyle(
+                color: span.timeMs <= effectiveMs
+                    ? accentColor
+                    : accentColor.withValues(alpha: 0.42),
+              ),
+            ),
+        ],
+      ),
+      textAlign: textAlign,
     );
   }
 }

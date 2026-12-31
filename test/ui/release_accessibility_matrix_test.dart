@@ -147,7 +147,15 @@ void main() {
     final list = find.byKey(const Key('library_tracks_listview'));
     final mini = find.byKey(const Key('floating_mini_player_bar'));
     expect(
-      tester.getBottomLeft(list).dy,
+      AndroidBottomChromeMetrics.clearanceOf(tester.element(list)),
+      greaterThanOrEqualTo(
+        tester.getBottomLeft(list).dy - tester.getTopLeft(mini).dy + 12,
+      ),
+    );
+    expect(
+      tester
+          .getBottomLeft(find.descendant(of: list, matching: find.text(_title)))
+          .dy,
       lessThanOrEqualTo(tester.getTopLeft(mini).dy),
     );
     await tester.tap(find.byTooltip(_strings.searchPlaceholder));
@@ -158,6 +166,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(tester.getBottomLeft(list).dy, lessThanOrEqualTo(420));
     expect(tester.getSize(list).height, greaterThan(140));
+    expect(mini.hitTestable(), findsNothing);
+    expect(
+      find.byKey(const Key('floating_nav_dock')).hitTestable(),
+      findsNothing,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -211,7 +224,15 @@ void main() {
     final list = find.byKey(const Key('library_tracks_listview'));
     expect(tester.getSize(list).height, greaterThan(60));
     expect(
-      tester.getBottomLeft(list).dy,
+      AndroidBottomChromeMetrics.clearanceOf(tester.element(list)),
+      greaterThanOrEqualTo(
+        tester.getBottomLeft(list).dy - tester.getTopLeft(mini).dy,
+      ),
+    );
+    expect(
+      tester
+          .getBottomLeft(find.descendant(of: list, matching: find.text(_title)))
+          .dy,
       lessThanOrEqualTo(tester.getTopLeft(mini).dy),
     );
     expect(find.byKey(const Key('nav_tab_2')).hitTestable(), findsOneWidget);

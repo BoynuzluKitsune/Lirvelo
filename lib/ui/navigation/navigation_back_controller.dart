@@ -18,6 +18,8 @@ class NavigationBackState {
     this.settingsSearchActive = false,
     this.backActionNonce = 0,
     this.lastBackAction,
+    this.scrollToTopNonce = 0,
+    this.scrollToTopTab,
   });
 
   final int currentTab;
@@ -34,6 +36,8 @@ class NavigationBackState {
   final bool settingsSearchActive;
   final int backActionNonce;
   final String? lastBackAction;
+  final int scrollToTopNonce;
+  final int? scrollToTopTab;
 
   /// True only when the user is at the root tab with no open in-tab overlays,
   /// details, or tab/sub-tab history — allowing Android Predictive Back to exit.
@@ -71,6 +75,8 @@ class NavigationBackState {
     bool? settingsSearchActive,
     int? backActionNonce,
     String? lastBackAction,
+    int? scrollToTopNonce,
+    int? scrollToTopTab,
   }) {
     return NavigationBackState(
       currentTab: currentTab ?? this.currentTab,
@@ -92,6 +98,8 @@ class NavigationBackState {
       settingsSearchActive: settingsSearchActive ?? this.settingsSearchActive,
       backActionNonce: backActionNonce ?? this.backActionNonce,
       lastBackAction: lastBackAction ?? this.lastBackAction,
+      scrollToTopNonce: scrollToTopNonce ?? this.scrollToTopNonce,
+      scrollToTopTab: scrollToTopTab ?? this.scrollToTopTab,
     );
   }
 }
@@ -126,6 +134,14 @@ class NavigationBackController extends Notifier<NavigationBackState> {
       history.removeRange(0, history.length - _maxHistory);
     }
     state = state.copyWith(currentTab: safe, tabHistory: history);
+  }
+
+  void triggerTabScrollToTop(int tab) {
+    final safe = tab.clamp(0, 2);
+    state = state.copyWith(
+      scrollToTopNonce: state.scrollToTopNonce + 1,
+      scrollToTopTab: safe,
+    );
   }
 
   void recordLibrarySubTabChange(int fromSubTab, int toSubTab) {

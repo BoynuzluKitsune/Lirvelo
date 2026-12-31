@@ -21,6 +21,7 @@ import 'package:lirvelo/ui/components/lirvelo_logo_mark.dart';
 import 'package:lirvelo/ui/components/lirvelo_toast.dart';
 import 'package:lirvelo/ui/components/motion_routes.dart';
 import 'package:lirvelo/ui/components/online_consent_dialog.dart';
+import 'package:lirvelo/ui/settings/appearance_settings_shared.dart';
 import 'package:lirvelo/ui/settings/backup_settings_screen.dart';
 import 'package:lirvelo/ui/settings/library_health_screen.dart';
 import 'package:lirvelo/ui/settings/lyrics_settings_screen.dart';
@@ -64,7 +65,7 @@ class _DesktopSettingsState extends ConsumerState<DesktopSettings> {
         final motion = LirveloMotionSpec.of(context);
         Scrollable.ensureVisible(
           target,
-          alignment: .35,
+          alignment: .2,
           duration: motion.spatialMotionEnabled
               ? motion.durationContent
               : Duration.zero,
@@ -98,8 +99,10 @@ class _DesktopSettingsState extends ConsumerState<DesktopSettings> {
     final entries = <List<String>>[
       [
         strings.appearanceModeTitle,
+        strings.themePacksSection,
         strings.pureBlackTitle,
         strings.dynamicCoverThemeTitle,
+        strings.surfaceFinishTitle,
         strings.nowPlayingBgTitle,
         strings.nowPlayingStyleTitle,
         strings.densityTitle,
@@ -206,6 +209,31 @@ class _DesktopSettingsState extends ConsumerState<DesktopSettings> {
                           decoration: InputDecoration(
                             isDense: true,
                             hintText: strings.searchSettings,
+                            filled: true,
+                            fillColor: tokens.surfaceColor,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(
+                                tokens.radiusMd,
+                              ),
+                              borderSide: BorderSide.none,
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(
+                                tokens.radiusMd,
+                              ),
+                              borderSide: BorderSide.none,
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(
+                                tokens.radiusMd,
+                              ),
+                              borderSide: BorderSide(
+                                color: tokens.accentColor.withValues(
+                                  alpha: 0.45,
+                                ),
+                                width: 1.0,
+                              ),
+                            ),
                             prefixIcon: const Icon(
                               ActionIcons.search,
                               size: 18,
@@ -345,14 +373,14 @@ class _AppearanceSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = ref.watch(themeControllerProvider);
     final settings = ref.watch(appSettingsProvider);
-    final settingsCtrl = ref.read(appSettingsProvider.notifier);
     final ctrl = ref.read(themeControllerProvider.notifier);
     final strings = ref.watch(stringsProvider);
+    final search = context.findAncestorStateOfType<_DesktopSettingsState>();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _AppearanceLivePreview(tokens: tokens, strings: strings),
+        AppearanceLivePreviewStrip(tokens: tokens, strings: strings),
         const SizedBox(height: 16),
         _SectionLabel(strings.desktopThemeAndVisualsSection, tokens),
         _DesktopCard(
@@ -374,6 +402,9 @@ class _AppearanceSection extends ConsumerWidget {
             ),
             _SettingDivider(tokens),
             Padding(
+              key: search?._target == strings.themePacksSection
+                  ? search?._anchor
+                  : null,
               padding: const EdgeInsets.all(14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -392,17 +423,22 @@ class _AppearanceSection extends ConsumerWidget {
                     runSpacing: 8,
                     children: [
                       for (final palette in LirveloThemePalette.all)
-                        _PaletteChip(
-                          palette: palette,
-                          label: strings.themeName(palette.id),
-                          selected: tokens.packId == palette.id,
-                          tokens: tokens,
-                          onTap: () async {
-                            if (tokens.dynamicCoverTheme) {
-                              await ctrl.setDynamicCoverTheme(false);
-                            }
-                            await ctrl.selectPack(palette.id);
-                          },
+                        SizedBox(
+                          width: 158,
+                          child: WadaPaletteCard(
+                            key: Key('desktop_wada_palette_card_${palette.id}'),
+                            palette: palette,
+                            tokens: tokens,
+                            strings: strings,
+                            compact: true,
+                            selected: tokens.packId == palette.id,
+                            onSelect: () async {
+                              if (tokens.dynamicCoverTheme) {
+                                await ctrl.setDynamicCoverTheme(false);
+                              }
+                              await ctrl.selectPack(palette.id);
+                            },
+                          ),
                         ),
                     ],
                   ),
@@ -421,27 +457,35 @@ class _AppearanceSection extends ConsumerWidget {
             _ToggleRow(
               tokens: tokens,
               title: strings.dynamicCoverThemeTitle,
-              subtitle: strings.dynamicCoverThemeSubtitle,
+              subtitle:
+                  '${strings.dynamicCoverThemeSubtitle}\n${strings.dynamicCoverPaletteNote}',
               value: tokens.dynamicCoverTheme,
               onChanged: ctrl.setDynamicCoverTheme,
             ),
             _SettingDivider(tokens),
             _SettingRow(
               tokens: tokens,
+              title: strings.surfaceFinishTitle,
+              subtitle: strings.liquidGlassSubtitle,
+              trailing: DesktopPillTabs<bool>(
+                key: const Key('desktop_liquid_glass_tabs'),
+                compact: true,
+                selected: tokens.useLiquidGlass,
+                items: surfaceFinishOptions(strings),
+                onSelected: ctrl.setUseLiquidGlass,
+              ),
+            ),
+            _SettingDivider(tokens),
+            _SettingRow(
+              tokens: tokens,
               title: strings.nowPlayingBgTitle,
+              subtitle: strings.nowPlayingBgSubtitle,
               trailing: DesktopPillTabs<NowPlayingBgEffect>(
                 selected: tokens.useDynamicCoverGlow
                     ? settings.nowPlayingBgEffect
                     : NowPlayingBgEffect.off,
-                items: [
-                  (NowPlayingBgEffect.off, strings.modeOff),
-                  (NowPlayingBgEffect.subtle, strings.nowPlayingBgSubtle),
-                  (NowPlayingBgEffect.rich, strings.nowPlayingBgRich),
-                ],
-                onSelected: (value) {
-                  settingsCtrl.setNowPlayingBgEffect(value);
-                  ctrl.setUseDynamicCoverGlow(value != NowPlayingBgEffect.off);
-                },
+                items: nowPlayingBgEffectOptions(strings),
+                onSelected: (value) => applyNowPlayingBgEffect(ref, value),
               ),
             ),
             _SettingDivider(tokens),
@@ -450,15 +494,8 @@ class _AppearanceSection extends ConsumerWidget {
               title: strings.densityTitle,
               trailing: DesktopPillTabs<ListDensity>(
                 selected: settings.listDensity,
-                items: [
-                  (ListDensity.compact, strings.densityOptionCompact),
-                  (ListDensity.normal, strings.densityOptionNormal),
-                  (ListDensity.comfortable, strings.densityOptionComfortable),
-                ],
-                onSelected: (value) {
-                  settingsCtrl.setListDensity(value);
-                  ctrl.setCompactListMode(value == ListDensity.compact);
-                },
+                items: listDensityOptions(strings),
+                onSelected: (value) => applyListDensity(ref, value),
               ),
             ),
             _SettingDivider(tokens),
@@ -474,7 +511,8 @@ class _AppearanceSection extends ConsumerWidget {
                   (AppTextScale.normal, strings.sizeMedium),
                   (AppTextScale.large, strings.sizeLarge),
                 ],
-                onSelected: settingsCtrl.setTextScale,
+                onSelected:
+                    ref.read(appSettingsProvider.notifier).setTextScale,
               ),
             ),
             _SettingDivider(tokens),
@@ -504,6 +542,9 @@ class _AppearanceSection extends ConsumerWidget {
           tokens: tokens,
           children: [
             Padding(
+              key: search?._target == strings.nowPlayingStyleTitle
+                  ? search?._anchor
+                  : null,
               padding: const EdgeInsets.all(14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -527,7 +568,8 @@ class _AppearanceSection extends ConsumerWidget {
                   const SizedBox(height: 12),
                   NowPlayingStylePicker(
                     selected: settings.nowPlayingStyle,
-                    onSelected: settingsCtrl.setNowPlayingStyle,
+                    onSelected:
+                        ref.read(appSettingsProvider.notifier).setNowPlayingStyle,
                     tokens: tokens,
                     strings: strings,
                     desktopShowcase: true,
@@ -547,12 +589,8 @@ class _AppearanceSection extends ConsumerWidget {
               trailing: DesktopPillTabs<LirveloCornerStyle>(
                 compact: true,
                 selected: tokens.cornerStyle,
-                onSelected: ctrl.setCornerStyle,
-                items: [
-                  (LirveloCornerStyle.sharp, strings.cornerStyleSharp),
-                  (LirveloCornerStyle.soft, strings.cornerStyleSoft),
-                  (LirveloCornerStyle.rounded, strings.cornerStyleRounded),
-                ],
+                onSelected: (value) => applyCornerStyle(ref, value),
+                items: cornerStyleOptions(strings),
               ),
             ),
             _SettingDivider(tokens),
@@ -563,15 +601,7 @@ class _AppearanceSection extends ConsumerWidget {
                 compact: true,
                 selected: tokens.progressBarStyle,
                 onSelected: ctrl.setProgressBarStyle,
-                items: [
-                  (ProgressBarStyle.thinLine, strings.desktopProgressThin),
-                  (ProgressBarStyle.waveform, strings.desktopProgressWave),
-                  (ProgressBarStyle.squiggly, strings.desktopProgressSquiggle),
-                  (
-                    ProgressBarStyle.segmented,
-                    strings.desktopProgressSegmented,
-                  ),
-                ],
+                items: progressBarStyleOptions(strings, desktop: true),
               ),
             ),
             _SettingDivider(tokens),
@@ -582,12 +612,7 @@ class _AppearanceSection extends ConsumerWidget {
                 compact: true,
                 selected: tokens.animationSpeed,
                 onSelected: ctrl.setAnimationSpeed,
-                items: [
-                  (AnimationSpeed.fast, strings.animationSpeedFast),
-                  (AnimationSpeed.normal, strings.desktopAnimNormal),
-                  (AnimationSpeed.relaxed, strings.animationSpeedRelaxed),
-                  (AnimationSpeed.off, strings.desktopAnimOff),
-                ],
+                items: animationSpeedOptions(strings, desktop: true),
               ),
             ),
             _SettingDivider(tokens),
@@ -682,6 +707,8 @@ class _AudioSection extends ConsumerWidget {
                         min: -6.0,
                         max: 6.0,
                         divisions: 24,
+                        semanticFormatterCallback: (v) =>
+                            '${v >= 0 ? '+' : ''}${v.toStringAsFixed(1)} dB',
                         onChanged: rgCtrl.setPreAmpGainDb,
                       ),
                     ),
@@ -768,6 +795,8 @@ class _AudioSection extends ConsumerWidget {
                         min: 0.75,
                         max: 2.0,
                         divisions: 25,
+                        semanticFormatterCallback: (v) =>
+                            '${v.toStringAsFixed(2)}x',
                         onChanged: settingsCtrl.setPlaybackSpeed,
                       ),
                     ),
@@ -1431,7 +1460,7 @@ class _DesktopCategorySection extends ConsumerWidget {
                 selected: lang,
                 onSelected: (l) =>
                     ref.read(appLanguageProvider.notifier).setLanguage(l),
-                items: const [(AppLanguage.tr, 'TR'), (AppLanguage.en, 'EN')],
+                items: const [(AppLanguage.en, 'EN'), (AppLanguage.tr, 'TR')],
               ),
             ),
           ],
@@ -1524,10 +1553,10 @@ class _SectionLabel extends StatelessWidget {
       child: Text(
         text.toUpperCase(),
         style: tokens.bodyStyle(
-          fontSize: 10.5,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 1.2,
-          color: tokens.subtextColor,
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          letterSpacing: 1.8,
+          color: tokens.accentColor,
         ),
       ),
     );
@@ -1544,9 +1573,9 @@ class _DesktopCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: tokens.elevatedSurfaceColor,
+        color: tokens.surfaceColor.withValues(alpha: 0.72),
         borderRadius: BorderRadius.circular(tokens.cardRadius),
-        border: Border.all(color: tokens.borderColor.withValues(alpha: 0.7)),
+        border: Border.all(color: tokens.borderColor.withValues(alpha: 0.32)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1563,7 +1592,7 @@ class _SettingDivider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Divider(height: 1, color: tokens.borderColor.withValues(alpha: 0.5));
+    return Divider(height: 1, color: tokens.borderColor.withValues(alpha: 0.28));
   }
 }
 
@@ -1583,40 +1612,58 @@ class _SettingRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final search = context.findAncestorStateOfType<_DesktopSettingsState>();
-    return Padding(
-      key: search?._target == title ? search?._anchor : null,
-
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: tokens.bodyStyle(
-                    color: tokens.textColor,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                if (subtitle != null && subtitle!.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle!,
-                    style: tokens.bodyStyle(
-                      color: tokens.subtextColor,
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
-              ],
+    final label = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: tokens.bodyStyle(
+            color: tokens.textColor,
+            fontSize: 13.5,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        if (subtitle != null && subtitle!.isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(
+            subtitle!,
+            style: tokens.bodyStyle(
+              color: tokens.subtextColor,
+              fontSize: 12,
             ),
           ),
-          const SizedBox(width: 16),
-          trailing,
         ],
+      ],
+    );
+    final textScale = MediaQuery.textScalerOf(context).scale(12.0) / 12.0;
+    return Padding(
+      key: search?._target == title ? search?._anchor : null,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final stackVertically =
+              textScale >= 1.4 || constraints.maxWidth < 460;
+          if (stackVertically) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                label,
+                const SizedBox(height: 8),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: trailing,
+                ),
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: label),
+              const SizedBox(width: 16),
+              trailing,
+            ],
+          );
+        },
       ),
     );
   }
@@ -1766,189 +1813,6 @@ class _DesktopSwitch extends StatelessWidget {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _PaletteChip extends StatelessWidget {
-  const _PaletteChip({
-    required this.palette,
-    required this.label,
-    required this.selected,
-    required this.tokens,
-    required this.onTap,
-  });
-
-  final LirveloThemePalette palette;
-  final String label;
-  final bool selected;
-  final LirveloThemeTokens tokens;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(tokens.controlRadius),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        decoration: BoxDecoration(
-          color: selected
-              ? tokens.accentColor.withValues(alpha: 0.14)
-              : tokens.surfaceColor,
-          borderRadius: BorderRadius.circular(tokens.controlRadius),
-          border: Border.all(
-            color: selected ? tokens.accentColor : tokens.borderColor,
-            width: selected ? 1.5 : 1,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final c in palette.paletteSwatches.take(3))
-              Container(
-                width: 10,
-                height: 10,
-                margin: const EdgeInsets.only(right: 3),
-                decoration: BoxDecoration(color: c, shape: BoxShape.circle),
-              ),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: tokens.bodyStyle(
-                color: selected ? tokens.textColor : tokens.subtextColor,
-                fontSize: 12,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _AppearanceLivePreview extends StatelessWidget {
-  const _AppearanceLivePreview({required this.tokens, required this.strings});
-
-  final LirveloThemeTokens tokens;
-  final AppStrings strings;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = LirveloThemePalette.findById(tokens.packId);
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: tokens.surfaceColor,
-        borderRadius: BorderRadius.circular(tokens.cardRadius),
-        border: Border.all(color: tokens.borderColor.withValues(alpha: 0.75)),
-        boxShadow: tokens.useDynamicCoverGlow
-            ? [
-                BoxShadow(
-                  color: tokens.accentColor.withValues(alpha: 0.14),
-                  blurRadius: 20,
-                  offset: const Offset(0, 6),
-                ),
-              ]
-            : null,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Text(
-                strings.desktopPreviewLabel.toUpperCase(),
-                style: tokens.bodyStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 1.2,
-                  color: tokens.accentColor,
-                ),
-              ),
-              const Spacer(),
-              Text(
-                '${palette.wadaNumber} · ${strings.themeName(palette.id)}',
-                style: tokens.bodyStyle(
-                  fontSize: 11.5,
-                  color: tokens.subtextColor,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Container(
-                width: 46,
-                height: 46,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(tokens.controlRadius),
-                  gradient: LinearGradient(
-                    colors: [tokens.accentColor, tokens.secondaryAccentColor],
-                  ),
-                ),
-                child: Icon(
-                  Icons.music_note_rounded,
-                  color: tokens.onAccentColor,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Text(
-                          'Midnight Signal',
-                          style: tokens.bodyStyle(
-                            color: tokens.textColor,
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        if (tokens.showFormatBadges) ...[
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: tokens.elevatedSurfaceColor,
-                              borderRadius: BorderRadius.circular(
-                                tokens.controlRadius * 0.6,
-                              ),
-                              border: Border.all(color: tokens.borderColor),
-                            ),
-                            child: Text(
-                              'FLAC · 960 kbps',
-                              style: tokens.bodyStyle(
-                                color: tokens.subtextColor,
-                                fontSize: 10,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    DesktopProgressTrack(
-                      value: 0.62,
-                      enabled: false,
-                      showThumb: true,
-                      tokens: tokens,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ],
       ),
     );
   }

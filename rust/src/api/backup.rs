@@ -144,6 +144,15 @@ pub fn export_backup_json(db_path: String, output_file_path: String) -> Result<(
     let out_path = validate_safe_file_path(&output_file_path, Some("json"))?;
     let conn = get_connection(&db_path)?;
 
+    // Keep all reads on one SQLite snapshot. Release it before encoding or I/O.
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    let payload = read_backup_snapshot(&tx)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    let json = encode_backup(&payload)?;
+    write_backup_atomically(&out_path, |file| file.write_all(&json)).map_err(|e| e.to_string())
+}
+
+fn read_backup_snapshot(conn: &Transaction<'_>) -> Result<AppBackupPayload, String> {
     // Favorites
     let mut fav_stmt = conn
         .prepare("SELECT t.path, t.title, t.artist, f.added_at, t.duration_ms FROM favorites f JOIN tracks t ON t.id = f.track_id")
@@ -219,16 +228,13 @@ pub fn export_backup_json(db_path: String, output_file_path: String) -> Result<(
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
 
-    let payload = AppBackupPayload {
+    Ok(AppBackupPayload {
         version: 2,
         exported_at: now(),
         favorites,
         playlists,
         play_stats,
-    };
-
-    let json = encode_backup(&payload)?;
-    write_backup_atomically(&out_path, |file| file.write_all(&json)).map_err(|e| e.to_string())
+    })
 }
 
 fn write_backup_atomically(
@@ -832,6 +838,40 @@ mod tests {
             validate_backup_counts(&payload).unwrap_err(),
             BACKUP_COUNT_LIMIT
         );
+    }
+
+    #[test]
+    fn backup_snapshot_stays_consistent_across_a_wal_commit() {
+        let dir = BackupTestDir::new();
+        let path = dir.path().join("snapshot.sqlite");
+        let reader = get_connection(&path.to_string_lossy()).unwrap();
+        reader.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             INSERT INTO tracks(id,path,title,file_modified,added_at)
+             VALUES(1,'/song.flac','Song',0,0);
+             INSERT INTO favorites(track_id,added_at) VALUES(1,0);
+             INSERT INTO playlists(id,name,created_at,updated_at) VALUES(1,'Before',0,0);",
+        ).unwrap();
+        let writer = rusqlite::Connection::open(&path).unwrap();
+        let tx = reader.unchecked_transaction().unwrap();
+        // A deferred transaction takes its snapshot on the first read.
+        let n: i64 = tx.query_row("SELECT count(*) FROM favorites", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1);
+        writer.execute_batch(
+            "BEGIN;
+             DELETE FROM favorites;
+             UPDATE playlists SET name='After' WHERE id=1;
+             COMMIT;",
+        ).unwrap();
+        let old = read_backup_snapshot(&tx).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(old.favorites.len(), 1);
+        assert_eq!(old.playlists[0].name, "Before");
+        let next = reader.unchecked_transaction().unwrap();
+        let new = read_backup_snapshot(&next).unwrap();
+        next.commit().unwrap();
+        assert!(new.favorites.is_empty());
+        assert_eq!(new.playlists[0].name, "After");
     }
 
     #[test]

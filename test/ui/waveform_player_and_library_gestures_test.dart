@@ -15,8 +15,6 @@ import 'package:lirvelo/ui/library/library_tab.dart';
 import 'package:lirvelo/ui/now_playing/now_playing_screen.dart';
 import 'package:lirvelo/ui/now_playing/synced_lyrics_view.dart';
 import 'package:lirvelo/ui/onboarding/onboarding_screen.dart';
-import 'package:lirvelo/ui/settings/settings_widgets.dart'
-    show kLirveloBuyMeACoffeeUrl;
 
 class _StubLibraryController extends LibraryController {
   _StubLibraryController(this._initial);
@@ -275,21 +273,13 @@ void main() {
           await tester.pumpAndSettle();
         }
 
-        final supportFinder = find.byKey(
-          const Key('onboarding_support_footnote'),
-        );
-        expect(supportFinder, findsOneWidget);
-
-        await tester.tap(supportFinder);
-        await tester.pump();
+        // Support links live in About sheet, not onboarding Step 4 (Board 14)
         expect(
-          calls.any(
-            (c) =>
-                c.method == 'openExternalUrl' &&
-                (c.arguments as Map?)?['url'] == kLirveloBuyMeACoffeeUrl,
-          ),
-          isTrue,
+          find.byKey(const Key('onboarding_support_footnote')),
+          findsNothing,
         );
+        expect(find.byKey(const Key('onboarding_step4_vinyl')), findsOneWidget);
+        expect(find.byKey(const Key('onboarding_summary_card')), findsOneWidget);
       },
     );
 

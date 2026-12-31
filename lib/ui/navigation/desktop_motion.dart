@@ -1,3 +1,4 @@
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:material_ui/material_ui.dart';
 import 'package:lirvelo/theme/lirvelo_theme_tokens.dart';
 
@@ -43,11 +44,13 @@ class DesktopReveal extends StatefulWidget {
     this.docked = false,
     this.vertical = false,
     this.flight,
+    this.onFullyVisibleChanged,
   });
   final bool visible;
   final bool docked;
   final bool vertical;
   final Widget Function(double, Widget)? flight;
+  final ValueChanged<bool>? onFullyVisibleChanged;
   final Widget child;
 
   @override
@@ -62,19 +65,62 @@ class _DesktopRevealState extends State<DesktopReveal>
     animationBehavior: LirveloMotionSpec.animationBehavior,
   );
   late LirveloMotionSpec _motion;
+  bool _lastReportedFullyVisible = false;
+
+  late bool _wasDismissed = !widget.visible && _controller.isDismissed;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastReportedFullyVisible = widget.visible && _controller.isCompleted;
+    _controller.addStatusListener(_handleStatusChanged);
+  }
+
+  void _handleStatusChanged(AnimationStatus status) {
+    final dismissed = status == AnimationStatus.dismissed;
+    if (dismissed != _wasDismissed) {
+      _wasDismissed = dismissed;
+      if (mounted) setState(() {});
+    }
+    _syncFullyVisible();
+  }
+
+  void _syncFullyVisible() {
+    final settled = widget.visible && _controller.isCompleted;
+    if (settled == _lastReportedFullyVisible) return;
+    _lastReportedFullyVisible = settled;
+    final callback = widget.onFullyVisibleChanged;
+    if (callback == null) return;
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.persistentCallbacks ||
+        phase == SchedulerPhase.midFrameMicrotasks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final current = widget.visible && _controller.isCompleted;
+        if (current == _lastReportedFullyVisible) {
+          callback(current);
+        }
+      });
+    } else {
+      callback(settled);
+    }
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _motion = LirveloMotionSpec.of(context);
-    _controller.duration = _motion.fadeDuration(
-      widget.vertical ? _motion.durationContainer : _motion.durationContent,
-    );
-    _controller.reverseDuration = _motion.controlFade;
+    _controller.duration = widget.vertical
+        ? _motion.playerExpansion
+        : _motion.panel;
+    _controller.reverseDuration = widget.vertical
+        ? _motion.playerCollapse
+        : _motion.panel;
     if (_controller.duration == Duration.zero ||
         _controller.reverseDuration == Duration.zero) {
       _controller.value = widget.visible ? 1 : 0;
     }
+    _syncFullyVisible();
   }
 
   @override
@@ -85,27 +131,60 @@ class _DesktopRevealState extends State<DesktopReveal>
         if (_controller.duration == Duration.zero) {
           _controller.value = 1;
         } else {
-          _controller.forward();
+          _controller.animateTo(1, curve: LirveloMotionSpec.curveStandard);
         }
       } else {
         if (_controller.reverseDuration == Duration.zero ||
             !TickerMode.valuesOf(context).enabled) {
           _controller.value = 0;
         } else {
-          _controller.reverse();
+          _controller.animateBack(0, curve: LirveloMotionSpec.curveStandard);
         }
       }
     }
+    _syncFullyVisible();
   }
 
   @override
   void dispose() {
+    _controller.removeStatusListener(_handleStatusChanged);
     _controller.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    if (!widget.docked && widget.flight == null) {
+      if (_controller.isDismissed && !widget.visible) {
+        return const SizedBox.shrink();
+      }
+      final spatial = _motion.spatialMotionEnabled;
+      final body = IgnorePointer(
+        ignoring: !widget.visible,
+        child: ExcludeFocus(
+          excluding: !widget.visible,
+          child: TickerMode(
+            enabled: widget.visible,
+            child: RepaintBoundary(child: widget.child),
+          ),
+        ),
+      );
+      if (!spatial) {
+        return FadeTransition(opacity: _controller, child: body);
+      }
+      final beginOffset = widget.vertical
+          ? const Offset(0, 0.18)
+          : const Offset(0.14, 0);
+      return FadeTransition(
+        opacity: _controller,
+        child: SlideTransition(
+          position: _controller.drive(
+            Tween<Offset>(begin: beginOffset, end: Offset.zero),
+          ),
+          child: body,
+        ),
+      );
+    }
     return AnimatedBuilder(
       animation: _controller,
       child: widget.child,
@@ -113,19 +192,22 @@ class _DesktopRevealState extends State<DesktopReveal>
         if (_controller.isDismissed && !widget.visible) {
           return const SizedBox.shrink();
         }
-        final t = LirveloMotionSpec.curveStandard
-            .transform(_controller.value)
-            .clamp(0.0, 1.0);
+        final t = _controller.value;
         final spatial = _motion.spatialMotionEnabled;
         final body = IgnorePointer(
           ignoring: !widget.visible,
           child: ExcludeFocus(
             excluding: !widget.visible,
             child: Opacity(
-              opacity: (widget.vertical && spatial
-                      ? const Interval(.50, 1, curve: Curves.easeOut).transform(t)
-                      : t)
-                  .clamp(0.0, 1.0),
+              opacity:
+                  (widget.vertical && spatial
+                          ? const Interval(
+                              .50,
+                              1,
+                              curve: Curves.easeOut,
+                            ).transform(t)
+                          : t)
+                      .clamp(0.0, 1.0),
               child: child,
             ),
           ),
@@ -139,16 +221,95 @@ class _DesktopRevealState extends State<DesktopReveal>
             ),
           );
         }
-        if (widget.flight != null) return widget.flight!(spatial ? t : 1, body);
-        return FractionalTranslation(
-          translation: !spatial
-              ? Offset.zero
-              : widget.vertical
-              ? Offset(0, (1 - t) * .18)
-              : Offset((1 - t) * .14, 0),
-          child: body,
-        );
+        return widget.flight!(spatial ? t : 1, body);
       },
     );
   }
+}
+
+/// Read the laid-out cover only when its host changes configuration. Neither
+/// the light tween nor the panel's animation ticks schedule measurements.
+class DesktopArtworkLight extends StatefulWidget {
+  const DesktopArtworkLight({
+    super.key,
+    required this.artworkKey,
+    required this.lyrics,
+    required this.builder,
+    this.slidingPanel = false,
+    this.revision,
+  });
+
+  final GlobalKey artworkKey;
+  final bool lyrics;
+  final bool slidingPanel;
+  final Object? revision;
+  final Widget Function(Alignment center) builder;
+
+  static const inset = 28.0;
+  static const gap = 24.0;
+  static const splitWidth = 720.0;
+  static double paneWidth(double width) => (width - gap) / 2;
+
+  @override
+  State<DesktopArtworkLight> createState() => _DesktopArtworkLightState();
+}
+
+class _DesktopArtworkLightState extends State<DesktopArtworkLight> {
+  Alignment _center = const Alignment(0, -.35);
+  Object? _layout;
+  int _revision = 0;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final size = box.biggest;
+      final padding = MediaQuery.paddingOf(context);
+      final layout = (
+        size,
+        padding,
+        widget.lyrics,
+        widget.artworkKey,
+        widget.slidingPanel,
+        widget.revision,
+      );
+      if (_layout != layout && !size.isEmpty) {
+        _layout = layout;
+        final revision = ++_revision;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || revision != _revision) return;
+          final cover = widget.artworkKey.currentContext?.findRenderObject();
+          final host = context.findRenderObject();
+          if (cover is! RenderBox ||
+              host is! RenderBox ||
+              !cover.attached ||
+              !cover.hasSize ||
+              !host.attached) {
+            return;
+          }
+          final point = host.globalToLocal(
+            cover.localToGlobal(cover.size.center(Offset.zero)),
+          );
+          var x = point.dx;
+          // Classic's pane is still at its old width on this frame. Target
+          // the final sleeve center with the very same split as the panel.
+          if (widget.slidingPanel) {
+            final width =
+                size.width - padding.horizontal - 2 * DesktopArtworkLight.inset;
+            final split =
+                widget.lyrics && width >= DesktopArtworkLight.splitWidth;
+            x =
+                padding.left +
+                DesktopArtworkLight.inset +
+                (split ? DesktopArtworkLight.paneWidth(width) : width) / 2;
+          }
+          final target = Alignment(
+            (2 * x / size.width - 1).clamp(-1.0, 1.0),
+            (2 * point.dy / size.height - 1).clamp(-1.0, 1.0),
+          );
+          if (target != _center) setState(() => _center = target);
+        });
+      }
+      return RepaintBoundary(child: widget.builder(_center));
+    },
+  );
 }

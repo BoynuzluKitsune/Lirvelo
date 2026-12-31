@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:lirvelo/core/app_logger.dart';
+import 'package:lirvelo/core/online_consent.dart';
 import 'package:lirvelo/l10n/app_strings.dart';
 import 'package:lirvelo/playback/lyrics_controller.dart';
 import 'package:lirvelo/src/rust/api/library.dart' as rust_lib;
@@ -445,40 +446,44 @@ class _LyricsSearchSheetState extends ConsumerState<LyricsSearchSheet> {
     required VoidCallback onTap,
   }) {
     return Expanded(
-      child: GestureDetector(
-        key: key,
-        onTap: onTap,
-        behavior: HitTestBehavior.opaque,
-        child: MotionSelectionSurface(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-          decoration: BoxDecoration(
-            color: selected ? tokens.accentColor : Colors.transparent,
-            borderRadius: BorderRadius.circular(tokens.radiusPill),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                icon,
-                size: 15,
-                color: selected ? tokens.onAccentColor : tokens.subtextColor,
-              ),
-              const SizedBox(width: 5),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: selected
-                        ? tokens.onAccentColor
-                        : tokens.subtextColor,
+      child: Semantics(
+        button: true,
+        selected: selected,
+        child: GestureDetector(
+          key: key,
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: MotionSelectionSurface(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+            decoration: BoxDecoration(
+              color: selected ? tokens.accentColor : Colors.transparent,
+              borderRadius: BorderRadius.circular(tokens.radiusPill),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  icon,
+                  size: 15,
+                  color: selected ? tokens.onAccentColor : tokens.subtextColor,
+                ),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: selected
+                          ? tokens.onAccentColor
+                          : tokens.subtextColor,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -603,6 +608,41 @@ class _LyricsSearchSheetState extends ConsumerState<LyricsSearchSheet> {
                 onPressed: _runSearch,
                 icon: const Icon(Icons.refresh_rounded, size: 17),
                 label: Text(strings.retryLyrics),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (!_hasSearched && !onlineConsent.value) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.cloud_off_rounded,
+                size: 36,
+                color: tokens.subtextColor,
+              ),
+              const SizedBox(height: 10),
+              Text(
+                strings.lyricsOfflineConsentHint,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13.5, color: tokens.subtextColor),
+              ),
+              const SizedBox(height: 14),
+              FilledButton.icon(
+                key: const Key('lyrics_offline_paste_btn'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: tokens.accentColor,
+                  foregroundColor: tokens.onAccentColor,
+                ),
+                onPressed: () => setState(() => _activeTab = 1),
+                icon: const Icon(Icons.content_paste_rounded, size: 17),
+                label: Text(strings.pasteLyricsAction),
               ),
             ],
           ),
