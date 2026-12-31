@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.7.0] - Unreleased
+## [1.7.0] - 2026-12-31
 
 ### Visual identity, surfaces, and desktop
 
